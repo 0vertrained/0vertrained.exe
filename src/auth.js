@@ -57,19 +57,22 @@ export async function getSignupStatus() {
   // Get the cap from app_state
   const { data: state, error: stateErr } = await supabase
     .from("app_state")
-    .select("max_users")
+    .select("max_users,signup_locked")
     .eq("id", 1)
     .single();
 
-  if (stateErr || !state) return { open: false, current: 0, max: 0 };
+  if (stateErr || !Number.isInteger(state?.max_users)) return { open: null, current: null, max: null };
+
+  if (state.signup_locked) return { open: false, current: null, max: state.max_users, locked: true };
 
   // Call a security-definer RPC function that counts users server-side.
   // This bypasses RLS safely — it only returns a count, no user data.
   const { data: countData, error: countErr } = await supabase
     .rpc("get_user_count");
 
-  const current = countErr ? 0 : (countData ?? 0);
-  const max     = state.max_users ?? 5;
+  if (countErr || !Number.isInteger(countData) || countData < 0) return { open: null, current: null, max: null };
+  const current = countData;
+  const max = state.max_users;
   const open    = current < max;
 
   return { open, current, max };
@@ -80,9 +83,24 @@ export async function isSignupOpen() {
   return open;
 }
 
-export async function signUp({ username, password, recoveryPhrase }) {
+// Supabase emits SIGNED_IN before the profile insert returns. Give the signup
+// that owns the recovery phrase first chance to create the profile; otherwise
+// the boot-time orphan repair can win the race and save an empty recovery hash.
+const finishingSignups = new Map();
+export async function signUp(options) {
+  const username = sanitizeUsername(options.username);
+  if (finishingSignups.has(username)) return { error: "Account creation is already in progress." };
+  const attempt = registerAccount(options);
+  finishingSignups.set(username, attempt);
+  try { return await attempt; }
+  finally { finishingSignups.delete(username); }
+}
+
+async function registerAccount({ username, password, recoveryPhrase }) {
   // Re-check cap server-side before proceeding
-  const { open, current, max } = await getSignupStatus();
+  const { open, current, max, locked } = await getSignupStatus().catch(() => ({ open: null }));
+  if (open === null) return { error: "Couldn’t check available places. Check your connection and try again.", capacityUnavailable: true };
+  if (locked) return { error: "Signups are currently paused." };
   if (!open) {
     return { error: `This app is full (${current}/${max} users). Ask the admin to increase the limit.` };
   }
@@ -95,6 +113,19 @@ export async function signUp({ username, password, recoveryPhrase }) {
   if (!/[^a-zA-Z]/.test(password)) return { error: "Password must contain at least one number or symbol." };
 
   const internalId = usernameToInternalId(cleanUsername);
+
+  // PBKDF2-SHA256 recovery hash with a fresh per-user salt and a
+  // stamped KDF version, so a profiles leak is dictionary-resistant and the
+  // recovery function can tell new hashes from legacy ones.
+  let recovery_hash = null;
+  let recovery_salt = null;
+  let recovery_kdf = null;
+  if (recoveryPhrase) {
+    const derived = await deriveRecoveryHash(recoveryPhrase);
+    recovery_hash = derived.hash;
+    recovery_salt = derived.salt;
+    recovery_kdf = derived.kdf;
+  }
 
   const { data, error } = await supabase.auth.signUp({
     email: internalId,
@@ -114,18 +145,6 @@ export async function signUp({ username, password, recoveryPhrase }) {
   const userId = data.user?.id;
   if (!userId) return { error: "Signup failed — no user id returned." };
 
-  // PBKDF2-SHA256 recovery hash with a fresh per-user salt and a
-  // stamped KDF version, so a profiles leak is dictionary-resistant and the
-  // recovery function can tell new hashes from legacy ones.
-  let recovery_hash = null;
-  let recovery_salt = null;
-  let recovery_kdf = null;
-  if (recoveryPhrase) {
-    const derived = await deriveRecoveryHash(recoveryPhrase);
-    recovery_hash = derived.hash;
-    recovery_salt = derived.salt;
-    recovery_kdf = derived.kdf;
-  }
   const { error: pErr } = await supabase.from("profiles").insert({
     id: userId,
     username: cleanUsername,
@@ -221,13 +240,14 @@ export async function ensureProfileExists(client = supabase) {
   const authUser = data?.user;
   if (!authUser?.id || !authUser?.email) return { ok: true, existed: true };
 
+  const username = sanitizeUsername(String(authUser.email).split("@")[0]);
+  if (client === supabase) await finishingSignups.get(username)?.catch(() => {});
   const { data: rows, error: selErr } = await client
     .from("profiles").select("id").eq("id", authUser.id).limit(1);
   // Fail open on a lookup blip — never block boot on the healer itself.
   if (selErr) return { ok: true, existed: true };
   if (Array.isArray(rows) && rows.length > 0) return { ok: true, existed: true };
 
-  const username = sanitizeUsername(String(authUser.email).split("@")[0]);
   if (!username) return { ok: false, reason: "bad_username" };
 
   const { error: insErr } = await client.from("profiles").insert({ id: authUser.id, username });

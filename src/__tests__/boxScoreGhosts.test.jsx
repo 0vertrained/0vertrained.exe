@@ -209,7 +209,7 @@ describe("V17.5 mounted surfaces", () => {
     // The runner's set arrives filled from the target, the set before it or
     // last time, and logs what it shows.
     const composer = read("src/workout/CurrentSetComposer.jsx");
-    expect(composer).toContain("proposeSet({ set: stored, setIndex, sets, exercise, prescription, lastRaw, choice })");
+    expect(composer).toContain("proposeSet({ set: stored, setIndex, sets, exercise, prescription, lastRaw, choice, unit })");
     const session = read("src/SessionMode.jsx");
     expect(session).toContain("proposeSet({ set: sets[setIndex], setIndex, sets, exercise, prescription, lastRaw, choice })");
     expect(session).toContain('data-testid="rest-glance"');

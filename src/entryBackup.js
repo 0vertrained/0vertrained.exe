@@ -6,11 +6,11 @@ const isRecord = value => value !== null && typeof value === "object" && !Array.
 const optionalRecord = value => value == null || isRecord(value);
 const optionalRows = value => value == null || (Array.isArray(value) && value.every(isRecord));
 
-export function entryBackupError(value) {
+export function entryBackupError(value, { allowEmpty = false, maxDays = 3000 } = {}) {
   if (!isRecord(value)) return "Expected a backup keyed by date.";
   const days = Object.entries(value);
-  if (!days.length) return "The backup contains no days.";
-  if (days.length > 3000) return "Import too large (max 3000 days).";
+  if (!allowEmpty && !days.length) return "The backup contains no days.";
+  if (days.length > maxDays) return `Import too large (max ${maxDays} days).`;
   for (const [date, day] of days) {
     if (!validDateKey(date) || !isRecord(day)) return "Each backup entry must be a day object with a valid date.";
     const { workout, body, nutrition } = day;
@@ -20,6 +20,10 @@ export function entryBackupError(value) {
           (Array.isArray(ex.sets) && ex.sets.every(optionalRecord)))) ||
         !optionalRows(nutrition?.meals)) return `Invalid daily log on ${date}. Check the backup before importing.`;
   }
+  return unsafeBackupProperty(value);
+}
+
+export function unsafeBackupProperty(value) {
   const stack = [[value, 0]];
   while (stack.length) {
     const [record, depth] = stack.pop();

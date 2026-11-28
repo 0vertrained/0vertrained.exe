@@ -9,6 +9,7 @@ import { applyRaceBuild } from "./raceBuild";
 import { useEffect, useMemo, useState } from "react";
 import { DEFAULT_PROGRAM, defaultDay, getTodayKey, getDayName } from "./constants";
 import { buildAthleteTimeline, filterTimelineEvents, groupTimelineByDate, summarizeTimeline } from "./athleteTimeline";
+import { formatWeight, toDisplayWeight, weightText } from "./weightUnits";
 import { displaySet } from "./workoutLogging";
 import { Icon, Seg } from "./ui/ledger";
 import { dayDate } from "./sections/charts";
@@ -36,14 +37,14 @@ const hasLift = (day) => Object.keys(day?.workout?.exercises || {}).length > 0;
 const dayCardio = (day) => getLoggedCardioBlocks(day?.workout);
 
 // One line for a day: what was trained, run, eaten and weighed.
-export function daySummary(day) {
+export function daySummary(day, unit = "lb") {
   if (!day) return "Nothing logged";
   const parts = [];
   if (hasLift(day)) { const sets = liftedSets(day); parts.push(sets ? `lifting, ${sets} set${sets === 1 ? "" : "s"}` : "lifting planned, no sets logged"); }
   if (!hasLift(day) && Object.values(day.workout?.whoopHeartRate || {}).some(record => record?.count > 0)) parts.push("workout heart rate");
   for (const block of dayCardio(day)) parts.push(`${cardioLabel(block)}, ${cardioResultText(block)}`);
   if (Number.parseFloat(day.nutrition?.calories) > 0) parts.push(`${day.nutrition.calories}${NBSP}kcal${day.nutrition?.protein ? `, ${day.nutrition.protein}${NBSP}g protein` : ""}`);
-  if (day.body?.weight) parts.push(`${day.body.weight}${NBSP}lb`);
+  if (day.body?.weight) parts.push(formatWeight(day.body.weight, unit));
   return parts.length ? sentence(parts.join(" · ")) : "Nothing logged";
 }
 
@@ -66,7 +67,7 @@ function StoredWorkoutWindows({ bridge, workout }) {
   return Object.entries(workout.sessionState || {}).map(([id, session]) => {
     const from = Date.parse(session?.startedAt);
     const until = Date.parse(session?.completedAt);
-    if (session?.status !== "complete" || !(until > from) || until - from > 86_400_000) return null;
+    if (!["complete", "partial"].includes(session?.status) || !(until > from) || until - from > 86_400_000) return null;
     return <section key={id} style={column(6)}>
       <button type="button" className="btn btn-s btn-sm" aria-expanded={opened === id} onClick={() => setOpened(opened === id ? null : id)}>
         {opened === id ? "Hide" : "View"} stored WHOOP readings · {sessionClock(from)}–{sessionClock(until)}
@@ -77,7 +78,7 @@ function StoredWorkoutWindows({ bridge, workout }) {
 }
 
 // A day, read-only.
-export function DayDetail({ owner, onRaceClimb, data, dateKey, program, goals = {}, onOpenDay, onClose }) {
+export function DayDetail({ unit = "lb", owner, onRaceClimb, data, dateKey, program, goals = {}, onOpenDay, onClose }) {
   const [allLifts, setAllLifts] = useState(false);
   const strap = useWhoopBluetooth();
   const day = data[dateKey] || defaultDay();
@@ -93,7 +94,7 @@ export function DayDetail({ owner, onRaceClimb, data, dateKey, program, goals = 
   const body = day.body || {};
   const foods = dayFoods(nutrition);
   const fuelLogged = foods.length > 0 || Number.parseFloat(nutrition.calories) > 0 || Number.parseFloat(nutrition.protein) > 0 || Number.parseFloat(nutrition.water) > 0;
-  const bodyRows = [["Weight", body.weight, "lb"], ["Sleep", body.sleep, "h"], ["Energy", body.energy, "of 10"], ["Soreness", body.soreness, "of 10"], ["Waist", body.waist, "in"]].filter(([, value]) => value);
+  const bodyRows = [["Weight", toDisplayWeight(body.weight, unit), unit], ["Sleep", body.sleep, "h"], ["Energy", body.energy, "of 10"], ["Soreness", body.soreness, "of 10"], ["Waist", body.waist, "in"]].filter(([, value]) => value);
   const against = (goal, unit) => (Number.parseFloat(goal) > 0 ? `of ${Number(goal).toLocaleString("en-US")}${NBSP}${unit}` : unit);
   const figure = (label, value, unit) => (
     <div key={label} className="kv"><span className="t-c c2">{label}</span><span><span className="n">{value}</span> <span className="t-s c2">{unit}</span></span></div>
@@ -113,7 +114,7 @@ export function DayDetail({ owner, onRaceClimb, data, dateKey, program, goals = 
       {pulse.length > 0 && (
         <section aria-label="WHOOP workout heart rate" style={column(4)}>
           <h3 className="t-h">Workout heart rate</h3>
-          {pulse.map(([id, summary]) => <WorkoutPulseTimeline key={id} summary={summary} workout={day.workout} data={data} dateKey={dateKey} />)}
+          {pulse.map(([id, summary]) => <WorkoutPulseTimeline unit={unit} key={id} summary={summary} workout={day.workout} data={data} dateKey={dateKey} />)}
         </section>
       )}
       {strap?.readHistory && day.workout?.sessionState && <StoredWorkoutWindows key={strap.owner + dateKey} bridge={strap} workout={day.workout} />}
@@ -125,7 +126,7 @@ export function DayDetail({ owner, onRaceClimb, data, dateKey, program, goals = 
             {shown.map(([name, exercise]) => (
               <div key={name} className="kv">
                 <dt className="t-bs">{name}</dt>
-                <dd className="n-s c2">{doneSets(exercise).length ? doneSets(exercise).map((set) => displaySet(set, exercise)).join(`${NBSP}${NBSP} `) : "No sets completed"}</dd>
+                <dd className="n-s c2">{doneSets(exercise).length ? doneSets(exercise).map((set) => displaySet(set, exercise, unit)).join(`${NBSP}${NBSP} `) : "No sets completed"}</dd>
               </div>
             ))}
           </dl>
@@ -248,7 +249,7 @@ function Calendar({ data, month, setMonth, picked, onPick, todayKey }) {
   );
 }
 
-function Timeline({ data, filter, setFilter, onOpen }) {
+function Timeline({ unit, data, filter, setFilter, onOpen }) {
   const timeline = useMemo(() => buildAthleteTimeline(data, { limit: 100 }), [data]);
   const filtered = filterTimelineEvents(timeline, filter);
   const groups = groupTimelineByDate(filtered);
@@ -261,7 +262,7 @@ function Timeline({ data, filter, setFilter, onOpen }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12 }}>
         <span className="kv"><span className="t-c c2">Training days</span><span className="n-md">{summary.recentTrainingDays}</span></span>
         <span className="kv"><span className="t-c c2">Miles</span><span className="n-md">{summary.recentMiles}</span></span>
-        <span className="kv"><span className="t-c c2">Volume</span><span className="n-md">{Math.round(summary.recentVolume / 1000)}k<span className="t-s c2"> lb</span></span></span>
+        <span className="kv"><span className="t-c c2">Volume</span><span className="n-md">{Math.round(toDisplayWeight(summary.recentVolume, unit)).toLocaleString("en-US")}<span className="t-s c2"> {unit}</span></span></span>
       </div>
       <p className="t-s c2" role="status">{summary.total} event{summary.total === 1 ? "" : "s"}, built from your workouts, fuel, recovery, notes and coach decisions. The figures above cover the last 7 training days shown.</p>
       {filtered.length === 0 && <p className="t-b c2">No events match.</p>}
@@ -282,8 +283,8 @@ function Timeline({ data, filter, setFilter, onOpen }) {
                 <li key={`${event.id}-${index}`} className="row" style={{ alignItems: "flex-start", paddingTop: 10, paddingBottom: 10 }}>
                   <span className="kv grow">
                     <span className="t-bs">{event.title}</span>
-                    <span className="t-s c2">{event.detail}</span>
-                    {metrics.length > 0 && <span className="t-s c2">{metrics.map(([key, value]) => `${sentence(key)} ${Number(value).toLocaleString("en-US")}`).join(" · ")}</span>}
+                    <span className="t-s c2">{event.type === "recovery" ? weightText(event.detail, unit) : event.detail}</span>
+                    {metrics.length > 0 && <span className="t-s c2">{metrics.map(([key, value]) => `${sentence(key)} ${["weight", "volume"].includes(key) ? formatWeight(value, unit) : Number(value).toLocaleString("en-US")}`).join(" · ")}</span>}
                   </span>
                   {(TYPE_LABEL[event.type] || sentence(event.type)) !== event.title && (
                     <span className={event.tone === "warning" ? "tag tag-x" : "tag tag-f"}>{TYPE_LABEL[event.type] || sentence(event.type)}</span>
@@ -298,7 +299,7 @@ function Timeline({ data, filter, setFilter, onOpen }) {
   );
 }
 
-export function ProgressHistory({ owner, onRaceClimb, data, program, goals, selectedDay, onSelectDay, isBroadsheet = false, onOpenDay }) {
+export function ProgressHistory({ unit = "lb", owner, onRaceClimb, data, program, goals, selectedDay, onSelectDay, isBroadsheet = false, onOpenDay }) {
   const todayKey = getTodayKey();
   const [view, setView] = useState("calendar");
   const [search, setSearch] = useState("");
@@ -316,12 +317,12 @@ export function ProgressHistory({ owner, onRaceClimb, data, program, goals, sele
   const pick = (dateKey) => { setPicked(dateKey); if (isBroadsheet) onSelectDay(dateKey); };
   const dayRow = (dateKey, style) => (
     <button type="button" className="row" onClick={() => onSelectDay(dateKey)} style={{ minHeight: 64, ...style }}>
-      <span className="kv grow"><span className="t-bs">{dayDate(dateKey)}</span><span className="t-s c2">{daySummary(data[dateKey])}</span></span>
+      <span className="kv grow"><span className="t-bs">{dayDate(dateKey)}</span><span className="t-s c2">{daySummary(data[dateKey], unit)}</span></span>
       <Icon name="next" size="s" className="c2" />
     </button>
   );
   const detail = selectedDay
-    ? <DayDetail key={selectedDay} owner={owner} onRaceClimb={onRaceClimb} data={data} dateKey={selectedDay} program={program} goals={goals} onOpenDay={onOpenDay} onClose={isBroadsheet ? () => onSelectDay(null) : undefined} />
+    ? <DayDetail unit={unit} key={selectedDay} owner={owner} onRaceClimb={onRaceClimb} data={data} dateKey={selectedDay} program={program} goals={goals} onOpenDay={onOpenDay} onClose={isBroadsheet ? () => onSelectDay(null) : undefined} />
     : null;
 
   if (selectedDay && !isBroadsheet) return <div className="shell" data-screen="progress-day"><div className="main">{detail}</div></div>;
@@ -348,7 +349,7 @@ export function ProgressHistory({ owner, onRaceClimb, data, program, goals, sele
               {dayRow(picked, { borderTop: "1px solid var(--line)" })}
             </>
           ) : (
-            <Timeline data={data} filter={filter} setFilter={setFilter} onOpen={onSelectDay} />
+            <Timeline unit={unit} data={data} filter={filter} setFilter={setFilter} onOpen={onSelectDay} />
           )}
         </>
       )}

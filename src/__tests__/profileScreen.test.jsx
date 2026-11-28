@@ -126,7 +126,7 @@ describe("Profile › Your data", () => {
     expect(exportCSV).toHaveBeenCalledTimes(1);
     expect(fileRef.current.click).toHaveBeenCalledTimes(1);
     expect(onPasteImport).toHaveBeenCalledTimes(1);
-    expect(ui.getByText(/Erase-my-data controls are not included in this beta\./)).toBeTruthy();
+    expect(ui.getByRole("button", { name: "Delete my account" })).toBeTruthy();
   });
 });
 

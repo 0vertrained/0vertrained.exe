@@ -5,6 +5,7 @@
 
 import { useState } from "react";
 import { weeklyRecommendationIntent, WEEKLY_ENDPOINT } from "./coachingCalibration";
+import { toDisplayWeight, weightText } from "./weightUnits";
 import { Icon } from "./ui/ledger";
 import { shortDate } from "./sections/charts";
 
@@ -17,11 +18,11 @@ const AUTHORITY = { calibrated: "Calibrated", suggest: "Suggesting", observe: "O
 // The coach review counts a day as on target with some room either side.
 export const ON_TARGET_NOTE = "On target means protein at 90% of your goal or more, and calories within 10% of it.";
 
-export function weekInNumbers(review, week) {
+export function weekInNumbers(review, week, unit = "lb") {
   const { trend, adherence, metrics } = review;
   return [
     ["Week score", `${week.weekScore} of 100`],
-    ["Weight", trend.weightDelta == null ? "Not enough weigh-ins yet" : `${signed(trend.weightDelta)}${NBSP}lb on last week · ${review.currentWindow.weightCount} weigh-ins`],
+    ["Weight", trend.weightDelta == null ? "Not enough weigh-ins yet" : `${signed(toDisplayWeight(trend.weightDelta, unit))}${NBSP}${unit} on last week · ${review.currentWindow.weightCount} weigh-ins`],
     ["Waist", trend.waistCurrent ? `${trend.waistCurrent}${NBSP}in${trend.waistDelta == null ? "" : ` · ${signed(trend.waistDelta)}${NBSP}in`}` : "No measurement yet"],
     ["Training", `${adherence.training}% · ${metrics.workoutDays} session${metrics.workoutDays === 1 ? "" : "s"}`],
     ["Protein on target", review.currentWindow.nutritionDays ? `${adherence.protein}% of confirmed days · ${metrics.avgProtein}${NBSP}g avg` : "No confirmed food logs with protein"],
@@ -30,7 +31,7 @@ export function weekInNumbers(review, week) {
     ["Strength", `${STRENGTH[review.strength?.status] || "Building a baseline"} · ${review.strength?.comparisons?.length || 0} lifts compared`],
     ["Recovery", sentence(review.recoveryTrend?.status || "stable")],
     ["Sleep", `${metrics.avgSleep || 0}${NBSP}h a night`],
-    ["Lifting volume", `${Math.round(week.totalVolume / 1000)}k${NBSP}lb`],
+    ["Lifting volume", `${Math.round(toDisplayWeight(week.totalVolume, unit)).toLocaleString("en-US")}${NBSP}${unit}`],
   ];
 }
 
@@ -71,7 +72,7 @@ function WeeklyFeedback({ review, data, goals, active, followUp, onWrite }) {
   );
 }
 
-export function WeeklyCoachingReview({ review, week, limiter = null, data = {}, goals = {}, weeklySamples = [], updateEntryAtDate, showToast }) {
+export function WeeklyCoachingReview({ unit = "lb", review, week, limiter = null, data = {}, goals = {}, weeklySamples = [], updateEntryAtDate, showToast }) {
   const [waist, setWaist] = useState("");
   const [waistError, setWaistError] = useState("");
   const newest = [...weeklySamples].reverse();
@@ -107,7 +108,7 @@ export function WeeklyCoachingReview({ review, week, limiter = null, data = {}, 
       <section aria-labelledby="review-recommendation" style={{ display: "flex", flexDirection: "column", gap: 6, borderTop: "3px solid var(--ink)", paddingTop: 10 }}>
         <p className="t-s c2">One recommendation</p>
         <h2 id="review-recommendation" className="t-xl">{title}</h2>
-        {recommendation.summary && <p className="t-b">{recommendation.summary}</p>}
+        {recommendation.summary && <p className="t-b">{weightText(recommendation.summary, unit)}</p>}
         {confidence && <p className="t-s c2">{sentence(confidence)} confidence · {recommendation.observationMode ? "Observation mode" : AUTHORITY[recommendation.authority] || "Suggesting"}</p>}
         {updateEntryAtDate && <WeeklyFeedback review={review} data={data} goals={goals} active={active} followUp={followUp} onWrite={updateEntryAtDate} />}
       </section>
@@ -115,7 +116,7 @@ export function WeeklyCoachingReview({ review, week, limiter = null, data = {}, 
       {limiter && (
         <p className="banner">
           <Icon name="info" size="s" />
-          <span><b>Likely limiter: {limiter.title.toLowerCase()}.</b> {[limiter.metric, limiter.action].filter(Boolean).join(". ")}</span>
+          <span><b>Likely limiter: {limiter.title.toLowerCase()}.</b> {weightText([limiter.metric, limiter.action].filter(Boolean).join(". "), unit)}</span>
         </p>
       )}
 
@@ -123,7 +124,7 @@ export function WeeklyCoachingReview({ review, week, limiter = null, data = {}, 
         <table className="tbl" aria-labelledby="review-numbers">
           <caption id="review-numbers" className="t-h" style={{ textAlign: "left", paddingBottom: 4 }}>The week in numbers</caption>
           <tbody>
-            {weekInNumbers(review, week).map(([label, value]) => (
+            {weekInNumbers(review, week, unit).map(([label, value]) => (
               <tr key={label}><th scope="row">{label}</th><td className="n-s" style={{ whiteSpace: "normal" }}>{value}</td></tr>
             ))}
           </tbody>
@@ -134,7 +135,7 @@ export function WeeklyCoachingReview({ review, week, limiter = null, data = {}, 
       {reasons.length > 0 && (
         <section aria-labelledby="review-why" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <h2 id="review-why" className="t-h">Why this recommendation</h2>
-          <ul className="lst">{reasons.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul>
+          <ul className="lst">{reasons.map((item, index) => <li key={`${item}-${index}`}>{weightText(item, unit)}</li>)}</ul>
         </section>
       )}
 

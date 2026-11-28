@@ -28,6 +28,7 @@ import { buildProgressLimiters, buildProgressEvidence, buildBlockProgressPreview
 import { buildWearableTrendNotes } from "./recovery/wearableProgressContext";
 import { epley1RM } from "./TodayTab";
 import { DayZeroSpecimen } from "./DayZeroSpecimen";
+import { formatWeight, weightText, weightUnit } from "./weightUnits";
 import { ProgressHistory } from "./ProgressHistory";
 import { RaceWeekLine } from "./RaceWeekLine";
 import { PhysiqueSection } from "./sections/PhysiqueSection";
@@ -120,10 +121,11 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
   // Show loading state if app data hasn't loaded yet. Keep hooks above this guard
   // so switching from loading → loaded never changes hook order.
   if (!loaded) return <LoadingShell plan={getSkeletonPlan("Progress")} />;
+  const unit = weightUnit(settings);
   const goals = settings?.goals || { protein:200, calories:3600, water:128 };
   if (subView === "history") {
     return (
-      <ProgressHistory
+      <ProgressHistory unit={unit}
         owner={owner} onRaceClimb={onRaceClimb}
         data={data}
         program={baseProgram}
@@ -197,8 +199,8 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
           const orm = epley1RM(weight, 5); // at 5 reps, as a conservative benchmark
           return (
             <li key={name} className="row" style={{ minHeight: 52 }}>
-              <span className="kv grow"><span className="t-bs">{name}</span>{orm && <span className="t-s c2">About {orm}{NBSP}lb for one rep, if that was a set of five</span>}</span>
-              <span className="n">{weight}{NBSP}lb</span>
+              <span className="kv grow"><span className="t-bs">{name}</span>{orm && <span className="t-s c2">About {formatWeight(orm, unit)} for one rep, if that was a set of five</span>}</span>
+              <span className="n">{formatWeight(weight, unit)}</span>
             </li>
           );
         })}
@@ -207,7 +209,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
   );
   const strengthScreen = [
     <Suspense key="lift" fallback={loading("strength")}>
-      <LiftIntelligenceSection data={data} />
+      <LiftIntelligenceSection unit={unit} data={data} />
     </Suspense>,
     <Suspense key="sets" fallback={loading("sets this week")}>
       <MuscleVolumeSection data={data} />
@@ -268,7 +270,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
   const waistLine = waistNow ? `${waistNow}${NBSP}in this week${waistChange}` : "No measurement yet this week";
   const bodyScreen = [
     <Suspense key="weight" fallback={loading("bodyweight")}>
-      <WeightTrendFigure data={data} onSaveWeight={updateEntryAtDate ? saveToday("body.weight", "Weigh-in saved") : undefined} />
+      <WeightTrendFigure unit={unit} data={data} onSaveWeight={updateEntryAtDate ? saveToday("body.weight", "Weigh-in saved") : undefined} />
     </Suspense>,
     <Fragment key="rest">
       <div className="row" style={{ borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)", minHeight: 64, flexWrap: "wrap", paddingTop: 8, paddingBottom: 8 }}>
@@ -309,7 +311,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
       <section aria-labelledby="avg-30" style={column(4)}>
         <h2 id="avg-30" className="t-h">30-day averages</h2>
         <ul className="rows">
-          <li className="row"><span className="t-bs grow">Body weight</span><span className="n">{avg(weights)}{NBSP}lb</span></li>
+          <li className="row"><span className="t-bs grow">Body weight</span><span className="n">{weights.length ? formatWeight(avg(weights), unit) : "—"}</span></li>
           <li className="row"><span className="t-bs grow">Daily protein</span><span className="n">{avg(proteins)}{NBSP}g</span></li>
           <li className="row"><span className="t-bs grow">Sleep</span><span className="n">{avg(sleeps)}{NBSP}h</span></li>
         </ul>
@@ -354,7 +356,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
 
   // ── Weekly review ──
   const reviewScreen = [
-    <WeeklyCoachingReview key="review" data={data} goals={goals} weeklySamples={calibrationProfile.weekly.samples} review={coachReview} week={review} limiter={limiter} updateEntryAtDate={updateEntryAtDate} showToast={showToast} />,
+    <WeeklyCoachingReview unit={unit} key="review" data={data} goals={goals} weeklySamples={calibrationProfile.weekly.samples} review={coachReview} week={review} limiter={limiter} updateEntryAtDate={updateEntryAtDate} showToast={showToast} />,
     <Fragment key="rest">
       <section aria-labelledby="targets-title" style={column(4)}>
         <h2 id="targets-title" className="t-h">Weekly targets</h2>
@@ -433,9 +435,9 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
     ? `Logging streak: ${streak.count} day${streak.count === 1 ? "" : "s"}.`
     : "No logging streak right now. It starts again with the next thing you log.";
   const trends = [
-    ["strength", "Strength", review.topLifts.length ? `Heaviest in the last 7 days: ${review.topLifts[0][0]}, ${review.topLifts[0][1]}${NBSP}lb` : "Lifts, sets by muscle, and what is fresh"],
+    ["strength", "Strength", review.topLifts.length ? `Heaviest in the last 7 days: ${review.topLifts[0][0]}, ${formatWeight(review.topLifts[0][1], unit)}` : "Lifts, sets by muscle, and what is fresh"],
     ["running", "Running", `${Math.round(review.totalMiles * 10) / 10}${NBSP}mi in the last 7 days`],
-    ["body", "Body", review.avgWeight ? `Averaging ${review.avgWeight}${NBSP}lb over the last 7 days` : "Bodyweight, measurements and protein"],
+    ["body", "Body", review.avgWeight ? `Averaging ${formatWeight(review.avgWeight, unit)} over the last 7 days` : "Bodyweight, measurements and protein"],
     ["recovery", "Recovery", parseFloat(review.avgSleep) > 0 ? `Sleep averaging ${review.avgSleep}${NBSP}h a night over the last 7 days` : "Recovery against load, and your patterns"],
     ["history", "History", `${fmtInt(entries.length)} day${entries.length === 1 ? "" : "s"} logged, searchable`],
   ];
@@ -445,8 +447,8 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
       {limiter ? (
         <>
           <h2 id="limiter" className={isBroadsheet ? "t-xl" : "t-hl"}>{limiter.title}</h2>
-          <p className="t-s c2">{limiter.body}</p>
-          <p className="t-s c2">{[limiter.metric, limiter.action].filter(Boolean).join(" · ")}</p>
+          <p className="t-s c2">{weightText(limiter.body, unit)}</p>
+          <p className="t-s c2">{weightText([limiter.metric, limiter.action].filter(Boolean).join(" · "), unit)}</p>
         </>
       ) : (
         <h2 id="limiter" className={isBroadsheet ? "t-xl" : "t-hl"}>Nothing is holding the week back.</h2>
@@ -487,7 +489,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
               <table className="tbl" aria-labelledby="home-numbers">
                 <caption id="home-numbers" className="t-title" style={{ textAlign: "left", paddingBottom: 4 }}>The week in numbers</caption>
                 <tbody>
-                  {weekInNumbers(coachReview, review).slice(0, 8).map(([label, value]) => (
+                  {weekInNumbers(coachReview, review, unit).slice(0, 8).map(([label, value]) => (
                     <tr key={label}><th scope="row">{label}</th><td className="n-s" style={{ whiteSpace: "normal" }}>{value}</td></tr>
                   ))}
                 </tbody>
@@ -503,9 +505,9 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
                   <button type="button" className="btn btn-g btn-sm" aria-label={`Open ${label.toLowerCase()}`} onClick={() => setSubView(key)}>Open</button>
                 </div>
                 <Suspense fallback={<p className="t-s c2">{sub}.</p>}>
-                  {key === "strength" && <LiftIntelligenceSection data={data} glance />}
+                  {key === "strength" && <LiftIntelligenceSection unit={unit} data={data} glance />}
                   {key === "running" && <RunningVolumeFigure data={data} settings={settings} glance />}
-                  {key === "body" && <WeightTrendFigure data={data} glance />}
+                  {key === "body" && <WeightTrendFigure unit={unit} data={data} glance />}
                   {key === "recovery" && <RecoveryLoadFigure data={data} glance />}
                 </Suspense>
               </section>

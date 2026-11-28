@@ -11,6 +11,16 @@ final class WhoopHistoryStore {
         SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    static func erase(owner: String, directory: URL? = nil) throws {
+        let fm = FileManager.default
+        let root = try directory ?? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                            appropriateFor: nil, create: false).appendingPathComponent("WhoopHistory", isDirectory: true)
+        for ext in [".sqlite", ".sqlite-journal", ".sqlite-wal", ".sqlite-shm"] {
+            let file = root.appendingPathComponent(key(owner) + ext)
+            if fm.fileExists(atPath: file.path) { try fm.removeItem(at: file) }
+        }
+    }
+
     init(owner: String, directory: URL? = nil) throws {
         let fm = FileManager.default
         var root = try directory ?? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,

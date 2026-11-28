@@ -189,3 +189,21 @@ describe("Reset password", () => {
     expect(auth.logIn).not.toHaveBeenCalled();
   });
 });
+
+describe("signup capacity recovery", () => {
+  it("offers an availability retry, preserving the chosen phrase through a network failure", async () => {
+    auth.getSignupStatus.mockRejectedValueOnce(new Error("offline"));
+    await openAt("#signup");
+    expect(await screen.findByRole("button", { name: "Retry availability check" })).toBeTruthy();
+    type("Username", "athlete01");
+    type("Password", "secret-pass1");
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const output = screen.getByLabelText("Your recovery phrase");
+    const phrase = output.textContent;
+    expect(screen.getByRole("button", { name: "Finish" }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Retry availability check" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finish" }).disabled).toBe(false));
+    expect(screen.getByLabelText("Your recovery phrase").textContent).toBe(phrase);
+    expect(JSON.stringify(localStorage)).not.toContain(phrase);
+  });
+});

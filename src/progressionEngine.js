@@ -1,3 +1,4 @@
+import { toDisplayWeight } from "./weightUnits.js";
 // src/progressionEngine.js
 // Deterministic exercise progression.
 // The engine is intentionally suggest-only: it reads completed work, requires
@@ -242,28 +243,28 @@ function mixedLoadPrescription({ exercise, mode, sessions, range, targetSets, in
   };
 }
 
-export function formatPrescription(prescription) {
+export function formatPrescription(prescription, displayUnit = "lb") {
   if (!prescription) return "No target yet";
   if (Array.isArray(prescription.targetWeights)) {
-    const unit = prescription.mode === TRACKING_MODES.ASSISTED_REPS ? "lb assist" : "lb";
+    const unit = prescription.mode === TRACKING_MODES.ASSISTED_REPS ? `${displayUnit} assist` : displayUnit;
     const targetUnit = prescription.mode === TRACKING_MODES.CARRY ? " yd" : "";
     return prescription.targetWeights.map((weight, index) =>
-      `${weight} ${unit} × ${prescription.targetReps[index]}${targetUnit}`).join(" / ");
+      `${toDisplayWeight(weight, displayUnit)} ${unit} × ${prescription.targetReps[index]}${targetUnit}`).join(" / ");
   }
   const reps = Array.isArray(prescription.targetReps) && prescription.targetReps.length
     ? prescription.targetReps.join(" / ")
     : `${prescription.repRange.min}–${prescription.repRange.max}`;
   if (prescription.kind === "assistance_down" || prescription.kind === "assistance_hold") {
-    return `${prescription.targetWeight} lb assistance · ${reps}`;
+    return `${toDisplayWeight(prescription.targetWeight, displayUnit)} ${displayUnit} assistance · ${reps}`;
   }
   if (prescription.kind === "timed_progress") return `${reps} sec across ${prescription.targetSets} sets`;
-  if (prescription.kind === "carry_progress") return `${prescription.targetWeight} lb · ${reps} yd`;
+  if (prescription.kind === "carry_progress") return `${toDisplayWeight(prescription.targetWeight, displayUnit)} ${displayUnit} · ${reps} yd`;
   if (prescription.targetWeight == null) return `${prescription.targetSets} sets · ${reps}`;
   if (prescription.mode === TRACKING_MODES.BODYWEIGHT_REPS) {
     // Nothing added reads as bodyweight, not "0 lb".
-    return prescription.targetWeight > 0 ? `+${prescription.targetWeight} lb · ${reps}` : `Bodyweight · ${reps}`;
+    return prescription.targetWeight > 0 ? `+${toDisplayWeight(prescription.targetWeight, displayUnit)} ${displayUnit} · ${reps}` : `Bodyweight · ${reps}`;
   }
-  return `${prescription.targetWeight} lb · ${reps}`;
+  return `${toDisplayWeight(prescription.targetWeight, displayUnit)} ${displayUnit} · ${reps}`;
 }
 
 export function buildExercisePrescription({ data, exercise, todayKey, currentSession = null } = {}) {

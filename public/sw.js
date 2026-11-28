@@ -4,6 +4,10 @@
 // silently living on an old shell forever.
 
 const CACHE_NAME = "ovt-shell-v20.0.0";
+// Vite stamps the asset list and a build-specific cache in the deployed worker.
+const OFFLINE_ASSETS = [];
+const BUILD_REVISION = "";
+const SHELL_CACHE = CACHE_NAME + BUILD_REVISION;
 const NAV_TIMEOUT_MS = 3000;
 const TRAINING_GUIDE = "/training-guide.html";
 const CORE_URLS = [
@@ -16,27 +20,46 @@ const CORE_URLS = [
   "/icon-maskable.png",
 ];
 
+function shellAssets(html) {
+  return [...html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+)["']/g)].map(match => match[1]);
+}
+
+function matchesBuild(linked) {
+  return !OFFLINE_ASSETS.length || (linked.some(url => url.endsWith(".js")) &&
+    linked.filter(url => /\.(js|css)$/.test(url)).every(url => OFFLINE_ASSETS.includes(url)));
+}
+
 async function cacheCurrentShell() {
-  const cache = await caches.open(CACHE_NAME);
+  const cache = await caches.open(SHELL_CACHE);
   const response = await fetch("/", { cache: "no-store" });
   if (!response.ok) throw new Error("shell fetch failed");
-  const html = await response.clone().text();
-  await cache.put("/", response.clone());
-  const assetUrls = [...html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+)["']/g)].map((match) => match[1]);
-  await Promise.allSettled([...new Set([...CORE_URLS.slice(1), ...assetUrls])].map(async (url) => {
+  const linked = shellAssets(await response.clone().text());
+  if (!matchesBuild(linked)) throw new Error("shell changed during installation");
+
+  // Install atomically. A missing session chunk must leave the previous
+  // worker and its complete offline workout available.
+  const required = [...new Set([...linked, ...OFFLINE_ASSETS])];
+  await Promise.all(required.map(async url => {
+    const asset = await fetch(url, { cache: "no-store" });
+    if (!asset.ok || asset.headers.get("content-type")?.includes("text/html")) throw new Error("asset unavailable");
+    await cache.put(url, asset);
+  }));
+  await cache.put("/", response);
+  await Promise.allSettled(CORE_URLS.slice(1).map(async url => {
     const asset = await fetch(url, { cache: "no-store" });
     if (asset.ok) await cache.put(url, asset);
   }));
 }
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(cacheCurrentShell().catch(() => {}).then(() => self.skipWaiting()));
+  event.waitUntil(cacheCurrentShell().then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
-    const keys = await caches.keys();
-    await Promise.all(keys.filter((key) => key.startsWith("ovt-shell-") && key !== CACHE_NAME).map((key) => caches.delete(key)));
+    const prior = (await caches.keys()).filter(key => key.startsWith("ovt-shell-") && key !== SHELL_CACHE);
+    // A tab that was open through deployment can still request its lazy chunks.
+    await Promise.all(prior.slice(0, -1).map(key => caches.delete(key)));
     await self.clients.claim();
   })());
 });
@@ -63,10 +86,12 @@ self.addEventListener("fetch", (event) => {
     // Netlify also serves the guide at its extensionless pretty URL.
     const pageKey = /^\/training-guide(?:\.html|\/)?$/.test(url.pathname) ? TRAINING_GUIDE : "/";
     event.respondWith((async () => {
-      const cache = await caches.open(CACHE_NAME);
+      const cache = await caches.open(SHELL_CACHE);
       try {
         const response = await networkWithTimeout(request, NAV_TIMEOUT_MS);
-        if (response?.ok) await cache.put(pageKey, response.clone());
+        if (response?.ok && (pageKey !== "/" || matchesBuild(shellAssets(await response.clone().text())))) {
+          await cache.put(pageKey, response.clone());
+        }
         return response;
       } catch {
         return (await cache.match(pageKey)) || new Response(
@@ -84,7 +109,7 @@ self.addEventListener("fetch", (event) => {
       if (cached) return cached;
       const response = await fetch(request);
       if (response.ok) {
-        const cache = await caches.open(CACHE_NAME);
+        const cache = await caches.open(SHELL_CACHE);
         await cache.put(request, response.clone());
       }
       return response;

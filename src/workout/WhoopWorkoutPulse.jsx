@@ -11,7 +11,7 @@ function freshSample(sample, now) {
     Number.isFinite(sample.timestamp) && sample.timestamp <= now && now - sample.timestamp < PULSE_GAP_MS;
 }
 
-export const WhoopWorkoutPulse = forwardRef(function WhoopWorkoutPulse({ saved, onSave, workout, data, dateKey }, ref) {
+export const WhoopWorkoutPulse = forwardRef(function WhoopWorkoutPulse({ unit = "lb", saved, onSave, workout, data, dateKey }, ref) {
   const [status, setStatus] = useState(null);
   const [live, setLive] = useState(null);
   const [lastReadingAt, setLastReadingAt] = useState(null);
@@ -165,7 +165,7 @@ export const WhoopWorkoutPulse = forwardRef(function WhoopWorkoutPulse({ saved, 
         : connected ? "Save a heart-rate timeline with this workout." : "Reconnect your strap in Settings to record."}</p>
       {saved?.trace?.segments?.length > 0 && <details>
         <summary className="t-s">Workout timeline</summary>
-        <WorkoutPulseTimeline summary={saved} workout={workout} data={data} dateKey={dateKey} />
+        <WorkoutPulseTimeline unit={unit} summary={saved} workout={workout} data={data} dateKey={dateKey} />
       </details>}
     </section>
   );

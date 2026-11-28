@@ -147,13 +147,21 @@ export const BARBELL_RULES = {
   steps: [{ fraction: 0.55, reps: 5 }, { fraction: 0.70, reps: 3 }, { fraction: 0.85, reps: 2 }],
 };
 
-export function calcPlateMath(target, barWeight = BARBELL_RULES.bar) {
+const METRIC_BARBELL_RULES = { ...BARBELL_RULES,
+  bar: 20, plates: [20, 15, 10, 5, 2.5, 1.25], rampMinimum: 40, increment: 2.5,
+};
+
+export const barbellRulesFor = unit => unit === "kg" ? METRIC_BARBELL_RULES : BARBELL_RULES;
+
+export function calcPlateMath(target, barWeight, unit = "lb") {
+  const rules = barbellRulesFor(unit);
+  barWeight ??= rules.bar;
   const t = parseFloat(target);
   if (!Number.isFinite(t) || t < barWeight) return null;
   if (t === barWeight) return { perSide: [], label: "empty bar" };
   let perSideWeight = (t - barWeight) / 2;
   const perSide = [];
-  for (const p of BARBELL_RULES.plates) {
+  for (const p of rules.plates) {
     while (perSideWeight >= p - 1e-9) {
       perSide.push(p);
       perSideWeight -= p;
@@ -165,7 +173,7 @@ export function calcPlateMath(target, barWeight = BARBELL_RULES.bar) {
     remainder: remainder > 0 ? remainder : 0,
     label: perSide.length
       ? `${perSide.join(" + ")} / side${remainder > 0 ? ` (+${remainder} short)` : ""}`
-      : "empty bar",
+      : remainder > 0 ? `empty bar (+${remainder} short / side)` : "empty bar",
   };
 }
 
@@ -174,19 +182,21 @@ export function calcPlateMath(target, barWeight = BARBELL_RULES.bar) {
 // ~70% × 3, ~85% × 2, then work sets. Steps round to 5 lb, dedupe, and skip
 // anything at/below the bar. Below 95 lb a ramp is pointless — bar work and
 // the first set ARE the warm-up — so this returns null.
-export function buildWarmupRamp(workingWeight, barWeight = BARBELL_RULES.bar) {
+export function buildWarmupRamp(workingWeight, barWeight, unit = "lb") {
+  const rules = barbellRulesFor(unit);
+  barWeight ??= rules.bar;
   const w = parseFloat(workingWeight);
-  if (!Number.isFinite(w) || w < BARBELL_RULES.rampMinimum) return null;
-  const steps = [{ weight: barWeight, reps: BARBELL_RULES.emptyReps, label: "empty bar" }];
+  if (!Number.isFinite(w) || w < rules.rampMinimum) return null;
+  const steps = [{ weight: barWeight, reps: rules.emptyReps, label: "empty bar" }];
   const seen = new Set([barWeight]);
-  for (const s of BARBELL_RULES.steps) {
-    const target = Math.round((w * s.fraction) / BARBELL_RULES.increment) * BARBELL_RULES.increment;
+  for (const s of rules.steps) {
+    const target = Math.round((w * s.fraction) / rules.increment) * rules.increment;
     if (target <= barWeight || target >= w || seen.has(target)) continue;
     seen.add(target);
-    const plates = calcPlateMath(target, barWeight);
+    const plates = calcPlateMath(target, barWeight, unit);
     steps.push({ weight: target, reps: s.reps, label: plates ? plates.label : "" });
   }
-  const workPlates = calcPlateMath(w, barWeight);
+  const workPlates = calcPlateMath(w, barWeight, unit);
   return { steps, working: { weight: w, label: workPlates ? workPlates.label : "" } };
 }
 

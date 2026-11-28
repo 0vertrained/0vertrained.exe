@@ -49,7 +49,7 @@ function TraceFigure({ trace, sets, selected }) {
   );
 }
 
-export const WorkoutPulseTimeline = memo(function WorkoutPulseTimeline({ summary, workout, data, dateKey }) {
+export const WorkoutPulseTimeline = memo(function WorkoutPulseTimeline({ unit = "lb", summary, workout, data, dateKey }) {
   const [selection, select] = useState(null);
   const sets = useMemo(() => pulseSets(summary, workout?.exercises), [summary, workout?.exercises]);
   const selected = sets.find(item => item.offset === selection) || sets.find(item => item.change != null) || sets[0];
@@ -67,8 +67,8 @@ export const WorkoutPulseTimeline = memo(function WorkoutPulseTimeline({ summary
               {sets.map(set => <option key={set.offset} value={set.offset}>{set.name} · set {set.index + 1} · {elapsed(set.offset)}</option>)}
             </select>
           </label>
-          <p className="t-s"><strong>{displaySet(selected.set, { name: selected.name, trackingMode: selected.mode })}</strong> · {selected.change == null ? "A full minute of recorded rest is needed to measure the change." : `${describeChange(selected.change)} in the first minute of rest.`}</p>
-          {previous && <p className="t-s c2">{previous.date} · {displaySet(previous.set, { name: previous.name, trackingMode: previous.mode })} · {describeChange(previous.change)} during the same minute.</p>}
+          <p className="t-s"><strong>{displaySet(selected.set, { name: selected.name, trackingMode: selected.mode }, unit)}</strong> · {selected.change == null ? "A full minute of recorded rest is needed to measure the change." : `${describeChange(selected.change)} in the first minute of rest.`}</p>
+          {previous && <p className="t-s c2">{previous.date} · {displaySet(previous.set, { name: previous.name, trackingMode: previous.mode }, unit)} · {describeChange(previous.change)} during the same minute.</p>}
         </div>}
       </>}
     </div>

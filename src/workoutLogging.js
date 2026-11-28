@@ -1,3 +1,4 @@
+import { toDisplayWeight } from "./weightUnits.js";
 // src/workoutLogging.js
 // Set Flow — shared workout logging rules.
 // Today quick edit and Session Mode use the same initialization, validation,
@@ -176,24 +177,26 @@ export function nextIncompleteExerciseIndex(lifting = [], workoutData = {}, curr
 
 // One set written out the way every screen shows it: "185 lb × 8 · RIR 2".
 // A number never wraps away from its unit.
-export function displaySet(set = {}, exercise = {}) {
+export function displaySet(set = {}, exercise = {}, unit = "lb") {
+  const weight = toDisplayWeight(set.weight, unit);
+  const assistance = toDisplayWeight(set.assistance ?? set.weight, unit);
   const mode = resolveTrackingMode(exercise);
   const sp = "\u00a0";
   const rir = String(set.rir ?? "").trim() !== "" ? ` · RIR${sp}${set.rir}` : "";
   if (mode === TRACKING_MODES.TIMED_HOLD) {
-    return `${num(set.duration) || "—"}${sp}s${num(set.weight) ? ` · +${num(set.weight)}${sp}lb` : ""}${rir}`;
+    return `${num(set.duration) || "—"}${sp}s${weight ? ` · +${weight}${sp}${unit}` : ""}${rir}`;
   }
   if (mode === TRACKING_MODES.CARRY) {
     const measure = num(set.distance) ? `${num(set.distance)}${sp}yd` : `${num(set.duration) || "—"}${sp}s`;
-    return `${num(set.weight) || "—"}${sp}lb · ${measure}${rir}`;
+    return `${weight || "—"}${sp}${unit} · ${measure}${rir}`;
   }
   if (mode === TRACKING_MODES.ASSISTED_REPS) {
-    return `${num(set.assistance ?? set.weight) || 0}${sp}lb assist${sp}×${sp}${num(set.reps) || "—"}${rir}`;
+    return `${assistance || 0}${sp}${unit} assist${sp}×${sp}${num(set.reps) || "—"}${rir}`;
   }
   if (mode === TRACKING_MODES.BODYWEIGHT_REPS) {
-    return `${num(set.reps) || "—"}${sp}reps${num(set.weight) ? ` · +${num(set.weight)}${sp}lb` : ""}${rir}`;
+    return `${num(set.reps) || "—"}${sp}reps${weight ? ` · +${weight}${sp}${unit}` : ""}${rir}`;
   }
-  return `${num(set.weight) || "—"}${sp}lb${sp}×${sp}${num(set.reps) || "—"}${rir}`;
+  return `${weight || "—"}${sp}${unit}${sp}×${sp}${num(set.reps) || "—"}${rir}`;
 }
 
 export function defaultWeightIncrement(exercise = {}) {

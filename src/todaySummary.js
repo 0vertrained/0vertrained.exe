@@ -91,6 +91,7 @@ export function buildTodayPlan({ programDay = null, decision = null } = {}) {
 export function buildNextAction({
   totalExercises = 0,
   doneExercises = 0,
+  liftingFinished = false, liftingStarted = null,
   hasCardio = false,
   cardioLogged = false,
   isRest = false,
@@ -109,8 +110,8 @@ export function buildNextAction({
     };
   }
 
-  const liftsDone = hasLifting && doneExercises >= totalExercises;
-  const liftsStarted = doneExercises > 0;
+  const liftsDone = hasLifting && (liftingFinished || doneExercises >= totalExercises);
+  const liftsStarted = liftingStarted ?? (doneExercises > 0);
 
   // A live lifting session takes priority — that's the work in front of you.
   if (hasLifting && !liftsDone) {

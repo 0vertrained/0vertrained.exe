@@ -99,7 +99,7 @@ struct TodayView: View {
                     ForEach(session.exercises, id: \.name) { exercise in
                         let key = ExerciseKey(session: session.id, name: exercise.name)
                         NavigationLink(value: key) {
-                            ExerciseRow(exercise: exercise, sets: store.sets(for: key))
+                            ExerciseRow(exercise: exercise, sets: store.sets(for: key), unit: plan.liftingUnit)
                         }
                     }
                 } header: {
@@ -178,6 +178,7 @@ struct TodayView: View {
 struct ExerciseRow: View {
     let exercise: PlanExercise
     let sets: [SetState]
+    let unit: LiftingUnit
 
     private var doneCount: Int { sets.filter(\.done).count }
     private var complete: Bool { !sets.isEmpty && doneCount == sets.count }
@@ -210,7 +211,7 @@ struct ExerciseRow: View {
         if exercise.skipped == true && doneCount == 0 { return "Skipped" }
         if complete { return "Done, \(sets.count) sets" }
         let next = sets.first { !$0.done }
-        let summary = next.map { Format.summary($0.values, fields: exercise.fields) } ?? ""
+        let summary = next.map { Format.summary($0.values, fields: exercise.fields, unit: unit) } ?? ""
         let progress = "\(doneCount) of \(sets.count) sets"
         return summary.isEmpty ? progress : "\(progress) · next \(summary)"
     }

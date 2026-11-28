@@ -26,6 +26,7 @@ final class WatchLink: NSObject {
 
     func sendPlan(_ json: String) {
         queue.async {
+            if self.wasErased(WatchInbox.owner(json)) { return }
             self.unsentPlan = json
             self.flushPlan()
         }
@@ -57,6 +58,44 @@ final class WatchLink: NSObject {
                 inbox.confirm(accepted)
                 writeInbox(inbox, owner: partition)
                 sendReceipts(Array(accepted), owner: partition)
+            }
+        }
+    }
+
+    // Keep a small deletion marker so a delayed workout from an offline Watch
+    // cannot recreate the inbox. The same marker follows it to the Watch.
+    private let erasedKey = "ovt.watch.erasedAthletes"
+    private let pendingEraseKey = "ovt.watch.eraseToSend"
+    func eraseAccount(_ owner: String) {
+        queue.sync {
+            let defaults = UserDefaults.standard
+            var erased = Set(defaults.stringArray(forKey: erasedKey) ?? [])
+            erased.insert(owner)
+            defaults.set(Array(erased), forKey: erasedKey)
+            var pending = Set(defaults.stringArray(forKey: pendingEraseKey) ?? [])
+            pending.insert(owner)
+            defaults.set(Array(pending), forKey: pendingEraseKey)
+            defaults.removeObject(forKey: inboxKey(owner))
+            if defaults.string(forKey: journalKey + ".legacyOwner") == owner {
+                defaults.removeObject(forKey: inboxKey(nil))
+                defaults.removeObject(forKey: "ovt.watch.inbox")
+            }
+            if let plan = unsentPlan, WatchInbox.owner(plan) == owner { unsentPlan = nil }
+            flushErases()
+        }
+    }
+
+    private func wasErased(_ owner: String?) -> Bool {
+        guard let target = owner ?? UserDefaults.standard.string(forKey: journalKey + ".legacyOwner") else { return false }
+        return UserDefaults.standard.stringArray(forKey: erasedKey)?.contains(target) == true
+    }
+
+    private func flushErases() {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isPaired,
+              WCSession.default.isWatchAppInstalled else { return }
+        for owner in UserDefaults.standard.stringArray(forKey: pendingEraseKey) ?? [] {
+            if !WCSession.default.outstandingUserInfoTransfers.contains(where: { $0.userInfo["eraseOwner"] as? String == owner }) {
+                WCSession.default.transferUserInfo(["eraseOwner": owner])
             }
         }
     }
@@ -130,7 +169,7 @@ final class WatchLink: NSObject {
 
 extension WatchLink: WCSessionDelegate {
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-        queue.async { self.flushPlan() }
+        queue.async { self.flushErases(); self.flushPlan() }
     }
 
     func sessionDidBecomeInactive(_ session: WCSession) {}
@@ -141,10 +180,16 @@ extension WatchLink: WCSessionDelegate {
     }
 
     func sessionWatchStateDidChange(_ session: WCSession) {
-        queue.async { self.flushPlan() }
+        queue.async { self.flushErases(); self.flushPlan() }
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        if let owner = userInfo["erasedOwner"] as? String {
+            queue.async {
+                let pending = UserDefaults.standard.stringArray(forKey: self.pendingEraseKey) ?? []
+                UserDefaults.standard.set(pending.filter { $0 != owner }, forKey: self.pendingEraseKey)
+            }
+        }
         let events = userInfo["events"] as? [String] ?? (userInfo["event"] as? String).map { [$0] } ?? []
         receiveBatch(events)
     }
@@ -163,6 +208,7 @@ extension WatchLink: WCSessionDelegate {
         guard !events.isEmpty else { return }
         queue.async {
             for (owner, batch) in Dictionary(grouping: events, by: WatchInbox.owner) {
+                if self.wasErased(owner) { continue }
                 var inbox = self.readInbox(owner: owner)
                 let alreadySaved = inbox.receive(batch)
                 self.writeInbox(inbox, owner: owner)

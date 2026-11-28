@@ -15,7 +15,7 @@ import { isNativeApp, nativePlugin } from "../native";
 const SEND_DELAY_MS = 400;
 
 // `ready`: the account's own data is loaded, so writes land on real days.
-export function useWatchBridge({ ready, owner = null, builderPreferences, data, program, wearableScore, readiness, updateEntryAtDate, stageDays }) {
+export function useWatchBridge({ ready, owner = null, weightUnit = "lb", builderPreferences, data, program, wearableScore, readiness, updateEntryAtDate, stageDays }) {
   const native = isNativeApp() && Boolean(nativePlugin("OTWatch"));
   // What the drains read: the latest render's data and writer.
   const latest = useRef({ data, program, wearableScore, readiness, updateEntryAtDate, stageDays });
@@ -118,7 +118,7 @@ export function useWatchBridge({ ready, owner = null, builderPreferences, data, 
       try {
         const { buildWatchWeek } = await import("./watchPlan");
         if (cancelled) return;
-        const week = buildWatchWeek({ owner, builderPreferences, data, program, todayKey, wearableScore, readiness, seen: seen.current });
+        const week = buildWatchWeek({ owner, weightUnit, builderPreferences, data, program, todayKey, wearableScore, readiness, seen: seen.current });
         const { sentAt, ...content } = week;
         void sentAt;
         const signature = JSON.stringify(content);
@@ -130,7 +130,7 @@ export function useWatchBridge({ ready, owner = null, builderPreferences, data, 
       }
     }, SEND_DELAY_MS);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [native, ready, owner, builderPreferences, data, program, todayKey, wearableScore, readiness, seenVersion, wake]);
+  }, [native, ready, owner, weightUnit, builderPreferences, data, program, todayKey, wearableScore, readiness, seenVersion, wake]);
 }
 
 export default useWatchBridge;

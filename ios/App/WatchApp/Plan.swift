@@ -20,6 +20,10 @@ struct WatchPlan: Codable, Equatable {
     var cardio: [RunSpec]?
     var rehearsal: RehearsalCourse?
     var barbellRules: BarbellRules?
+    var weightUnit: String?
+    var metricBarbellRules: BarbellRules?
+    var liftingUnit: LiftingUnit { weightUnit == "kg" ? .kg : .lb }
+    var loadingRules: BarbellRules? { liftingUnit == .kg ? metricBarbellRules : barbellRules }
     var cardioWorkouts: [RunSpec] { cardio ?? runs ?? [] }
 
     func exercise(_ key: ExerciseKey) -> PlanExercise? {
@@ -124,7 +128,7 @@ struct BarbellRules: Codable, Equatable {
         return result
     }
 
-    func perSide(for total: Double) -> String? {
+    func perSide(for total: Double, unit: LiftingUnit = .lb) -> String? {
         guard total.isFinite, total >= bar, total <= 1500, bar > 0 else { return nil }
         var remaining = (total - bar) / 2
         var parts: [String] = []
@@ -135,8 +139,52 @@ struct BarbellRules: Codable, Equatable {
             remaining -= Double(count) * plate
         }
         var label = parts.isEmpty ? "Empty bar" : parts.joined(separator: " + ") + " / side"
-        if remaining >= 0.005 { label += " · \(Format.number(remaining)) lb short per side" }
+        if remaining >= 0.005 { label += " · \(Format.number(remaining)) \(unit.rawValue) short per side" }
         return label
+    }
+}
+
+/// All plans, pending edits, workout history and transfer events use pounds.
+enum LiftingUnit: String {
+    case lb, kg
+
+    func display(_ pounds: Double) -> Double {
+        self == .kg ? (pounds * 0.45359237 * 100).rounded() / 100 : pounds
+    }
+
+    func pounds(_ value: Double) -> Double {
+        self == .kg ? (value / 0.45359237 * 1_000_000).rounded() / 1_000_000 : value
+    }
+
+    func field(_ field: PlanField) -> PlanField {
+        guard self == .kg, field.isLoad else { return field }
+        var result = field
+        result.label = field.label.replacingOccurrences(of: "pounds", with: "kilograms")
+        result.unit = field.unit.replacingOccurrences(of: "lb", with: "kg")
+        result.max = (field.max * 0.45359237 * 100).rounded(.down) / 100
+        result.step = max(0.25, (field.step * 0.5 * 4).rounded() / 4)
+        return result
+    }
+
+    // The bench display returns all visible fields, including untouched targets.
+    // Preserve their original precision when only reps or another field changed.
+    func storedValues(_ edited: [String: Double], preserving original: [String: Double]) -> [String: Double] {
+        var result = edited
+        for key in ["weight", "assistance"] {
+            guard let value = edited[key] else { continue }
+            if let previous = original[key], display(previous) == value {
+                result[key] = previous
+            } else {
+                result[key] = pounds(value)
+            }
+        }
+        return result
+    }
+
+    func displayedValues(_ values: [String: Double]) -> [String: Double] {
+        var result = values
+        for key in ["weight", "assistance"] { result[key] = values[key].map(display) }
+        return result
     }
 }
 
@@ -149,6 +197,7 @@ struct PlanField: Codable, Equatable, Hashable {
     var step: Double
     var max: Double
     var required: Bool
+    var isLoad: Bool { prop == "weight" || prop == "assistance" }
 }
 
 struct PlanSet: Codable, Equatable {
@@ -216,6 +265,7 @@ struct GymEditEvent: Encodable {
     var partner: String?
     var enabled: Bool?
     var workingWeight: Double?
+    var weightUnit: String?
 }
 
 struct FinishEvent: Encodable {
@@ -237,10 +287,12 @@ enum Format {
 
     /// "185 × 8" for weight and reps, the way the phone writes it; otherwise
     /// each number with its unit.
-    static func summary(_ values: [String: Double], fields: [PlanField]) -> String {
+    static func summary(_ storedValues: [String: Double], fields: [PlanField], unit: LiftingUnit = .lb) -> String {
+        let values = unit.displayedValues(storedValues)
+        let fields = fields.map(unit.field)
         let props = fields.map(\.prop)
         if props == ["weight", "reps"], let weight = values["weight"], let reps = values["reps"] {
-            return "\(number(weight))\u{00A0}×\u{00A0}\(number(reps))"
+            return "\(number(weight))\(unit == .kg ? " kg" : "")\u{00A0}×\u{00A0}\(number(reps))"
         }
         return fields.compactMap { field -> String? in
             guard let value = values[field.prop], value > 0 else { return nil }

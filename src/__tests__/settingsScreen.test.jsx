@@ -35,6 +35,7 @@ describe("Settings", () => {
   it("keeps edits as a draft until Save, across its screens", () => {
     const { ui, onSave } = mount();
     expect(ui.queryByText("Not saved yet.")).toBeNull();
+    fireEvent.click(ui.getByRole("radio", { name: "Kilograms (kg)" }));
     fireEvent.change(ui.getByLabelText("Protein (g)"), { target: { value: "210" } });
     fireEvent.click(ui.getByRole("switch", { name: "Sound when rest ends" }));
     expect(ui.getByText("Not saved yet.")).toBeTruthy();
@@ -54,6 +55,7 @@ describe("Settings", () => {
     expect(onSave).not.toHaveBeenCalled();
     fireEvent.click(ui.getByRole("button", { name: "Save settings" }));
     expect(onSave).toHaveBeenCalledWith({
+      weightUnit: "kg",
       goals: expect.objectContaining({ protein: 210 }),
       supplements: ["Whey", "Creatine", "Magnesium"],
       dietaryRestrictions: ["gluten-free"],

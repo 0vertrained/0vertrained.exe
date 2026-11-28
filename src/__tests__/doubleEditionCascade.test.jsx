@@ -184,9 +184,9 @@ describe("V17.4 The Cascade — mounted figure", () => {
 
   it("both surfaces are wired and the cycler strips stale segments (source guards)", () => {
     const today = readFileSync(resolve(root, "src/TodayTab.jsx"), "utf8");
-    expect(today).toContain("<CascadeSet set={set} showOffer");
+    expect(today).toContain("<CascadeSet unit={unit} set={set} showOffer");
     const composer = readFileSync(resolve(root, "src/workout/CurrentSetComposer.jsx"), "utf8");
-    expect(composer).toContain('<CascadeSet set={set} onChange');
+    expect(composer).toContain('<CascadeSet unit={unit} set={set} onChange');
     expect(composer).toContain('nextType !== "drop" && nextType !== "rp"');
   });
 });

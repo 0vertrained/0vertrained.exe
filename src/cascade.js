@@ -1,3 +1,4 @@
+import { toDisplayWeight, toStoredWeight } from "./weightUnits.js";
 // src/cascade.js
 // The Cascade — drop sets and rest-pause as STRUCTURE, not notes.
 //
@@ -19,23 +20,24 @@ export const CASCADE_KINDS = {
 
 const round2p5 = (w) => Math.round(w / 2.5) * 2.5;
 
-export function seedSegmentWeight(topWeight, kind) {
+export function seedSegmentWeight(topWeight, kind, unit = "lb") {
   const w = parseFloat(topWeight);
   if (!Number.isFinite(w) || w <= 0) return "";
   const pct = CASCADE_KINDS[kind]?.stepPct ?? 1;
-  return String(round2p5(w * pct));
+  if (kind === "rp") return String(w);
+  return String(toStoredWeight(round2p5(toDisplayWeight(w, unit) * pct), unit));
 }
 
-export function startCascade(set, kind) {
+export function startCascade(set, kind, unit = "lb") {
   if (!CASCADE_KINDS[kind]) return set;
-  return { ...set, type: kind, segments: [{ weight: seedSegmentWeight(set?.weight, kind), reps: "" }] };
+  return { ...set, type: kind, segments: [{ weight: seedSegmentWeight(set?.weight, kind, unit), reps: "" }] };
 }
 
-export function addSegment(set) {
+export function addSegment(set, unit = "lb") {
   const segs = Array.isArray(set?.segments) ? set.segments : [];
   const last = segs[segs.length - 1];
   const base = last?.weight ?? set?.weight;
-  const next = set.type === "drop" ? seedSegmentWeight(base, "drop") : String(parseFloat(base) || "");
+  const next = set.type === "drop" ? seedSegmentWeight(base, "drop", unit) : String(parseFloat(base) || "");
   return { ...set, segments: [...segs, { weight: next, reps: "" }] };
 }
 

@@ -1,3 +1,4 @@
+import { formatWeight, toDisplayWeight, toStoredWeight, weightField, weightText, weightUnit } from "./weightUnits";
 // src/TodayTab.jsx
 // Today: how am I, what do I do, where am I on fuel. The check-in folds to a
 // line, the call sits under it with the day's one primary action, then the
@@ -191,7 +192,7 @@ function PaceCheck({ cardio, logged }) {
 
 // Quick edit: every exercise of a session with its sets, for correcting a log
 // without opening the runner. Same write path as the runner.
-function QuickEdit({ lifting, workout, allData, todayKey, updateToday, onPR, onAddExercise = null }) {
+function QuickEdit({ lifting, unit, workout, allData, todayKey, updateToday, onPR, onAddExercise = null }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", paddingBottom: 8 }}>
       <ul className="rows" style={{ paddingBottom: 8 }}>
@@ -211,7 +212,7 @@ function QuickEdit({ lifting, workout, allData, todayKey, updateToday, onPR, onA
         })}
       </ul>
       {lifting.map((ex, i) => (
-        <ExerciseLogger key={ex.name + i} exercise={ex} data={workout.exercises[ex.name] || {}} lastSets={lastSessionSets(allData, workout.exercises[ex.name]?.performedName || ex.name, todayKey)} onChange={(v) => updateToday(entryFieldPath("workout", "exercises", ex.name), v)} onPR={onPR} />
+        <ExerciseLogger unit={unit} key={ex.name + i} exercise={ex} data={workout.exercises[ex.name] || {}} lastSets={lastSessionSets(allData, workout.exercises[ex.name]?.performedName || ex.name, todayKey)} onChange={(v) => updateToday(entryFieldPath("workout", "exercises", ex.name), v)} onPR={onPR} />
       ))}
       {onAddExercise && (
         <button type="button" className="btn btn-s btn-b" onClick={onAddExercise} style={{ marginTop: 8 }}><Icon name="plus" size="s" />Add an exercise</button>
@@ -220,7 +221,7 @@ function QuickEdit({ lifting, workout, allData, todayKey, updateToday, onPR, onA
   );
 }
 
-export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
+export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, storageRisk = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
   // Broadsheet: below 1440px every wrapper is display:contents and
   // this component lays out as before.
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
@@ -431,7 +432,19 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
   // itself over whatever is on screen.
   const totalExercises = plannedLifting.length;
   const skippedExercises = plannedLifting.filter((exercise) => wo.exercises[exercise.name]?.skipped).length;
-  const liftingDone = totalExercises > 0 && doneExercises === totalExercises;
+  const liftingSessions = programSessions.filter(session => session.lifting.length > 0);
+  const endedEarly = session => wo.sessionState?.[session.id]?.status === "partial";
+  const openLifts = liftingSessions.filter(session => !endedEarly(session)
+    && session.lifting.some(exercise => !isExerciseHandled(exercise, wo.exercises[exercise.name] || {})));
+  const lastOpened = session => {
+    const state = wo.sessionState?.[session.id];
+    return state?.cursor?.updatedAt || Date.parse(state?.startedAt) || 0;
+  };
+  const startedLift = openLifts.filter(session => wo.sessionState?.[session.id]?.status === "active"
+    || session.lifting.some(exercise => completedSetCount(exercise, wo.exercises[exercise.name] || {}) > 0))
+    .sort((first, second) => lastOpened(second) - lastOpened(first))[0];
+  const liftingDone = totalExercises > 0 && openLifts.length === 0;
+  const partialLift = liftingSessions.some(endedEarly);
 
   // Compute total volume for the completion overlay
   // ── Command-center summaries — pure reshaping of already-computed values ──
@@ -448,7 +461,7 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
   const cardioLogged = hasPlannedCardio && !pendingCardio;
   const nextAction = buildNextAction({
     totalExercises,
-    doneExercises,
+    doneExercises, liftingFinished: liftingDone, liftingStarted: Boolean(startedLift),
     hasCardio: hasPlannedCardio,
     cardioLogged,
     isRest: todayPlan.isRest,
@@ -492,12 +505,8 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
       return;
     }
     if (nextAction.status !== "start" && nextAction.status !== "continue") { ops.setSheet("closeout"); return; }
-    if (sessionAwareProgram) {
-      const firstIncomplete = programSessions.find(session =>
-        session.lifting.some(exercise => !isExerciseHandled(exercise, wo.exercises[exercise.name] || {}))
-      );
-      if (firstIncomplete) setActiveLiftingSessionId(firstIncomplete.id);
-    }
+    const nextLift = startedLift || openLifts[0];
+    if (nextLift) setActiveLiftingSessionId(nextLift.id);
     setSessionModeOpen(true);
   };
 
@@ -543,7 +552,7 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
   // closing out the day becomes the next thing to do.
   const boxScore = liftingDone && !isLoggingPast ? buildBoxScore({ data: allData, todayKey, todayName: sessionTitle }) : null;
   const finished = boxScore ? {
-    line: `Done · ${doneExercises - skippedExercises} of ${totalExercises}\u00a0exercises${skippedExercises ? `, ${skippedExercises} skipped` : ""}`,
+    line: `${partialLift ? "Ended early" : "Done"} · ${doneExercises - skippedExercises} of ${totalExercises}\u00a0exercises${skippedExercises ? `, ${skippedExercises} skipped` : ""}`,
     onOpen: () => setSessionDone(true),
   } : null;
   const closeIsNext = !isLoggingPast && !primary && Boolean(nextAction) && (nextAction.status === "done" || nextAction.status === "rest");
@@ -658,9 +667,9 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
           slot (or the plain slot on single-session days). */}
       {sessionDone && !isLoggingPast && (
         <SessionComplete
-          boxScore={boxScore || buildBoxScore({ data: allData, todayKey, todayName: sessionTitle })}
+          unit={weightUnit(settings)} boxScore={boxScore || buildBoxScore({ data: allData, todayKey, todayName: sessionTitle })}
           dateKey={todayKey}
-          sessionName={sessionTitle}
+          sessionName={sessionTitle} partial={endedEarly(activeLiftingSession)}
           pulse={wo.whoopHeartRate?.[activeLiftingSession.id || "main"]} workout={wo} data={allData}
           effort={wo.rpe}
           onEffort={(score) => updateToday("workout.rpe", String(score))}
@@ -706,7 +715,7 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
       {prFlash ? (
         <div className="banner" role="status" style={{ alignItems: "center", borderColor: "var(--earned)", ...(isBroadsheet ? { gridColumn: "1 / -1" } : null) }}>
           <span className="tag tag-e mo-stamp mo-foil" style={{ "--d": "200ms" }}>PR</span>
-          <span className="grow"><span className="t-ss">{prFlash.name}</span><br /><span className="t-s c2">{prFlash.weight}{"\u00a0"}lb is your heaviest set on record.</span></span>
+          <span className="grow"><span className="t-ss">{prFlash.name}</span><br /><span className="t-s c2">{formatWeight(prFlash.weight, weightUnit(settings))} is your heaviest set on record.</span></span>
         </div>
       ) : boxScore?.prs?.length > 0 && (
         <button type="button" className="banner" onClick={() => setSessionDone(true)} aria-label={`Personal record: ${boxScore.prs.map((pr) => pr.name).join(", ")}. New best estimated one-rep max today. Open the Box Score.`} style={{ alignItems: "center", textAlign: "left", width: "100%", borderColor: "var(--earned)", ...(isBroadsheet ? { gridColumn: "1 / -1" } : null) }}>
@@ -761,22 +770,22 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
         {sessionAwareProgram && programSessions.map((session) => {
           const lifts = session.lifting || [];
           const sessionDoneCount = lifts.filter((exercise) => isExerciseHandled(exercise, wo.exercises[exercise.name] || {})).length;
-          const sessionStarted = lifts.some((exercise) => completedSetCount(exercise, wo.exercises[exercise.name] || {}) > 0 || Boolean(wo.exercises[exercise.name]?.skipped));
+          const sessionStarted = wo.sessionState?.[session.id]?.status === "active" || lifts.some((exercise) => completedSetCount(exercise, wo.exercises[exercise.name] || {}) > 0 || Boolean(wo.exercises[exercise.name]?.skipped));
           const open = Boolean(quickEditOpen[session.id]);
           return (
             <div key={session.id}>
               {lifts.length > 0 && (
                 <div className="row">
                   <Icon name="train" />
-                  <span className="kv grow"><span className="t-bs clip">{session.label} · {session.title}</span><span className="t-s c2">Lifting · {sessionDoneCount} of {lifts.length}{"\u00a0"}exercises done</span></span>
-                  {!isLoggingPast && liftingSessionCount > 1 && sessionDoneCount < lifts.length && (
+                  <span className="kv grow"><span className="t-bs clip">{session.label} · {session.title}</span><span className="t-s c2">{endedEarly(session) ? "Ended early" : "Lifting"} · {sessionDoneCount} of {lifts.length}{"\u00a0"}exercises done</span></span>
+                  {!isLoggingPast && liftingSessionCount > 1 && !endedEarly(session) && sessionDoneCount < lifts.length && (
                     <button type="button" className="btn btn-s btn-sm" onClick={() => { setActiveLiftingSessionId(session.id); setSessionModeOpen(true); }}>{sessionStarted ? "Resume" : "Start"}</button>
                   )}
                   <button type="button" className="btn btn-s btn-sm" aria-expanded={open} onClick={() => setQuickEditOpen((current) => ({ ...current, [session.id]: !open }))}>{open ? "Hide" : "Quick edit"}</button>
                 </div>
               )}
               {session.emphasis && <p className="t-s c2" style={{ paddingBottom: 4 }}>{session.emphasis}</p>}
-              {open && <QuickEdit lifting={lifts} workout={wo} allData={allData} todayKey={todayKey} updateToday={updateToday} onPR={checkPR} onAddExercise={() => setAddFor(session.id)} />}
+              {open && <QuickEdit unit={weightUnit(settings)} lifting={lifts} workout={wo} allData={allData} todayKey={todayKey} updateToday={updateToday} onPR={checkPR} onAddExercise={() => setAddFor(session.id)} />}
               {session.cardio && cardioBlock({
                 cardio: session.cardio,
                 logged: logFor(session) || {},
@@ -792,10 +801,10 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
           <div>
             <div className="row">
               <Icon name="train" />
-              <span className="kv grow"><span className="t-bs clip">{plannedLifting.every((exercise) => exercise.added) ? "Added today" : p.type || "Lifting"}</span><span className="t-s c2">Lifting · {doneExercises - skippedExercises} of {plannedLifting.length}{"\u00a0"}exercises done{skippedExercises ? `, ${skippedExercises} skipped` : ""}</span></span>
+              <span className="kv grow"><span className="t-bs clip">{plannedLifting.every((exercise) => exercise.added) ? "Added today" : p.type || "Lifting"}</span><span className="t-s c2">{partialLift ? "Ended early" : "Lifting"} · {doneExercises - skippedExercises} of {plannedLifting.length}{"\u00a0"}exercises done{skippedExercises ? `, ${skippedExercises} skipped` : ""}</span></span>
               <button type="button" className="btn btn-s btn-sm" aria-expanded={Boolean(quickEditOpen.main)} onClick={() => setQuickEditOpen((current) => ({ ...current, main: !current.main }))}>{quickEditOpen.main ? "Hide" : "Quick edit"}</button>
             </div>
-            {quickEditOpen.main && <QuickEdit lifting={plannedLifting} workout={wo} allData={allData} todayKey={todayKey} updateToday={updateToday} onPR={checkPR} onAddExercise={() => setAddFor("main")} />}
+            {quickEditOpen.main && <QuickEdit unit={weightUnit(settings)} lifting={plannedLifting} workout={wo} allData={allData} todayKey={todayKey} updateToday={updateToday} onPR={checkPR} onAddExercise={() => setAddFor("main")} />}
           </div>
         )}
 
@@ -891,7 +900,7 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
         )}
 
         <div ref={checkinRef} style={{ scrollMarginTop: 64, borderTop: "1px solid var(--line)", paddingTop: 4 }}>
-          <DailyLog bod={bod} wo={wo} supplements={todayData.supplements} userSupps={userSupps} updateToday={updateToday} defaultOpen={Boolean(isLoggingPast)} />
+          <DailyLog unit={weightUnit(settings)} bod={bod} wo={wo} supplements={todayData.supplements} userSupps={userSupps} updateToday={updateToday} defaultOpen={Boolean(isLoggingPast)} />
         </div>
 
         {isLoggingPast && <button type="button" className="btn btn-p btn-b" onClick={() => setLogDate(null)}>Back to today</button>}
@@ -1024,7 +1033,7 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
             onFinish={() => setSessionDone(true)}
             sessionLabel={[activeLiftingSession.label && activeLiftingSession.label !== "Session" ? activeLiftingSession.label : null, activeLiftingSession.title || null].filter(Boolean).join(" · ") || sessionTitle || "Lifting session"}
             saving={saving}
-            savePending={savePending}
+            savePending={savePending} storageRisk={storageRisk}
             appOnline={isOnline}
             programDay={p}
             bodyData={bod}
@@ -1040,13 +1049,13 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
 // Weight, sleep and the optional recovery numbers, the illness flag,
 // supplements and a note, behind one disclosure. Every updateToday path
 // (body.*, supplements.<name>, workout.notes) is the one it has always been.
-function DailyLog({ bod, wo, supplements, userSupps, updateToday, defaultOpen = false }) {
+function DailyLog({ unit = "lb", bod, wo, supplements, userSupps, updateToday, defaultOpen = false }) {
   const [open, setOpen] = useState(defaultOpen);
   const [moreOpen, setMoreOpen] = useState(false);
   const taken = userSupps.filter((s) => supplements?.[s]).length;
   // What is in the log so far, in plain words, for the closed row.
   const summary = [
-    bod.weight ? `${bod.weight}\u00a0lb` : null,
+    bod.weight ? formatWeight(bod.weight, unit) : null,
     bod.sleep ? `${bod.sleep}\u00a0h sleep` : null,
     userSupps.length ? `${taken} of ${userSupps.length} supplements` : null,
     wo.notes ? "note added" : null,
@@ -1054,7 +1063,9 @@ function DailyLog({ bod, wo, supplements, userSupps, updateToday, defaultOpen = 
   const field = (key, label, inputMode) => (
     <label className="field" key={key}>
       <span className="lbl">{label}</span>
-      <input className="input n" type="number" inputMode={inputMode} autoComplete="off" value={bod[key] || ""} onChange={(e) => updateToday(`body.${key}`, e.target.value)} />
+      <input className="input n" type="number" inputMode={inputMode} autoComplete="off" step={inputMode === "decimal" ? "any" : "1"} placeholder={key === "weight" ? unit : undefined}
+        value={key === "weight" ? toDisplayWeight(bod[key], unit) : bod[key] || ""}
+        onChange={(e) => updateToday(`body.${key}`, key === "weight" ? String(toStoredWeight(e.target.value, unit)) : e.target.value)} />
     </label>
   );
 
@@ -1071,7 +1082,7 @@ function DailyLog({ bod, wo, supplements, userSupps, updateToday, defaultOpen = 
       {open && (
         <>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "12px 16px" }}>
-            {field("weight", "Weight (lb)", "decimal")}
+            {field("weight", `Weight (${unit})`, "decimal")}
             {field("sleep", "Sleep (h)", "decimal")}
             {field("restingHeartRate", "Resting HR (bpm)", "numeric")}
             {field("hrv", "HRV (ms)", "decimal")}
@@ -1155,7 +1166,7 @@ function CardioNotes({ notes }) {
 // toggle per row. Quick edit uses it to correct a log without the runner.
 // memo: keeps every grid from re-rendering when unrelated state changes
 // (a keystroke in a nutrition field, say).
-const ExerciseLogger = memo(function ExerciseLogger({ exercise, data, onChange, onPR, lastSets = null }) {
+const ExerciseLogger = memo(function ExerciseLogger({ unit = "lb", exercise, data, onChange, onPR, lastSets = null }) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [errors, setErrors] = useState({});
   const mode = resolveTrackingMode(exercise);
@@ -1193,15 +1204,15 @@ const ExerciseLogger = memo(function ExerciseLogger({ exercise, data, onChange, 
   // the set property it has always written.
   const columns = mode === TRACKING_MODES.TIMED_HOLD ? [
     { head: "Seconds", prop: "duration", label: "duration", inputMode: "numeric", placeholder: String(exercise.reps) },
-    { head: "Added lb", prop: "weight", label: "added load", inputMode: "decimal", placeholder: "0" },
+    { head: `Added ${unit}`, prop: "weight", label: "added load", inputMode: "decimal", placeholder: "0" },
   ] : mode === TRACKING_MODES.CARRY ? [
-    { head: "lb", prop: "weight", label: "load", inputMode: "decimal", placeholder: "" },
+    { head: unit, prop: "weight", label: "load", inputMode: "decimal", placeholder: "" },
     { head: "Yards", prop: "distance", label: "distance", inputMode: "numeric", placeholder: String(exercise.reps) },
   ] : mode === TRACKING_MODES.ASSISTED_REPS ? [
-    { head: "Assist lb", prop: "assistance", label: "assistance", inputMode: "decimal", placeholder: "" },
+    { head: `Assist ${unit}`, prop: "assistance", label: "assistance", inputMode: "decimal", placeholder: "" },
     { head: "Reps", prop: "reps", label: "reps", inputMode: "numeric", placeholder: String(exercise.reps) },
   ] : [
-    { head: mode === TRACKING_MODES.BODYWEIGHT_REPS ? "Added lb" : "lb", prop: "weight", label: "load", inputMode: "decimal", placeholder: mode === TRACKING_MODES.BODYWEIGHT_REPS ? "0" : "" },
+    { head: mode === TRACKING_MODES.BODYWEIGHT_REPS ? `Added ${unit}` : unit, prop: "weight", label: "load", inputMode: "decimal", placeholder: mode === TRACKING_MODES.BODYWEIGHT_REPS ? "0" : "" },
     { head: "Reps", prop: "reps", label: "reps", inputMode: "numeric", placeholder: String(exercise.reps) },
   ];
   const target = exercise.adaptivePrescription && sessionPrescription({ exercise, performedName: name });
@@ -1216,9 +1227,9 @@ const ExerciseLogger = memo(function ExerciseLogger({ exercise, data, onChange, 
       </div>
       <p className="t-s c2">{exerciseTargetSummary(exercise)}</p>
       {target && (
-        <p className="t-s c2">Target · {formatPrescription(target)}. {target.rationale}</p>
+        <p className="t-s c2">Target · {formatPrescription(target, unit)}. {weightText(target.rationale, unit)}</p>
       )}
-      {best1RM > 0 && <p className="t-s c2">Estimated one-rep max <span className="n-s">{best1RM}{" "}lb</span></p>}
+      {best1RM > 0 && <p className="t-s c2">Estimated one-rep max <span className="n-s">{formatWeight(best1RM, unit)}</span></p>}
       {exercise.notes && (
         <>
           <button type="button" className="btn btn-g btn-sm" aria-expanded={noteOpen} onClick={() => setNoteOpen((open) => !open)} style={{ alignSelf: "flex-start", paddingLeft: 0 }}>{noteOpen ? "Hide exercise note" : "Show exercise note"}</button>
@@ -1240,18 +1251,18 @@ const ExerciseLogger = memo(function ExerciseLogger({ exercise, data, onChange, 
               onChange({ ...data, sets: sets.map((entry, i) => i === index ? proposal.set : entry) });
             }}>Use target for set {index + 1}</button>}
           {ghostable && index === firstEmptyIndex(sets) && (
-            <GhostChip ghost={ghostForSet(sets, index, lastSets)} onFill={({ weight, reps }) => onChange({ ...data, sets: sets.map((entry, setIndex) => setIndex === index ? { ...entry, weight, reps } : entry) })} />
+            <GhostChip unit={unit} ghost={ghostForSet(sets, index, lastSets)} onFill={({ weight, reps }) => onChange({ ...data, sets: sets.map((entry, setIndex) => setIndex === index ? { ...entry, weight, reps } : entry) })} />
           )}
           <div className={`sets-r${set.done ? " is-done" : ""}`}>
             <span className="n-s c2">{index + 1}</span>
             {columns.map((column) => (
-              <input key={column.prop} className="input n" type="number" inputMode={column.inputMode} autoComplete="off" placeholder={column.placeholder} value={set[column.prop] || ""} onChange={(event) => updateSet(index, column.prop, event.target.value)} aria-label={`${name}, set ${index + 1} ${column.label}`} aria-invalid={errors[index] ? "true" : undefined} />
+              <input key={column.prop} className="input n" type="number" inputMode={column.inputMode} autoComplete="off" placeholder={column.placeholder} step="any" value={weightField(column.prop) ? toDisplayWeight(set[column.prop], unit) : set[column.prop] || ""} onChange={(event) => updateSet(index, column.prop, weightField(column.prop) ? String(toStoredWeight(event.target.value, unit)) : event.target.value)} aria-label={`${name}, set ${index + 1} ${column.label}`} aria-invalid={errors[index] ? "true" : undefined} />
             ))}
             <input className="input n" type="number" inputMode="numeric" min="0" max="9" autoComplete="off" value={set.rir || ""} onChange={(event) => updateSet(index, "rir", event.target.value)} aria-label={`${name}, set ${index + 1} reps in reserve`} />
             <button type="button" className="ibtn ibtn-o" aria-pressed={Boolean(set.done)} aria-label={`${name}, set ${index + 1} done`} onClick={() => toggleDone(index)}><Icon name="check" size="s" /></button>
           </div>
           {errors[index] && <p className="err" role="alert"><Icon name="warn" size="s" />{errors[index]}</p>}
-          <CascadeSet set={set} showOffer isLast={index === sets.length - 1} onChange={(nextSet) => onChange({ ...data, sets: sets.map((entry, setIndex) => setIndex === index ? { ...nextSet, watchEventID: undefined } : entry) })} />
+          <CascadeSet unit={unit} set={set} showOffer isLast={index === sets.length - 1} onChange={(nextSet) => onChange({ ...data, sets: sets.map((entry, setIndex) => setIndex === index ? { ...nextSet, watchEventID: undefined } : entry) })} />
         </div>
       ))}
     </section>

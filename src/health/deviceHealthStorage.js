@@ -32,3 +32,17 @@ export function writeDeviceToggle(key, owner, on, event) {
   } catch { unsaved.set(scoped, Boolean(on)); }
   if (typeof window !== "undefined") window.dispatchEvent(new Event(event));
 }
+
+export function eraseDeviceHealth(owner) {
+  const prefixes = ["ovt-health-write-on", "ovt-health-saved", "ovt-health-daily-on", "ovt-watch-runs-on", "ovt-health-runs-handled", "ovt-health-runs-detailed"];
+  const legacy = localStorage.getItem(LEGACY_OWNER) === owner;
+  for (const key of prefixes) {
+    const scoped = key + ".athlete." + owner;
+    localStorage.removeItem(scoped);
+    unsaved.delete(scoped);
+    if (legacy) {
+      localStorage.removeItem(key);
+      unsaved.delete(key);
+    }
+  }
+}

@@ -134,6 +134,15 @@ enum WhoopHistoryTests {
         let remaining = try reopened.read(from: timestamp + 2000, to: timestamp + 2000, after: 0, limit: 1)
         let afterRollback = try reopened.latestPulse(device: "strap")
         precondition(remaining.records.isEmpty && afterRollback == timestamp + 1000)
+        // Erasing one athlete leaves another archive untouched. Erasure is idempotent.
+        let erasedOwner = "erase-fixture"
+        _ = try WhoopHistoryStore(owner: erasedOwner, directory: root).commit(rows, token: cursor, device: "fixture")
+        let erasedPath = root.appendingPathComponent(WhoopHistoryStore.key(erasedOwner) + ".sqlite").path
+        precondition(FileManager.default.fileExists(atPath: erasedPath))
+        try WhoopHistoryStore.erase(owner: erasedOwner, directory: root)
+        try WhoopHistoryStore.erase(owner: erasedOwner, directory: root)
+        precondition(!FileManager.default.fileExists(atPath: erasedPath))
+        precondition(FileManager.default.fileExists(atPath: path))
         print("WHOOP protected history archive rollback and replay tests passed")
         #endif
         print("WHOOP 4 history protocol and battery tests passed")

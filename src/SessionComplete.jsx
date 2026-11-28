@@ -14,6 +14,7 @@
 import { Flow, Icon, TopBar } from "./ui/ledger";
 import { WorkoutPulseTimeline } from "./workout/WorkoutPulseTimeline";
 import { watchLiftLine } from "./watch/liftSummary";
+import { formatWeight, toDisplayWeight } from "./weightUnits";
 import { effortWord } from "./effort";
 
 const NBSP = " ";
@@ -83,7 +84,7 @@ function EffortRating({ value, onChange }) {
   );
 }
 
-export function SessionComplete({ boxScore, finisher, onDismiss, dateKey = "", sessionName = "", effort = "", onEffort = null, pulse, workout, data }) {
+export function SessionComplete({ unit = "lb", partial = false, boxScore, finisher, onDismiss, dateKey = "", sessionName = "", effort = "", onEffort = null, pulse, workout, data }) {
   const b = boxScore || {};
   const lifts = b.lifts || [];
   const compare = b.tonnageCompare || null;
@@ -103,12 +104,12 @@ export function SessionComplete({ boxScore, finisher, onDismiss, dateKey = "", s
           <div className="mo-print" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <header style={{ borderTop: "3px solid var(--ink)", paddingTop: 14, display: "flex", flexDirection: "column", gap: 8 }}>
               {(dateKey || sessionName) && <p className="t-s c2">{[dayLabel(dateKey), sessionName].filter(Boolean).join(" · ")}</p>}
-              <h2 className="t-xl">{b.headline || "Session logged."}</h2>
+              <h2 className="t-xl">{partial ? "Session ended early." : b.headline || "Session logged."}</h2>
               {lifts.length > 0 && <p className="t-s c2">{b.liftsDone} of {lifts.length}{NBSP}exercises done.</p>}
               {b.watch && <p className="t-s c2" data-testid="box-watch">On your watch: {watchLiftLine(b.watch)}.</p>}
             </header>
 
-            {pulse && <WorkoutPulseTimeline summary={pulse} workout={workout} data={data} dateKey={dateKey} />}
+            {pulse && <WorkoutPulseTimeline unit={unit} summary={pulse} workout={workout} data={data} dateKey={dateKey} />}
 
             {(b.prs || []).map((pr, index) => (
               <section key={pr.name} className="card" aria-label={`Personal record: ${pr.name}`} style={{ border: "2px solid var(--earned)", display: "flex", flexDirection: "column", gap: 10 }}>
@@ -117,10 +118,10 @@ export function SessionComplete({ boxScore, finisher, onDismiss, dateKey = "", s
                   <h3 className="t-h">{pr.name}</h3>
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 28px" }}>
-                  <div className="kv"><span className="n-lg">{pr.e1rm}{NBSP}lb</span><span className="t-s c2">estimated one-rep max</span></div>
-                  {pr.set && <div className="kv" style={{ justifyContent: "flex-end" }}><span className="n-md">{pr.set.weight}{NBSP}lb{NBSP}×{NBSP}{pr.set.reps}</span><span className="t-s c2">best set today</span></div>}
+                  <div className="kv"><span className="n-lg">{formatWeight(pr.e1rm, unit)}</span><span className="t-s c2">estimated one-rep max</span></div>
+                  {pr.set && <div className="kv" style={{ justifyContent: "flex-end" }}><span className="n-md">{formatWeight(pr.set.weight, unit)}{NBSP}×{NBSP}{pr.set.reps}</span><span className="t-s c2">best set today</span></div>}
                 </div>
-                <p className="t-s">Up {pr.e1rm - pr.priorBest}{NBSP}lb from {pr.priorBest}{NBSP}lb. An estimate from your best set, not a tested max.</p>
+                <p className="t-s">Up {formatWeight(pr.e1rm - pr.priorBest, unit)} from {formatWeight(pr.priorBest, unit)}. An estimate from your best set, not a tested max.</p>
               </section>
             ))}
 
@@ -128,12 +129,12 @@ export function SessionComplete({ boxScore, finisher, onDismiss, dateKey = "", s
               <section aria-labelledby="box-tonnage" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <div className="kv"><h3 id="box-tonnage" className="t-h">Tonnage</h3>{tonnageNote && <p className="t-s c2">{tonnageNote}.</p>}</div>
                 <div className="kv" style={{ gap: 4 }}>
-                  <span style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><span className="t-bs">Today</span><span className="n"><Tally value={b.tonnage} delay="520ms" />{NBSP}lb</span></span>
+                  <span style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><span className="t-bs">Today</span><span className="n"><Tally value={toDisplayWeight(b.tonnage, unit)} delay="520ms" />{NBSP}{unit}</span></span>
                   <span className="bar" aria-hidden="true"><i className="mo-grow" style={{ width: `${(b.tonnage / top) * 100}%`, "--d": "480ms" }} /></span>
                 </div>
                 {compare ? (
                   <div className="kv" style={{ gap: 4 }}>
-                    <span style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><span className="t-bs c2">Last time, {shortDay(compare.priorDate)}</span><span className="n c2">{fmt(compare.priorTonnage)}{NBSP}lb</span></span>
+                    <span style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><span className="t-bs c2">Last time, {shortDay(compare.priorDate)}</span><span className="n c2">{fmt(toDisplayWeight(compare.priorTonnage, unit))}{NBSP}{unit}</span></span>
                     <span className="bar" aria-hidden="true"><i className="mo-grow" style={{ width: `${(compare.priorTonnage / top) * 100}%`, background: "var(--ink-3)", "--d": "560ms" }} /></span>
                   </div>
                 ) : (

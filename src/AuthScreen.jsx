@@ -106,7 +106,7 @@ function LinkRow({ href, title, sub }) {
   );
 }
 
-function SignIn({ username, setUsername, notice, signupOpen, onAuthed }) {
+function SignIn({ username, setUsername, notice, signupOpen, paused = false, onAuthed }) {
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
@@ -148,7 +148,7 @@ function SignIn({ username, setUsername, notice, signupOpen, onAuthed }) {
           <LinkRow href="#reset" title="Forgot your password?" sub="Reset it with your recovery phrase" />
           {signupOpen
             ? <LinkRow href="#signup" title="New here?" sub="Create an account. No email needed." />
-            : <LinkRow href={PLACE_MAILTO} title="New here?" sub="The beta is full for now. Email us to ask for a place." />}
+            : <LinkRow href={PLACE_MAILTO} title="New here?" sub={paused ? "Sign-ups are paused. Email us to ask for a place." : "The beta is full for now. Email us to ask for a place."} />}
           <LinkRow href="#/demo" title="Just looking?" sub="Try the demo. No account needed." />
         </ul>
       </main>
@@ -157,14 +157,14 @@ function SignIn({ username, setUsername, notice, signupOpen, onAuthed }) {
   );
 }
 
-function SignupClosed() {
+function SignupClosed({ paused }) {
   return (
     <div className="shell">
       <TopBar title="Create an account" back="Sign in" onBack={() => go("#signin")} />
       <main className="main" style={{ gap: 16, paddingTop: 12 }}>
         <section className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2 className="t-title">The beta is full for now</h2>
-          <p className="t-b c2">Sign-ups reopen as places free up. You can try the demo now, or email us to ask for a place.</p>
+          <h2 className="t-title">{paused ? "Sign-ups are paused" : "The beta is full for now"}</h2>
+          <p className="t-b c2">You can try the demo now, or email us to ask for a place.</p>
           <a className="btn btn-p btn-b" href="#/demo">Try the demo</a>
           <a className="btn btn-s btn-b" href={PLACE_MAILTO}>Email us</a>
         </section>
@@ -174,7 +174,7 @@ function SignupClosed() {
   );
 }
 
-function SignUp({ username, setUsername, onAuthed }) {
+function SignUp({ username, setUsername, onAuthed, capacity, retryCapacity, onUnavailable }) {
   const [step, setStep] = useState(1);
   const [password, setPassword] = useState("");
   const [phrase] = useState(() => suggestRecoveryPhrase());
@@ -206,7 +206,7 @@ function SignUp({ username, setUsername, onAuthed }) {
   };
 
   const finish = async () => {
-    if (busy) return;
+    if (busy || capacity !== "open") return;
     const chosen = ownPhrase ? custom.trim() : phrase;
     const next = {
       phrase: ownPhrase && chosen.length < 8 ? "Use at least 8 characters." : "",
@@ -215,20 +215,26 @@ function SignUp({ username, setUsername, onAuthed }) {
     setErrors(next);
     if (next.phrase || next.saved) { focusFirst([next.phrase && "signup-phrase", next.saved && "signup-saved"]); return; }
     setBusy(true);
-    const res = await signUp({ username: username.trim(), password, recoveryPhrase: chosen });
+    const res = await signUp({ username: username.trim(), password, recoveryPhrase: chosen }).catch(() => ({ error: "Check your connection and try again." }));
     setBusy(false);
     if (!res.error) { onAuthed(res.user); return; }
+    if (res.capacityUnavailable) { onUnavailable(); return; }
     // A username or password problem belongs to the first step.
     if (/username/i.test(res.error)) { setErrors({ username: res.error }); toStep(1); return; }
     if (/password/i.test(res.error)) { setErrors({ password: res.error }); toStep(1); return; }
     setErrors({ form: res.error });
   };
 
+  const capacityMessage = capacity === "unavailable" ? <div role="status" className="card">
+    <p>Couldn’t check available places. Check your connection and try again.</p>
+    <button type="button" className="btn btn-s" onClick={retryCapacity}>Retry availability check</button>
+  </div> : capacity === "checking" ? <p className="t-s c2" role="status">Checking available places…</p> : null;
   if (step === 1) {
     return (
       <div className="shell">
         <TopBar title="Create an account" sub=" · step 1 of 2" back="Sign in" onBack={() => go("#signin")} />
         <main className="main" style={{ gap: 16, paddingTop: 12 }}>
+          {capacityMessage}
           <div className="kv" style={{ gap: 8 }}>
             <h2 id="signup-title" className="t-xl" tabIndex={-1}>Choose a username and password.</h2>
             <p className="t-b c2">No email needed. Next, you save a recovery phrase.</p>
@@ -247,6 +253,7 @@ function SignUp({ username, setUsername, onAuthed }) {
     <div className="shell">
       <TopBar title="Create an account" sub=" · step 2 of 2" back="Back" onBack={() => toStep(1)} />
       <main className="main" style={{ gap: 16, paddingTop: 12 }}>
+        {capacityMessage}
         <div className="kv" style={{ gap: 8 }}>
           <h2 ref={stepTitle} className="t-xl" tabIndex={-1}>Save your recovery phrase.</h2>
           <p className="t-b c2">We keep no email for you, so this phrase is the only way to reset your password. Store it in a password manager or write it down.</p>
@@ -275,7 +282,7 @@ function SignUp({ username, setUsername, onAuthed }) {
         <p className="t-s c2">You confirm with a tick, not by typing it back. You can change the phrase later in Settings, under Account.</p>
         {errors.form && <FormError>{errors.form}</FormError>}
       </main>
-      <div className="foot"><button type="button" className="btn btn-p btn-lg btn-b" aria-disabled={busy || undefined} onClick={finish}>{busy ? "Creating your account…" : "Finish"}</button></div>
+      <div className="foot"><button type="button" className="btn btn-p btn-lg btn-b" disabled={busy || capacity !== "open"} onClick={finish}>{busy ? "Creating your account…" : "Finish"}</button></div>
     </div>
   );
 }
@@ -326,20 +333,23 @@ function Reset({ username, setUsername, onAuthed, onSignInAgain }) {
   );
 }
 
-export default function AuthScreen({ onAuthed }) {
+export default function AuthScreen({ onAuthed, initialNotice = "" }) {
   const [view, setView] = useState(viewFromHash);
-  const [signup, setSignup] = useState({ known: false, open: false });
+  const [signup, setSignup] = useState("checking");
   const [username, setUsername] = useState("");
   const [notice, setNotice] = useState("");
+  const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
+  const retryCapacity = () => { setSignup("checking"); setAvailabilityAttempt(n => n + 1); };
   const shownView = useRef(view);
 
   useEffect(() => {
     let active = true;
     getSignupStatus()
-      .then(({ open }) => { if (active) setSignup({ known: true, open: Boolean(open) }); })
-      .catch(() => { if (active) setSignup({ known: true, open: false }); });
-    return () => { active = false; };
-  }, []);
+      .then(({ open, locked }) => { if (active) setSignup(locked ? "paused" : open === true ? "open" : open === false ? "closed" : "unavailable"); })
+      .catch(() => { if (active) setSignup("unavailable"); });
+    window.addEventListener("online", retryCapacity);
+    return () => { active = false; window.removeEventListener("online", retryCapacity); };
+  }, [availabilityAttempt]);
 
   useEffect(() => {
     const onHash = () => setView(viewFromHash());
@@ -360,8 +370,8 @@ export default function AuthScreen({ onAuthed }) {
   const signInAgain = (message) => { setNotice(message); go("#signin"); };
 
   let screen;
-  if (view === "signin") screen = <SignIn username={username} setUsername={setUsername} notice={notice} signupOpen={signup.open || !signup.known} onAuthed={onAuthed} />;
-  else if (view === "signup") screen = signup.known && !signup.open ? <SignupClosed /> : <SignUp username={username} setUsername={setUsername} onAuthed={onAuthed} />;
+  if (view === "signin") screen = <SignIn username={username} setUsername={setUsername} notice={notice || initialNotice} signupOpen={signup !== "closed" && signup !== "paused"} paused={signup === "paused"} onAuthed={onAuthed} />;
+  else if (view === "signup") screen = (signup === "closed" || signup === "paused") ? <SignupClosed paused={signup === "paused"} /> : <SignUp capacity={signup} retryCapacity={retryCapacity} onUnavailable={() => setSignup("unavailable")} username={username} setUsername={setUsername} onAuthed={onAuthed} />;
   else if (view === "reset") screen = <Reset username={username} setUsername={setUsername} onAuthed={onAuthed} onSignInAgain={signInAgain} />;
   else screen = <LandingPage />;
 

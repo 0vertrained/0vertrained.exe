@@ -26,7 +26,7 @@ const todayKey = getTodayKey();
 const todayName = getDayName(new Date());
 const rest = { type: "Rest", lifting: [], cardio: null };
 
-function mountToday(todayPlan) {
+function mountToday(todayPlan, settings = {}) {
   const program = { ...Object.fromEntries(DAYS.map((day) => [day, rest])), [todayName]: todayPlan };
   const frozen = JSON.stringify(program);
   const showToast = vi.fn();
@@ -40,7 +40,7 @@ function mountToday(todayPlan) {
         <TodayTab
           todayName={todayName} todayData={day} updateToday={updateToday} showToast={showToast} onExport={vi.fn()} loaded
           program={program} baseProgram={program}
-          settings={{ ...DEFAULT_SETTINGS, onboarded: true }} allData={{ [todayKey]: day }}
+          settings={{ ...DEFAULT_SETTINGS, onboarded: true, ...settings }} allData={{ [todayKey]: day }}
           logDate={null} setLogDate={vi.fn()} ouraRecovery={null} setTab={vi.fn()}
         />
       </ThemeProvider>
@@ -59,6 +59,21 @@ function addFromSheet(search, choice) {
 }
 
 describe("adding an exercise on Today", () => {
+  it("enters assisted lifting loads and body weight in kg with pounds in the dated log", () => {
+    const { day } = mountToday({ type: "Upper", lifting: [{ name: "Assisted Pull-Up", trackingMode: "assisted_reps", sets: 2, reps: 8 }] }, { weightUnit: "kg" });
+    fireEvent.click(screen.getByRole("button", { name: "Quick edit" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Assisted Pull-Up, set 1 assistance" }), { target: { value: "12.5" } });
+    expect(day().workout.exercises["Assisted Pull-Up"].sets[0].assistance).toBe("27.557783");
+    fireEvent.click(screen.getByRole("button", { name: /^Daily log/i }));
+    const weighIn = screen.getByLabelText("Weight (kg)");
+    expect(weighIn.placeholder).toBe("kg");
+    fireEvent.change(weighIn, { target: { value: "80" } });
+    expect(weighIn.value).toBe("80");
+    expect(day().body.weight).toBe("176.36981");
+    fireEvent.click(screen.getByRole("button", { name: /^Daily log/i }));
+    expect(screen.getByRole("button", { name: /Daily log.*80\s+kg/ })).toBeTruthy();
+  });
+
   it("shows the editable rep band, reserve and rest beside each exercise", () => {
     mountToday({ type: "Upper", lifting: [{ name: "Bench Press", sets: 3, repMin: 5, reps: 8, rir: 1, restSeconds: 150 }] });
     fireEvent.click(screen.getByRole("button", { name: "Quick edit" }));

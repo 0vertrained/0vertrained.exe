@@ -22,7 +22,7 @@ const race = {
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-function mountSchedule({ dateKey = friday, start = "2026-11-23", racePlan = null, liftingComplete = false, onChangeStartDate = null, onSaveProgram = null } = {}) {
+function mountSchedule({ dateKey = friday, start = "2026-11-23", racePlan = null, liftingComplete = false, partial = false, onChangeStartDate = null, onSaveProgram = null } = {}) {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(`${dateKey}T12:00:00`));
   const todayName = getDayName(new Date());
@@ -31,6 +31,7 @@ function mountSchedule({ dateKey = friday, start = "2026-11-23", racePlan = null
   if (racePlan) base.__raceBuild = racePlan;
   const data = { [dateKey]: day };
   const live = liveTrainingWeek({ program: base, data, dateKey, currentDateKey: dateKey });
+  if (partial) day.workout.sessionState = { am: { status: "partial" } };
   if (liftingComplete) {
     for (const exercise of flattenProgramLifting(live[todayName])) {
       day.workout.exercises[exercise.name] = { sets: Array.from({ length: exercise.sets }, () => ({ done: true, weight: "50", reps: "8" })) };
@@ -67,6 +68,13 @@ describe("Road & Trail Hybrid on Today", () => {
     expect(card.getByRole("button", { name: "Start run" })).toBeTruthy();
     expect(card.getByRole("button", { name: "Box Score" })).toBeTruthy();
     expect(card.queryByRole("button", { name: "Start session" })).toBeNull();
+  });
+
+  it("preserves Friday PM and the true AM exercise count after ending the lift early", () => {
+    const card = mountSchedule({ partial: true });
+    expect(card.getByRole("button", { name: "Start run" })).toBeTruthy();
+    expect(card.getByText(/Ended early · 0 of/)).toBeTruthy();
+    expect(card.queryByRole("button", { name: /(?:Start|Resume) session/ })).toBeNull();
   });
 
   it("opens Friday PM directly from Today after finishing AM and saves only that skip", async () => {

@@ -23,8 +23,7 @@ describe("pendingSavesStore", () => {
   it("declines a Watch receipt without evicting another offline day", () => {
     const previous = { "2026-11-25": { notes: "unsynced" } };
     writePendingSaves(USER, previous);
-    expect(writePendingSaves(USER, { ...previous, "2026-11-26": { notes: "x".repeat(400_001) } },
-      { allowEviction: false })).toBe(false);
+    expect(writePendingSaves(USER, { ...previous, "2026-11-26": { notes: "x".repeat(400_001) } })).toBe(false);
     expect(readPendingSaves(USER)).toEqual(previous);
   });
 
@@ -46,17 +45,12 @@ describe("pendingSavesStore", () => {
     expect(readPendingSaves(USER)).toEqual({ "2026-07-11": { water: 3 } });
   });
 
-  it("drops the OLDEST days first when the queue exceeds the size ceiling", () => {
-    const bigPayload = { notes: "x".repeat(150_000) };
-    writePendingSaves(USER, {
-      "2026-07-09": bigPayload,
-      "2026-07-10": bigPayload,
-      "2026-07-11": bigPayload,
-    });
-    const stored = readPendingSaves(USER);
-    const keys = Object.keys(stored).sort();
-    expect(keys).not.toContain("2026-07-09");
-    expect(keys).toContain("2026-07-11");
+  it("leaves previous days intact when a replacement would exceed the ceiling", () => {
+    const big = { notes: "x".repeat(150_000) };
+    const earlier = { "2026-07-09": big, "2026-07-10": big };
+    expect(writePendingSaves(USER, earlier)).toBe(true);
+    expect(writePendingSaves(USER, { ...earlier, "2026-07-11": big })).toBe(false);
+    expect(readPendingSaves(USER)).toEqual(earlier);
   });
 
   it("clearPendingSaves removes the stored queue", () => {

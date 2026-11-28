@@ -1,0 +1,136 @@
+import { readPendingSaves, writePendingSaves } from "./pendingSavesStore";
+
+const DEBOUNCE_MS = 700;
+const RETRY_MAX_MS = 60_000;
+
+// Journal first, throttle the network second. Keep each day's request in order;
+// an acknowledgement belongs to the exact payload and account that sent it.
+export function createEntrySaveQueue({ upload, notify, online = () => navigator.onLine }) {
+  let owner = null;
+  let enabled = false;
+  let entries = {};
+  let bootEdits = null;
+  let storageRisk = false;
+  let failed = false;
+  const timers = new Map();
+  const pauses = new Set();
+  const attempts = new Map();
+  const flights = new Map();
+
+  function status() {
+    notify({ owner, pending: entries, uploading: [...flights.values()].some(f => f.owner === owner), storageRisk, failed });
+  }
+
+  function suspend() {
+    enabled = false;
+    for (const timer of timers.values()) clearTimeout(timer);
+    timers.clear();
+  }
+
+  function open(nextOwner) {
+    suspend();
+    if (nextOwner !== owner) {
+      owner = nextOwner;
+      pauses.clear();
+      entries = readPendingSaves(owner);
+      failed = false;
+      storageRisk = false;
+      attempts.clear();
+    }
+    bootEdits = { ...entries };
+    status();
+    return entries;
+  }
+
+  function write(next) {
+    return writePendingSaves(owner, next);
+  }
+
+  function schedule(day, delay) {
+    clearTimeout(timers.get(day));
+    timers.delete(day);
+    if (!enabled || pauses.size || !online() || !entries[day]) return;
+    timers.set(day, setTimeout(() => {
+      timers.delete(day);
+      send(day);
+    }, delay));
+  }
+
+  function send(day) {
+    const payload = entries[day];
+    const sendingOwner = owner;
+    const key = owner + "/" + day;
+    if (!enabled || pauses.size || !online() || !payload || flights.has(key)) return;
+    const promise = Promise.resolve().then(() => upload(day, payload, sendingOwner)).catch(() => ({ error: "Save failed" })).then(result => {
+      flights.delete(key);
+      if (owner !== sendingOwner) return;
+      if (entries[day] === payload) {
+        if (result?.ok) {
+          // Preserve changes made by another open window while this one uploaded.
+          const disk = readPendingSaves(owner);
+          const newer = disk[day] && JSON.stringify(disk[day]) !== JSON.stringify(payload) && !storageRisk;
+          const next = { ...entries };
+          if (newer) next[day] = disk[day];
+          else { delete next[day]; delete disk[day]; }
+          entries = next;
+          storageRisk = !write({ ...disk, ...next });
+          attempts.delete(day);
+          failed = attempts.size > 0;
+        } else {
+          const count = (attempts.get(day) || 0) + 1;
+          attempts.set(day, count);
+          failed = true;
+          schedule(day, Math.min(RETRY_MAX_MS, 1000 * 2 ** Math.min(count - 1, 6)));
+        }
+      }
+      // The debounce may already have expired while its predecessor was in flight.
+      if (entries[day] && !timers.has(day)) schedule(day, 0);
+      status();
+    });
+    flights.set(key, { owner, promise });
+    status();
+  }
+
+  function retry() {
+    for (const day of Object.keys(entries)) schedule(day, 0);
+  }
+
+  function stage(expectedOwner, days, { requireDurable = false } = {}) {
+    if (!owner || owner !== expectedOwner) return false;
+    const next = { ...readPendingSaves(owner), ...entries, ...days };
+    const written = write(next);
+    if (!written && requireDurable) return false;
+    entries = next;
+    storageRisk = !written;
+    if (bootEdits) Object.assign(bootEdits, days);
+    for (const day of Object.keys(days)) schedule(day, DEBOUNCE_MS);
+    status();
+    return written;
+  }
+
+  return {
+    open, stage, suspend, retry,
+    isPaused: () => pauses.size > 0,
+    pauseUploads() {
+      const token = {};
+      pauses.add(token);
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      return () => {
+        if (pauses.delete(token) && !pauses.size) retry();
+      };
+    },
+    start(expectedOwner) {
+      if (!owner || owner !== expectedOwner) return;
+      enabled = true;
+      retry();
+    },
+    finishBootRead() {
+      const edits = { ...bootEdits, ...entries };
+      bootEdits = null;
+      return edits;
+    },
+    pending: () => entries,
+    whenIdle: () => Promise.all([...flights.values()].filter(f => f.owner === owner).map(f => f.promise)),
+  };
+}

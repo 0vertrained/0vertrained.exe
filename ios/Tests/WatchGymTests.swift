@@ -21,7 +21,30 @@ final class SessionStore {
 
 @main
 struct WatchGymTests {
+    static func metricLoads() throws {
+        let metric = LiftingUnit.kg
+        let field = PlanField(prop: "assistance", label: "Assistance in pounds", unit: "lb assist", step: 5, max: 300, required: false)
+        precondition(metric.field(field).unit == "kg assist" && metric.field(field).step == 2.5)
+        precondition(metric.display(metric.pounds(100)) == 100 && metric.pounds(100) == 220.462262)
+        precondition(metric.displayedValues(["weight": 100, "reps": 8]) == ["weight": 45.36, "reps": 8])
+        let mirror = metric.storedValues(["weight": 45.36, "assistance": 20, "reps": 7], preserving: ["weight": 100, "assistance": 50, "reps": 8])
+        precondition(mirror == ["weight": 100, "assistance": metric.pounds(20), "reps": 7])
+        let rules = BarbellRules(bar: 20, plates: [20, 15, 10, 5, 2.5, 1.25], rampMinimum: 40, increment: 2.5, emptyReps: 10, steps: [.init(fraction: 0.55, reps: 5)])
+        let key = ExerciseKey(session: "am", name: "Bench")
+        let lift = PlanExercise(name: "Bench", display: "Bench", restSeconds: 90, fields: [], sets: [], barbell: true)
+        let plan = WatchPlan(v: 1, date: "2026-11-26", sessions: [.init(id: "am", title: "Upper", exercises: [lift])],
+                             weightUnit: "kg", metricBarbellRules: rules)
+        let store = SessionStore(try JSONDecoder().decode(WatchPlan.self, from: JSONEncoder().encode(plan)))
+        precondition(store.today?.loadingRules?.perSide(for: 100, unit: metric) == "2 × 20 / side")
+        store.toggleWarmup(key, workingWeight: 100, index: 1)
+        precondition(store.today?.exercise(key)?.warmupSets?.first?.weight == metric.pounds(55))
+        precondition(store.sent.first?["workingWeight"] as? Double == metric.pounds(100))
+        precondition(store.sent.first?["weightUnit"] as? String == "kg")
+        store.toggleWarmup(key, workingWeight: 100, index: 1)
+        precondition(store.today?.exercise(key)?.warmupSets?.first?.done == false)
+    }
     static func main() throws {
+        try metricLoads()
         let open = PlanSet(done: false, values: ["weight": 185, "reps": 8])
         let choice = PlanVariation(name: "Dumbbell Bench Press", fields: [],
                                    sets: [PlanSet(done: false, values: ["weight": 50, "reps": 8]), open])

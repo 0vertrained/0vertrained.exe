@@ -1,3 +1,4 @@
+import { formatWeight, toDisplayWeight, toStoredWeight, weightText, weightUnit } from "./weightUnits";
 // src/SessionMode.jsx
 // The session runner. One exercise is on screen at a time and the current set
 // is its hero: the set arrives filled from the target or from last time and
@@ -78,7 +79,8 @@ function spokenClock(totalSeconds) {
 }
 
 // Where the sets are. Shown beside the title so it is never a guess.
-function syncStatus({ online, saving, savePending }) {
+function syncStatus({ online, saving, savePending, storageRisk }) {
+  if (storageRisk) return { key: "offline", label: "Keep app open", sr: "Device storage is full or unavailable. Keep the app open until your sets sync." };
   if (!online) return { key: "offline", label: "Offline", sr: "Offline. Every set stays on this phone and syncs later." };
   if (savePending) return { key: "pending", label: "Saved on device", sr: "Saved on this device. Sync is pending." };
   if (saving) return { key: "saving", label: "Saving", sr: "Saving" };
@@ -155,7 +157,34 @@ function VolumeAfter({ projection }) {
   );
 }
 
-export function SessionMode({
+export function SessionMode(props) {
+  if (!props.open) return null;
+  return <WorkoutRunner key={JSON.stringify([props.owner, props.todayKey, props.sessionId || "main"])} {...props} />;
+}
+
+function restoreRunner(lifting, workout, sessionId, owner, date) {
+  const session = workout?.sessionState?.[sessionId];
+  const saved = session?.status === "active" ? session.cursor : null;
+  const matchedIndex = saved && saved.owner === owner && saved.date === date
+    ? lifting.findIndex(item => item.name === saved.exerciseName) : -1;
+  const idx = matchedIndex >= 0 ? matchedIndex : firstIncompleteExerciseIndex(lifting, workout);
+  const exercise = lifting[idx];
+  const sets = exercise ? reconcileExerciseSets(exercise, workout?.exercises?.[exercise.name]?.sets || []) : [];
+  const hasSet = matchedIndex >= 0 && Number.isInteger(saved.setIndex) && Boolean(sets[saved.setIndex]);
+  const clock = matchedIndex >= 0 ? saved.rest : null;
+  const restExerciseIdx = clock ? lifting.findIndex(item => item.name === clock.exerciseName) : -1;
+  const restSet = restExerciseIdx >= 0 && workout?.exercises?.[clock.exerciseName]?.sets?.[clock.setIndex];
+  const validClock = restSet?.done && typeof clock.completedAt === "string" && restSet.completedAt === clock.completedAt
+    && Number.isFinite(clock.startedAt) && Number.isFinite(clock.seconds) && clock.seconds > 0
+    && (clock.pausedAt == null || (Number.isFinite(clock.pausedAt) && clock.pausedAt >= clock.startedAt));
+  const next = typeof clock?.next?.line === "string"
+    ? { line: clock.next.line, ghost: typeof clock.next.ghost === "string" ? clock.next.ghost : null } : null;
+  const rest = validClock ? { ...clock, next, exerciseIdx: restExerciseIdx } : null;
+  return { idx, setIndex: hasSet ? saved.setIndex : exercise ? firstIncompleteSetIndex(sets, exercise) : 0,
+    editing: Boolean(hasSet && saved.editing), choice: hasSet && ["target", "previous", "last"].includes(saved.choice) ? saved.choice : null, rest };
+}
+
+function WorkoutRunner({
   open,
   owner,
   onClose: closeRunner,
@@ -172,6 +201,7 @@ export function SessionMode({
   sessionLabel = "Session",
   saving = false,
   savePending = false,
+  storageRisk = false,
   appOnline = true,
   programDay = null,
   bodyData = {},
@@ -180,11 +210,12 @@ export function SessionMode({
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
   const mediumPanes = useMediaQuery(WORKOUT_PANES_QUERY);
   const dockQueue = isBroadsheet || mediumPanes;
-  const [idx, setIdx] = useState(0);
-  const [activeSetIndex, setActiveSetIndex] = useState(0);
-  const [editing, setEditing] = useState(false);
-  const [choice, setChoice] = useState(null);
-  const [rest, setRest] = useState(null);
+  const [initial] = useState(() => restoreRunner(configuredLifting || [], workoutData, sessionId, owner, todayKey));
+  const [idx, setIdx] = useState(initial.idx);
+  const [activeSetIndex, setActiveSetIndex] = useState(initial.setIndex);
+  const [editing, setEditing] = useState(initial.editing);
+  const [choice, setChoice] = useState(initial.choice);
+  const [rest, setRest] = useState(initial.rest);
   const [now, setNow] = useState(() => Date.now());
   const [validationError, setValidationError] = useState("");
   const [sheet, setSheet] = useState(null);
@@ -192,10 +223,12 @@ export function SessionMode({
   const [substitutionReason, setSubstitutionReason] = useState("equipment");
   const [paired, setPaired] = useState(false);
   const [note, setNote] = useState("");
-  const cuedRef = useRef(null);
+  const cuedRef = useRef(initial.rest && initial.rest.startedAt + initial.rest.seconds * 1000 <= (initial.rest.pausedAt || now) ? initial.rest.startedAt : null);
+  const leavingWithTimer = useRef(false);
   const pulse = useRef(null);
   const strap = useWhoopBluetooth();
   const onClose = () => {
+    leavingWithTimer.current = Boolean(rest && !rest.pausedAt);
     pulse.current?.flush();
     closeRunner();
   };
@@ -242,22 +275,25 @@ export function SessionMode({
   }, [rest, restOver, hapticsEnabled, restAudioEnabled]);
   // In the iPhone app a notification marks the end of the rest too, because
   // this timer stops when the phone locks. It follows the same cue settings
-  // and is withdrawn when the rest is paused, skipped or left.
+  // and stays scheduled when the athlete leaves the runner during a rest.
   const restEndsAt = rest && !rest.pausedAt ? rest.startedAt + rest.seconds * 1000 : null;
   const restAlertText = rest?.next?.line || null;
   useEffect(() => {
-    if (!restEndsAt || !(hapticsEnabled || restAudioEnabled)) return undefined;
+    if (!restEndsAt || !(hapticsEnabled || restAudioEnabled)) {
+      cancelRestAlert();
+      return undefined;
+    }
     scheduleRestAlert((restEndsAt - Date.now()) / 1000, restAlertText ? { body: restAlertText } : undefined);
-    return () => { cancelRestAlert(); };
+    return () => { if (!leavingWithTimer.current) cancelRestAlert(); };
   }, [restEndsAt, restAlertText, hapticsEnabled, restAudioEnabled]);
   // And a timer on the Lock Screen, whatever the cue settings: moved on when
   // the rest changes, gone when it's paused or cleared and when the runner
-  // closes. A rest that runs out stays up as "Rest over" until then.
+  // finishes. Exiting during a running rest keeps it on the Lock Screen.
   useEffect(() => {
     if (restEndsAt) showRestTimer((restEndsAt - Date.now()) / 1000, restAlertText || "");
     else hideRestTimer();
   }, [restEndsAt, restAlertText]);
-  useEffect(() => () => { hideRestTimer(); }, []);
+  useEffect(() => () => { if (!leavingWithTimer.current) hideRestTimer(); }, []);
 
   const exercise = lifting?.[idx] || null;
   const exData = exercise ? (workoutData?.exercises?.[exercise.name] || {}) : {};
@@ -292,11 +328,13 @@ export function SessionMode({
   );
   const latestWarmup = Array.isArray(exData.warmupSets) ? exData.warmupSets.reduce((latest, entry) =>
     entry?.at && (!latest || entry.at > latest.at) ? entry : latest, null) : null;
+  const unit = weightUnit(settings);
   const workingWeight = Number.parseFloat(sets[activeSetIndex]?.weight) || prescriptionWeightAt(prescription, activeSetIndex)
     || latestWarmup?.workingWeight || null;
   const barbell = usesStandardBarbell(performedName);
-  const plates = barbell && workingWeight ? calcPlateMath(workingWeight) : null;
-  const ramp = useMemo(() => barbell && workingWeight ? buildWarmupRamp(workingWeight) : null, [barbell, workingWeight]);
+  const displayWorking = toDisplayWeight(workingWeight, unit);
+  const plates = barbell && workingWeight ? calcPlateMath(displayWorking, undefined, unit) : null;
+  const ramp = barbell && displayWorking ? buildWarmupRamp(displayWorking, undefined, unit) : null;
   const subs = useMemo(() => exercise ? getRankedSubstitutions(exercise.name, { reason: substitutionReason }) : null, [exercise, substitutionReason]);
   const deload = useMemo(
     () => buildDeloadRecommendation({ data: allData, todayKey, body: bodyData, workout: workoutData, safetyFlag }),
@@ -314,28 +352,24 @@ export function SessionMode({
   const previous = lifting?.[idx - 1];
   const pairedFromPrev = previous && (workoutData?.exercises?.[previous.name]?.pairNext ?? readSupersetPref(owner, todayName, previous.name));
 
+  // This position belongs to the same dated, owner-scoped day entry as the sets.
+  // Persist on user actions only. The timer runs from its timestamps while closed.
   useEffect(() => {
-    if (!open || !lifting?.length) return;
-    const resumeIndex = firstIncompleteExerciseIndex(lifting, workoutData);
-    setIdx(resumeIndex);
-    const resumeExercise = lifting[resumeIndex];
-    const resumeData = workoutData?.exercises?.[resumeExercise.name] || {};
-    setActiveSetIndex(firstIncompleteSetIndex(reconcileExerciseSets(resumeExercise, resumeData.sets || []), resumeExercise));
-    setRest(null);
-    setValidationError("");
-    const existing = workoutData?.sessionState?.[sessionId];
-    if (!existing?.startedAt) {
-      onUpdate(`workout.sessionState.${sessionId}`, { ...existing, status: "active", startedAt: new Date().toISOString() });
+    if (!exercise) return;
+    const session = workoutData?.sessionState?.[sessionId];
+    if (session?.status === "partial" || session?.status === "complete") return;
+    const cursor = { owner, date: todayKey, exerciseName: exercise.name, setIndex: activeSetIndex, editing, choice, rest, updatedAt: Date.now() };
+    if (!session?.startedAt) {
+      onUpdate(entryFieldPath("workout", "sessionState", sessionId), { ...session, status: "active", startedAt: new Date().toISOString(), cursor });
+    } else {
+      onUpdate(entryFieldPath("workout", "sessionState", sessionId, "cursor"), cursor);
     }
-    // onUpdate is intentionally excluded: opening the overlay is the event.
+    // Changes to the exercise log itself do not move the athlete's cursor.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, sessionId]);
+  }, [owner, todayKey, sessionId, exercise?.name, activeSetIndex, editing, choice, rest]);
 
   useEffect(() => {
     if (!exercise) return;
-    setActiveSetIndex(firstIncompleteSetIndex(sets, exercise));
-    setEditing(false);
-    setChoice(null);
     setValidationError("");
     setSheet(null);
     setSkipAsk(false);
@@ -358,6 +392,11 @@ export function SessionMode({
 
   const goToExercise = (nextIndex) => {
     const bounded = Math.max(0, Math.min(lifting.length - 1, nextIndex));
+    if (bounded === idx) return;
+    setChoice(null);
+    const target = lifting[bounded];
+    setActiveSetIndex(firstIncompleteSetIndex(reconcileExerciseSets(target, workoutData?.exercises?.[target.name]?.sets || []), target));
+    setEditing(false);
     setIdx(bounded);
   };
 
@@ -411,17 +450,17 @@ export function SessionMode({
       completedIndex: setIndex,
       exerciseName: exercise.name,
       last: lastRaw,
-      nextExerciseName: lifting[idx + 1]?.name,
+      nextExerciseName: lifting[idx + 1]?.name, unit,
     });
     const startRest = () => {
       pulse.current?.startRest(completed.completedAt);
       cuedRef.current = null;
-      setRest({ seconds: suggestRestSeconds(exercise), startedAt: Date.now(), pausedAt: null, next: nextGlance, setIndex, exerciseIdx: idx });
+      setRest({ seconds: suggestRestSeconds(exercise), startedAt: Date.now(), pausedAt: null, next: nextGlance, setIndex, exerciseIdx: idx, exerciseName: exercise.name, completedAt: completed.completedAt });
     };
 
     if (paired && canPair) {
       clearRest();
-      setTimeout(() => goToExercise(idx + 1), 220);
+      goToExercise(idx + 1);
       return;
     }
 
@@ -430,7 +469,7 @@ export function SessionMode({
       const previousExercise = lifting[idx - 1];
       const previousData = workoutData?.exercises?.[previousExercise.name] || {};
       if (!isExerciseHandled(previousExercise, previousData)) {
-        setTimeout(() => goToExercise(idx - 1), 220);
+        goToExercise(idx - 1);
         return;
       }
     } else {
@@ -476,6 +515,7 @@ export function SessionMode({
   const swapNote = "Reopen the logged sets before changing which exercise they belong to.";
   const chooseSubstitution = (substitution) => {
     if (liftLogged) return;
+    setChoice(null);
     saveExercise({ ...exData, sets, progressionDecision: undefined, nextPrescription: undefined,
       warmupSets: [], watchSwapAt: new Date().toISOString(), performedName: substitution?.name, substitutionReason: substitution ? substitutionReason : undefined });
     setSheet(null);
@@ -489,7 +529,7 @@ export function SessionMode({
   };
 
   const toggleWarmup = (warmupIndex) => {
-    const step = ramp.steps[warmupIndex];
+    const step = { ...ramp.steps[warmupIndex], weight: toStoredWeight(ramp.steps[warmupIndex].weight, unit) };
     const done = !warmupEntry(exData.warmupSets, step)?.done;
     saveExercise({ ...exData, sets, warmupSets: updateWarmup(exData.warmupSets, step, done, new Date().toISOString(), workingWeight) });
   };
@@ -504,13 +544,16 @@ export function SessionMode({
 
   const finishSession = () => {
     const currentState = workoutData?.sessionState?.[sessionId] || {};
-    onUpdate(`workout.sessionState.${sessionId}`, {
-      ...currentState,
-      status: sessionDone ? "complete" : "active",
-      ...(sessionDone ? { completedAt: new Date().toISOString() } : {}),
+    onUpdate(entryFieldPath("workout", "sessionState", sessionId), {
+      ...currentState, status: sessionDone ? "complete" : "partial", completedAt: new Date().toISOString(), cursor: null,
+      loggedSetCount: lifting.reduce((count, item) => count + completedSetCount(item, workoutData?.exercises?.[item.name] || {}), 0),
     });
-    if (sessionDone) onFinish?.();
-    onClose();
+    clearRest();
+    cancelRestAlert();
+    hideRestTimer();
+    pulse.current?.flush();
+    onFinish?.();
+    closeRunner();
   };
 
   const pauseRest = () => {
@@ -573,11 +616,13 @@ export function SessionMode({
     : null;
 
   const lastLoads = last?.weights.some(weight => weight !== last.weight)
-    ? last.weights.map((weight, index) => `${weight}${NBSP}lb × ${last.reps[index]}`).join(", ")
-    : last && `${last.weight}${NBSP}lb${NBSP}×${NBSP}${last.reps.join(", ")}`;
+    ? last.weights.map((weight, index) => `${formatWeight(weight, unit)} × ${last.reps[index]}`).join(", ")
+    : last && `${formatWeight(last.weight, unit)}${NBSP}×${NBSP}${last.reps.join(", ")}`;
   const lastLine = last ? `Last time, ${dayMonth(last.date)}: ${lastLoads}.` : null;
-  const restGlance = rest && rest.exerciseIdx === idx && rest.next
-    ? [rest.next.line, rest.next.ghost].filter(Boolean).join(" · ")
+  const glance = rest?.exerciseIdx === idx ? buildNextGlance({ sets, completedIndex: rest.setIndex,
+    exerciseName: exercise.name, last: lastRaw, nextExerciseName: lifting[idx + 1]?.name, unit }) : null;
+  const restGlance = glance
+    ? [glance.line, glance.ghost].filter(Boolean).join(" · ")
     : nextSetIndex >= 0 ? `Next: set ${nextSetIndex + 1} of ${sets.length}` : null;
   const restStatus = !rest ? "" : restOver ? "Rest is over." : rest.pausedAt ? "Rest paused." : `Rest: ${spokenClock(rest.seconds)}.`;
   const showArbitration = arbitration.status !== "single" && arbitration.status !== "keep";
@@ -595,18 +640,18 @@ export function SessionMode({
   const warmupList = ramp && (
     <ul className="rows" data-testid="warmup-ramp">
       {ramp.steps.map((rampStep, index) => {
-        const done = Boolean(warmupEntry(exData.warmupSets, rampStep)?.done);
+        const done = Boolean(warmupEntry(exData.warmupSets, { ...rampStep, weight: toStoredWeight(rampStep.weight, unit) })?.done);
         return (
           <li key={`${rampStep.weight}-${rampStep.reps}`}>
             <button type="button" className="row" aria-pressed={done} onClick={() => toggleWarmup(index)}>
               <Icon name={done ? "done" : "open"} className={done ? "good" : "c2"} />
-              <span className="n grow">{rampStep.weight}{NBSP}lb{NBSP}×{NBSP}{rampStep.reps}</span>
+              <span className="n grow">{rampStep.weight}{NBSP}{unit}{NBSP}×{NBSP}{rampStep.reps}</span>
               <span className="t-s c2">{rampStep.label}</span>
             </button>
           </li>
         );
       })}
-      <li className="row" style={{ minHeight: 40 }}><span className="t-s c2">Then your working sets at {workingWeight}{NBSP}lb.</span></li>
+      <li className="row" style={{ minHeight: 40 }}><span className="t-s c2">Then your working sets at {displayWorking}{NBSP}{unit}.</span></li>
     </ul>
   );
 
@@ -629,12 +674,12 @@ export function SessionMode({
   return (
     <Flow label={`${sessionLabel} workout session`} onClose={onClose} data-screen="session">
       <div className="shell session-shell" style={isBroadsheet ? { maxWidth: "none" } : undefined}>
-        <TopBar title={sessionLabel} close="Exit" onClose={onClose} status={syncStatus({ online, saving, savePending })}>
+        <TopBar title={sessionLabel} close="Exit" onClose={onClose} status={syncStatus({ online, saving, savePending, storageRisk })}>
           <span className="t-s c2" style={{ flex: "none" }} aria-label={`Exercise ${idx + 1} of ${lifting.length}`}>{idx + 1} of {lifting.length}</span>
         </TopBar>
         <p className="sr" role="status">{restStatus}</p>
         {todayKey === getTodayKey() && strap && (
-          <WhoopWorkoutPulse key={strap.owner + todayKey + sessionId} ref={pulse} saved={workoutData?.whoopHeartRate?.[sessionId]}
+          <WhoopWorkoutPulse unit={unit} key={strap.owner + todayKey + sessionId} ref={pulse} saved={workoutData?.whoopHeartRate?.[sessionId]}
             workout={workoutData} data={allData} dateKey={todayKey}
             onSave={summary => onUpdate(`workout.whoopHeartRate.${sessionId}`, { ...summary, label: sessionLabel })} />
         )}
@@ -722,19 +767,19 @@ export function SessionMode({
                     <button type="button" className="btn btn-s btn-sm" onClick={() => saveExercise({ ...exData, sets, skipped: undefined })}>Undo skip</button>
                   </div>
                 ) : (
-                  <LoggedSets exercise={exercise} sets={sets} activeIndex={view === "edit" ? currentIndex : -1} freshIndex={view === "rest" ? justLogged : -1} recordIndex={recordIndex} onSelect={openSetForEdit} />
+                  <LoggedSets unit={unit} exercise={exercise} sets={sets} activeIndex={view === "edit" ? currentIndex : -1} freshIndex={view === "rest" ? justLogged : -1} recordIndex={recordIndex} onSelect={openSetForEdit} />
                 )}
 
                 {view === "rest" && (
                   <>
-                    {justLogged >= 0 && <CascadeSet set={sets[justLogged]} showOffer isLast compact offerLabel={`Add to set ${justLogged + 1}`} onChange={(nextSet) => replaceSet(justLogged, nextSet)} />}
+                    {justLogged >= 0 && <CascadeSet unit={unit} set={sets[justLogged]} showOffer isLast compact offerLabel={`Add to set ${justLogged + 1}`} onChange={(nextSet) => replaceSet(justLogged, nextSet)} />}
                     <RestCard rest={rest} remaining={restRemaining} over={restOver} onPause={pauseRest} onAdd={addRest} />
                     {restGlance && <p className="t-s c2" data-testid="rest-glance">{restGlance}</p>}
                   </>
                 )}
 
                 {(view === "set" || view === "edit") && (
-                  <CurrentSetComposer
+                  <CurrentSetComposer unit={unit}
                     key={`${exercise.name}-${currentIndex}`}
                     exercise={exercise}
                     sets={sets}
@@ -757,8 +802,8 @@ export function SessionMode({
                 {(view === "done" || view === "skipped") && nextPrescription && (
                   <section className="card" data-testid="next-session-prescription" aria-labelledby="next-session" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                     <h3 id="next-session" className="t-ss">Next session</h3>
-                    <p className="n">{formatPrescription(nextPrescription)}</p>
-                    <p className="t-s c2">{nextPrescription.rationale}</p>
+                    <p className="n">{formatPrescription(nextPrescription, unit)}</p>
+                    <p className="t-s c2">{weightText(nextPrescription.rationale, unit)}</p>
                   </section>
                 )}
 
@@ -794,7 +839,7 @@ export function SessionMode({
               {showArbitration && railCard(arbitration.headline, <p className="t-s c2">{arbitration.guidance}</p>, "session-arbitration")}
               {railCard("Fatigue watch", <p className="t-s c2"><span className="t-bs" style={{ color: "var(--ink)" }}>{deload.headline}.</span> {deload.guidance}</p>)}
               <div style={{ padding: "10px 0", borderBottom: "1px solid var(--line)" }}><VolumeAfter projection={volumeProjection} /></div>
-              {plates && railCard("Plate math", <p className="n-s">{workingWeight}{NBSP}lb: {plates.label}</p>)}
+              {plates && railCard("Plate math", <p className="n-s">{displayWorking}{NBSP}{unit}: {plates.label}</p>)}
               {ramp && railCard("Warm-up ramp", warmupList)}
               {subs && railCard(`Swap ${exercise.name}`, swapList)}
             </aside>
@@ -828,7 +873,7 @@ export function SessionMode({
             <input className="input" type="text" autoComplete="off" maxLength={140} value={note} onChange={(event) => { setNote(event.target.value); writeExerciseNote(owner, exercise.name, event.target.value); }} />
           </label>
           {plates && (
-            <div className="kv"><span className="t-ss">Plate math</span><span className="n-s">{workingWeight}{NBSP}lb: {plates.label}</span></div>
+            <div className="kv"><span className="t-ss">Plate math</span><span className="n-s">{displayWorking}{NBSP}{unit}: {plates.label}</span></div>
           )}
           {ramp && !isBroadsheet && (
             <section aria-labelledby="ramp-title" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -836,6 +881,7 @@ export function SessionMode({
               {warmupList}
             </section>
           )}
+          {!sessionDone && <button type="button" className="btn btn-s" onClick={() => setSheet("finish-early")}>End session early</button>}
           <div data-testid="skip-row" style={{ display: "flex", flexDirection: "column", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 8 }}>
             {exData.skipped ? (
               <button type="button" className="btn btn-s" onClick={() => { saveExercise({ ...exData, sets, skipped: undefined }); setSheet(null); }}>Undo skip</button>
@@ -852,6 +898,12 @@ export function SessionMode({
             )}
           </div>
         </div>
+      </Sheet>
+
+      <Sheet open={sheet === "finish-early"} title="End session early?" onClose={() => setSheet(null)}>
+        <p className="t-s">Your logged sets stay in your history. Other sessions today stay on your plan.</p>
+        <button type="button" className="btn btn-p btn-b" onClick={finishSession}>Save partial session</button>
+        <button type="button" className="btn btn-s btn-b" onClick={() => setSheet(null)}>Keep training</button>
       </Sheet>
 
       <Sheet open={sheet === "swap"} title={`Swap ${exercise.name}`} onClose={() => setSheet(null)}>

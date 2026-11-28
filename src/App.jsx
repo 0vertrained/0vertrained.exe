@@ -22,12 +22,17 @@ import { logOut, ensureProfileExists } from "./auth";
 import { useMediaQuery, useIsDesktop, BROADSHEET_QUERY } from "./ui/useMediaQuery";
 import { CommandPalette } from "./ui/CommandPalette";
 import { supabase } from "./supabaseClient";
-import { entryBackupError, hydrateEntryDays, entryStatsCsv } from "./entryBackup";
-import { backupSession, loadAllEntriesChecked, loadRecentEntries, loadOlderEntries, entriesWindowCutoff, saveEntry, importEntries, loadProgramChecked, saveProgram, loadSettingsChecked, saveSettings, patchSettings, DEFAULT_SETTINGS, setCachedUserId, clearCachedUserId } from "./data";
+import { PASTE_LIMIT_BYTES, createTrainingBackup, readTrainingBackup } from "./trainingBackup";
+import { hydrateEntryDays, entryStatsCsv } from "./entryBackup";
+import { backupSession, loadAllEntriesChecked, loadRecentEntries, loadOlderEntries, entriesWindowCutoff, saveEntry, restoreTrainingBackup, loadProgramChecked, saveProgram, loadSettingsChecked, saveSettings, patchSettings, DEFAULT_SETTINGS, setCachedUserId, clearCachedUserId } from "./data";
 import { readCache, writeCache, clearCache, getCacheStatus } from "./appDataCache";
-import { readPendingSaves, writePendingSaves } from "./pendingSavesStore";
+import { offlineSessionOwner } from "./offlineSession";
+import { createEntrySaveQueue } from "./entrySaveQueue";
+import { APP_FOREGROUND_EVENT } from "./integrations/appForeground";
 import { clearRecoveryDashboardCache } from "./recoveryDashboardSessionCache";
 import AuthScreen from "./AuthScreen";
+import { clearSetupDraft } from "./onboardingDraft";
+import { cleanDeletedDevice, markDeletedForCleanup, requestDeletion, retryDeletedDeviceCleanup } from "./accountDeletion";
 import { mergeOnboardingSettings, resolveOnboardingProgramPreset, buildOnboardingBuilderInput } from "./onboardingSetup";
 import { buildProgramPlan, buildProgramBuilderSettingsPatch } from "./programBuilder";
 import { loadOuraData, calcRecoveryScore as calcOuraRecovery, clearAlertHistory } from "./oura";
@@ -42,7 +47,7 @@ import { Header } from "./AppHeader";
 import { BottomNav, QuickActionSheet, QUICK_ACTIONS, COACH_ACTION, TABS_ORDER } from "./AppBottomNav";
 import { Flow, Icon, Toast, TopBar } from "./ui/ledger";
 import { NavMain } from "./ui/navTransition";
-import { setUiHaptics } from "./native";
+import { cancelRestAlert, hideRestTimer, nativePlugin, setUiHaptics } from "./native";
 import { useAppIntegrationSync } from "./integrations/useAppIntegrationSync";
 import { useHealthDaily } from "./health/useHealthDaily";
 import { setWhoopBluetoothOwner } from "./whoop/bluetooth";
@@ -135,7 +140,15 @@ function AppInner({ onThemeChange }) {
     const nextTop = tabScrollPositions.current[t] ?? 0;
     requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo({ top: nextTop, left: 0, behavior: "auto" })));
   };
-  const [data, setData]           = useState({});
+  const [data, renderData] = useState({});
+  const currentEntries = useRef({});
+  // Phone and Watch can produce several edits in the same render. Apply each
+  // against the latest snapshot and finish local persistence inside the event.
+  const setData = useCallback((value) => {
+    const next = typeof value === "function" ? value(currentEntries.current) : value;
+    currentEntries.current = next;
+    renderData(next);
+  }, []);
   const [program, setProgram]     = useState(null); // null = not loaded yet
   const [myUsername, setMyUsername]   = useState(null);
   const [settings, setSettings]       = useState(DEFAULT_SETTINGS);
@@ -176,7 +189,15 @@ function AppInner({ onThemeChange }) {
   // shown (cached) content. Drives the quiet RefreshingBar so a cached tab never
   // blanks between the cache paint and the network refresh.
   const [refreshing, setRefreshing] = useState(false);
+  const [accountNotice, setAccountNotice] = useState("");
+  useEffect(() => {
+    if (demoMode) return;
+    retryDeletedDeviceCleanup();
+    window.addEventListener(APP_FOREGROUND_EVENT, retryDeletedDeviceCleanup);
+    return () => window.removeEventListener(APP_FOREGROUND_EVENT, retryDeletedDeviceCleanup);
+  }, [demoMode]);
   const [authReady, setAuthReady] = useState(false);
+  const [offlineIdentity, setOfflineIdentity] = useState(false);
   const [saving, setSaving]       = useState(false);
   const [, setSelectedDay] = useState(null);
   const [logDate, setLogDate]     = useState(null); // null = today; "YYYY-MM-DD" = past date
@@ -214,15 +235,32 @@ function AppInner({ onThemeChange }) {
   }, [isBroadsheet]);
   const [toast, setToast]         = useState(null);
   const [exportModal, setExportModal] = useState(null);
+  const [restorePreview, setRestorePreview] = useState(null);
+  const restoreLock = useRef(false);
   const [importOpen, setImportOpen]   = useState(false);
   const [isOnline, setIsOnline] = useState(true);
-  const [pendingSaves, setPendingSaves] = useState({});
+  const [entrySync, setEntrySync] = useState({ pending: {} });
+  const [entryQueue] = useState(() => createEntrySaveQueue({ upload: saveEntry, notify: setEntrySync }));
+  const pendingSaves = entrySync.owner === user?.id ? entrySync.pending : {};
   const [bootRecovery, setBootRecovery] = useState(null);
   // One call across the app (sharedCall.js): Recovery's latest data load and
   // Today's own read, each tagged with the account it belongs to.
   const [recoveryLoad, setRecoveryLoad] = useState(null);
   const accountOwner = user?.id ?? null;
-  const integrationAccountReady = accountReady && !demoMode && Boolean(accountOwner) && loadedOwner === accountOwner;
+  const previousOwner = useRef(null);
+  const localBackupSession = useRef(null);
+  useEffect(() => {
+    if (previousOwner.current && previousOwner.current !== accountOwner) {
+      cancelRestAlert();
+      hideRestTimer();
+    }
+    previousOwner.current = accountOwner;
+    const session = { owner: accountOwner };
+    localBackupSession.current = session;
+    return () => { localBackupSession.current = null; };
+  }, [accountOwner, offlineIdentity]);
+  const localAccountReady = accountReady && !demoMode && Boolean(accountOwner) && loadedOwner === accountOwner;
+  const integrationAccountReady = localAccountReady && !offlineIdentity;
   const integrationRevision = useAppIntegrationSync({ owner: accountOwner, ready: integrationAccountReady });
   const currentLoad = recoveryLoad?.owner === accountOwner ? recoveryLoad : null;
   const currentDayKey = getTodayKey();
@@ -238,16 +276,7 @@ function AppInner({ onThemeChange }) {
   const [, setCacheStatus] = useState({ cached: false }); // track cache status for potential UI feedback
   const fileRef    = useRef();
 
-  const saveTimers = useRef({});
-  const dayUploads = useRef(new Map());
   const hasLoadedRef = useRef(null); // stores the user id that was last loaded
-  // The user whose durable offline queue has been flushed (see the
-  // flush effect below). Declared up here so the logged-out branch of
-  // the load effect can reset it.
-  const pendingFlushedRef = useRef(null);
-
-
-
   // Demo page is a hash route (#/demo) so it's shareable and works logged-out.
   useEffect(() => {
     const onHash = () => setShowDemo(/#\/?demo\b/.test(window.location.hash || ""));
@@ -334,8 +363,37 @@ function AppInner({ onThemeChange }) {
       setCachedUserId(DEMO_USER.id);
       return;
     }
+    let cachedOwner = offlineSessionOwner();
+    if (cachedOwner && readCache(cachedOwner)?.settings) {
+      setOfflineIdentity(true);
+      setUser({ id: cachedOwner });
+      setAuthReady(true);
+    } else cachedOwner = null;
+    const acceptIdentity = () => {
+      if (!cachedOwner) return;
+      cachedOwner = null;
+      hasLoadedRef.current = null;
+      setOfflineIdentity(false);
+    };
+    const confirmOnline = () => {
+      // getSession uses the SDK refresh flow when the cached token expired.
+      // Keep local edits journaled until the SDK confirms this account.
+      if (cachedOwner && navigator.onLine) {
+        void supabase.auth.getSession().then(({ data }) => {
+          if (cachedOwner && data?.session?.user) {
+            acceptIdentity();
+            setCachedUserId(data.session.user.id);
+            setUser(data.session.user);
+          }
+        }).catch(() => {});
+      }
+    };
+    window.addEventListener("online", confirmOnline);
+    window.addEventListener(APP_FOREGROUND_EVENT, confirmOnline);
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       const u = session?.user ?? null;
+      if (event === "INITIAL_SESSION" && !u && cachedOwner) return;
+      if (u || event === "SIGNED_OUT") acceptIdentity();
       if (["INITIAL_SESSION", "SIGNED_IN", "TOKEN_REFRESHED", "SIGNED_OUT"].includes(event)) {
         void setWhoopBluetoothOwner(event === "SIGNED_OUT" ? null : u?.id ?? null);
       }
@@ -358,7 +416,12 @@ function AppInner({ onThemeChange }) {
         clearAlertHistory(priorUserId);
       }
     });
-    return () => data.subscription.unsubscribe();
+    return () => {
+      cachedOwner = null;
+      window.removeEventListener("online", confirmOnline);
+      window.removeEventListener(APP_FOREGROUND_EVENT, confirmOnline);
+      data.subscription.unsubscribe();
+    };
   }, []);
 
   // Load entries + program — only after auth is confirmed ready
@@ -381,16 +444,13 @@ function AppInner({ onThemeChange }) {
       // page: its settings and username, its in-memory save queue (persisted
       // under its own key, it flushes when that account signs back in), and
       // any save still waiting on its debounce timer.
-      setSettings(DEFAULT_SETTINGS); setMyUsername(null); setPendingSaves({});
+      setSettings(DEFAULT_SETTINGS); setMyUsername(null); entryQueue.open(null);
       setShowTutorial(false); setAccountUnavailable(null);
       // Any way of being signed out (Log out, or another tab), not just Log out:
       // close what was open (the export screen holds the last account's whole
       // history) and start the next sign-in on Today.
       setOverlay(null); setSettingsOpen(false); setTab("Today");
-      setExportModal(null); setImportOpen(false); setLogDate(null); setCoachOpen(false);
-      Object.values(saveTimers.current).forEach((t) => clearTimeout(t));
-      saveTimers.current = {};
-      pendingFlushedRef.current = null;
+      setExportModal(null); setImportOpen(false); setRestorePreview(null); setLogDate(null); setCoachOpen(false);
       hasLoadedRef.current = null;
       setCacheStatus({ cached: false });
       return;
@@ -413,10 +473,7 @@ function AppInner({ onThemeChange }) {
     // local copy is canonical over both the cache snapshot and the fresh fetch
     // (whole-day payloads; last local edit wins — single-account beta). The
     // flush effect below retries each one once the load settles.
-    const storedPending = readPendingSaves(user.id);
-    if (Object.keys(storedPending).length) {
-      setPendingSaves(prev => ({ ...storedPending, ...prev }));
-    }
+    const storedPending = entryQueue.open(user.id);
 
     // A cache without settings can't stand in for the account (the
     // paint would run on defaults with Profile and Settings open), so it gets
@@ -442,6 +499,11 @@ function AppInner({ onThemeChange }) {
       // demo session from remaining visible during revalidation.
       setLoaded(false);
       setRefreshing(false);
+    }
+
+    if (offlineIdentity) {
+      setRefreshing(false);
+      return;
     }
 
     // Step 2: Revalidate in background regardless (stale-while-revalidate)
@@ -504,7 +566,7 @@ function AppInner({ onThemeChange }) {
         // precedence): cached history · fresh recent window · queued offline
         // days (their server copy is by definition stale or absent).
         const cachedHistory = cachedData?.entries || {};
-        let mergedEntries = { ...cachedHistory, ...recent, ...storedPending };
+        let mergedEntries = { ...cachedHistory, ...recent, ...entryQueue.finishBootRead() };
         setData(hydrateEntryDays(mergedEntries));
         perfMark("boot", "revalidate-done");
         setProgram(prog || DEFAULT_PROGRAM);
@@ -551,12 +613,8 @@ function AppInner({ onThemeChange }) {
           if (cancelled) return;
           perfMark("boot", "entries-hydrated");
           if (count > 0) {
-            writeCache(user.id, {
-              entries: mergedEntries,
-              program: prog || DEFAULT_PROGRAM,
-              settings: userSettings,
-              myUsername: username,
-            });
+            const latest = readCache(user.id);
+            if (latest) writeCache(user.id, { ...latest, entries: { ...mergedEntries, ...latest.entries } });
           }
         }).catch(() => {});
       } finally {
@@ -583,7 +641,7 @@ function AppInner({ onThemeChange }) {
     // theme differed from the phone's light/dark setting. (In demo mode it also
     // rebuilt the demo data on every theme change.) bootAttempt is the retry
     // panel's "Try again".
-  }, [user, authReady, demoMode, onThemeChange, bootAttempt]);
+  }, [user, authReady, demoMode, onThemeChange, bootAttempt, entryQueue, setData, offlineIdentity]);
 
 
   // A toast says what just happened. Pass { action, onAction } and it carries
@@ -619,94 +677,19 @@ function AppInner({ onThemeChange }) {
     [program, data, todayKey, currentDayKey, ouraRecovery, customReadiness]);
   const recoveryProgram = todayKey === currentDayKey ? liveProgram : liveTrainingWeek({ program, data, dateKey: currentDayKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness });
 
-  // Debounced per-day save with offline retry queue
-  const scheduleSave = useCallback((dateKey, dayPayload) => {
-    if (demoMode) return;
-    if (saveTimers.current[dateKey]) clearTimeout(saveTimers.current[dateKey]);
-    const timer = setTimeout(async () => {
-      const key = `${user?.id}/${dateKey}`;
-      await dayUploads.current.get(key);
-      if (saveTimers.current[dateKey] !== timer || hasLoadedRef.current !== user?.id) return;
-      setSaving(true);
-      // Serialize a day's uploads so an older request cannot overwrite a
-      // newer, acknowledged watch batch on the server or clear its local queue.
-      const upload = saveEntry(dateKey, dayPayload).catch(() => ({ error: "Save failed" }));
-      dayUploads.current.set(key, upload);
-      const res = await upload;
-      dayUploads.current.delete(key);
-      setSaving(dayUploads.current.size > 0);
-      if (saveTimers.current[dateKey] !== timer || hasLoadedRef.current !== user?.id) return;
-      if (res.error) {
-        // Queue any failed save, not just browser-detected offline failures.
-        // Gyms are full of half-dead networks; navigator.onLine can lie.
-        setPendingSaves(prev => ({ ...prev, [dateKey]: dayPayload }));
-        // Optimistic cache write on FAILURE too, so a reload mid-outage keeps
-        // the queued entry on screen. Belt and suspenders with the
-        // pendingSavesStore overlay on boot.
-        if (user?.id && accountReadyRef.current) { // only once the account's settings are known
-          writeCache(user.id, {
-            entries: { ...data, [dateKey]: dayPayload },
-            program,
-            settings,
-            myUsername,
-          });
-        }
-        showToast(isOnline ? "Save pending — will retry" : "Queued offline save");
-      } else {
-        setPendingSaves(prev => {
-          const next = { ...prev };
-          delete next[dateKey];
-          return next;
-        });
-        // Keep cache warm with the saved entry. Use the payload directly so the
-        // cache cannot lag behind React state captured by this debounced closure.
-        if (user?.id && accountReadyRef.current) { // only once the account's settings are known
-          writeCache(user.id, {
-            entries: { ...data, [dateKey]: dayPayload },
-            program,
-            settings,
-            myUsername,
-          });
-        }
-      }
-    }, 700);
-    saveTimers.current[dateKey] = timer;
-    // showToast is a stable useCallback([]) — intentionally omitted; including
-    // it makes the React Compiler drop memoization here (compile-skip error).
-  }, [demoMode, isOnline, user?.id, data, program, settings, myUsername]);
+  const scheduleSave = (dateKey, dayPayload) => {
+    if (localAccountReady) entryQueue.stage(accountOwner, { [dateKey]: dayPayload });
+  };
 
-  // Flush the durable offline queue once per loaded user. Gated on
-  // `loaded` so the data overlay in the load effect has already landed; the
-  // ref makes the scheduleSave dependency churn harmless (re-runs no-op).
-  // Declared AFTER scheduleSave — the dependency array evaluates at render
-  // time, so referencing the const above avoids a temporal-dead-zone crash.
-  // Gated on accountReady, not just loaded: behind the retry panel the
-  // account's settings are unknown.
   useEffect(() => {
-    const uid = user?.id;
-    if (!uid || demoMode || !accountReady) return;
-    if (pendingFlushedRef.current === uid) return;
-    pendingFlushedRef.current = uid;
-    Object.entries(readPendingSaves(uid)).forEach(([dateKey, payload]) => scheduleSave(dateKey, payload));
-  }, [user?.id, demoMode, accountReady, scheduleSave]);
+    if (integrationAccountReady) entryQueue.start(accountOwner);
+    else entryQueue.suspend();
+    return () => entryQueue.suspend();
+  }, [entryQueue, integrationAccountReady, accountOwner]);
 
-  // Write-through: every queue change persists, so an iOS suspend or
-  // app close mid-outage keeps queued workouts. The empty-pre-flush
-  // guard stops the initial {} render from deleting a stored queue before the
-  // load effect has merged it into state.
   useEffect(() => {
-    const uid = user?.id;
-    if (!uid || demoMode) return;
-    if (pendingFlushedRef.current !== uid && Object.keys(pendingSaves).length === 0) return;
-    writePendingSaves(uid, pendingSaves);
-  }, [pendingSaves, user?.id, demoMode]);
-
-  // Clear all pending save timers on unmount
-  useEffect(() => {
-    return () => {
-      Object.values(saveTimers.current).forEach(t => clearTimeout(t));
-    };
-  }, []);
+    if (entrySync.failed) showToast("Save pending — will retry", { action: "Retry now", onAction: entryQueue.retry });
+  }, [entryQueue, entrySync.failed, showToast]);
 
   // A device that turned notifications on before the push endpoint was
   // routed holds a subscription the server never stored. Send it again once
@@ -718,36 +701,27 @@ function AppInner({ onThemeChange }) {
     import("./push").then((m) => m.resyncPushSubscription()).catch(() => {});
   }, [loaded, user?.id, demoMode]);
 
-  // Monitor online/offline status and retry pending saves
   useEffect(() => {
     setIsOnline(navigator.onLine);
-    
     const handleOnline = () => {
       setIsOnline(true);
-      // Retry pending saves. Toast only when something is actually
-      // queued, and say how much — "retrying saves" with nothing pending read
-      // like the app had been silently failing.
-      const pendingCount = Object.keys(pendingSaves).length;
-      if (pendingCount > 0) {
-        showToast(`Back online — retrying ${pendingCount} save${pendingCount === 1 ? "" : "s"}`);
-        Object.entries(pendingSaves).forEach(([dateKey, payload]) => {
-          scheduleSave(dateKey, payload);
-        });
-      }
+      const count = Object.keys(entryQueue.pending()).length;
+      if (count) showToast(`Back online — retrying ${count} save${count === 1 ? "" : "s"}`);
+      entryQueue.retry();
     };
-    
     const handleOffline = () => {
       setIsOnline(false);
       showToast("Offline mode — saves queued");
     };
-    
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener(APP_FOREGROUND_EVENT, entryQueue.retry);
     return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener(APP_FOREGROUND_EVENT, entryQueue.retry);
     };
-  }, [pendingSaves, scheduleSave, showToast]);
+  }, [entryQueue, showToast]);
 
   const updateEntryAtDate = (dateKey, path, value) => {
     setData(prev => {
@@ -755,13 +729,12 @@ function AppInner({ onThemeChange }) {
       const beforeEdit = snapshotOnTrainingWrite({ entry: current, program, data: prev, dateKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, path });
       const updated = setPath(beforeEdit, path, value);
       const next = { ...prev, [dateKey]: updated };
-      // Optimistically cache local edits so a reload does not drop visible work
-      // while a debounced/offline save is still pending. Only once the
-      // account's settings are known (accountReady).
+      // Reserve storage for the unsynced edit before refreshing the disposable
+      // account cache, especially on devices close to their storage quota.
+      scheduleSave(dateKey, updated);
       if (!demoMode && user?.id && accountReadyRef.current) {
         writeCache(user.id, { entries: next, program, settings, myUsername });
       }
-      scheduleSave(dateKey, updated);
       return next;
     });
   };
@@ -770,13 +743,7 @@ function AppInner({ onThemeChange }) {
 
   // In the iPhone app: today's lifting to the watch, and the sets logged on
   // the watch into the log. Nothing in a browser.
-  const stageWatchDays = (days) => {
-    if (!user?.id || !accountReadyRef.current) return false;
-    const queued = { ...readPendingSaves(user.id), ...days };
-    if (!writePendingSaves(user.id, queued, { allowEviction: false })) return false;
-    setPendingSaves(previous => ({ ...previous, ...days }));
-    return true;
-  };
+  const stageWatchDays = days => integrationAccountReady && !entryQueue.isPaused() && entryQueue.stage(accountOwner, days, { requireDurable: true });
   const saveRehearsalAttempt = (dateKey, raw) => {
     const attempt = rehearsalAttempt(raw);
     if (!attempt || !validCourseDate(dateKey) || (!demoMode && !integrationAccountReady)) return false;
@@ -802,13 +769,13 @@ function AppInner({ onThemeChange }) {
       const current = prev[dateKey] || defaultDay();
       const updated = { ...current, workout: recordClimb(current.workout, value, owner, program) || current.workout };
       const next = { ...prev, [dateKey]: updated };
-      if (!demoMode && accountReadyRef.current) writeCache(owner, { entries: next, program, settings, myUsername });
       scheduleSave(dateKey, updated);
+      if (!demoMode && accountReadyRef.current) writeCache(owner, { entries: next, program, settings, myUsername });
       return next;
     });
     return true;
   };
-  useWatchBridge({ owner: accountOwner, builderPreferences: settings?.programBuilder, ready: integrationAccountReady, data, program, wearableScore: ouraRecovery, readiness: customReadiness, updateEntryAtDate, stageDays: stageWatchDays });
+  useWatchBridge({ owner: accountOwner, weightUnit: settings?.weightUnit, builderPreferences: settings?.programBuilder, ready: integrationAccountReady, data, program, wearableScore: ouraRecovery, readiness: customReadiness, updateEntryAtDate, stageDays: stageWatchDays });
   useWatchRuns({ owner: accountOwner, ready: integrationAccountReady, data, program, updateEntryAtDate, showToast, stageDays: stageWatchDays });
   useHealthDaily({ owner: accountOwner, ready: integrationAccountReady, data, wearables: Boolean(settings?.ouraConnected || settings?.whoopConnected), updateEntryAtDate });
   useWidgetCards({ ready: accountReady && !demoMode && Boolean(user?.id), data, program, wearableScore: ouraRecovery, readiness: customReadiness });
@@ -903,6 +870,9 @@ function AppInner({ onThemeChange }) {
   // Handle tutorial completion — apply full setup payload + mark onboarded.
   // Backward compatible: older callers pass a bare program-preset id string.
   const handleTutorialComplete = async (payload) => {
+    const owner = user?.id;
+    const current = demoMode ? () => true : backupSession(owner);
+    if (!current()) return;
     const setup = typeof payload === "string" ? { programPreset: payload } : (payload || {});
 
     // Merge onboarding fields over existing settings without clobbering
@@ -959,15 +929,18 @@ function AppInner({ onThemeChange }) {
       let programRes, settingsRes;
       try {
         programRes = await saveProgram(programToSave);
+        if (!current()) return;
         settingsRes = programRes?.error ? null : await patchSettings(onboardingPatch);
       } catch (e) {
         programRes = { error: e?.message || "save failed" };
       }
+      if (!current()) return;
       if (programRes?.error || settingsRes?.error) {
         showToast("Setup didn't save. Check your connection and tap Go to Today again.");
         return;
       }
     }
+    clearSetupDraft(owner);
     setShowTutorial(false);
     setProgram(programToSave);
     setSettings(mergedSettings);
@@ -1063,7 +1036,11 @@ function AppInner({ onThemeChange }) {
   // shown on the export screen and in the "Shared" toast. A separate toast
   // would sit under the full-screen export screen, or be replaced by "Shared".
   const [importing, setImporting] = useState(null);
-  const beginBackup = () => demoMode || integrationAccountReady ? backupSession(accountOwner) : () => false;
+  const beginBackup = () => {
+    if (demoMode || integrationAccountReady) return backupSession(accountOwner);
+    const session = localBackupSession.current;
+    return () => Boolean(localAccountReady && session && session.owner === accountOwner && localBackupSession.current === session);
+  };
   const deliver = async (current, text, filename, mime, label, note = null) => {
     if (!current()) return;
     try {
@@ -1096,11 +1073,18 @@ function AppInner({ onThemeChange }) {
   const loadFullHistory = async (current) => {
     if (!current()) return null;
     if (demoMode) return { history: data, note: null };
+    if (offlineIdentity) return { history: data, note: "Offline export includes the history saved on this device." };
+    const initial = currentEntries.current;
+    const pendingAtStart = entryQueue.pending();
     let server = {};
     let complete = false;
     try { ({ entries: server, complete } = await loadAllEntriesChecked(accountOwner)); } catch { /* keep what's in memory */ }
     if (!current()) return null;
-    const merged = { ...(server || {}), ...data };
+    // A second device may have changed a previously cached day. Keep fresh
+    // server values unless this phone actually edited the day during export.
+    const currentDays = currentEntries.current;
+    const edited = Object.fromEntries(Object.entries(currentDays).filter(([date, day]) => day !== initial[date]));
+    const merged = { ...currentDays, ...server, ...pendingAtStart, ...edited, ...entryQueue.pending() };
     return {
       history: Object.fromEntries(Object.keys(merged).sort().map((key) => [key, merged[key]])),
       note: complete ? null : "The server couldn't be reached, so this has only what's on this device.",
@@ -1109,7 +1093,8 @@ function AppInner({ onThemeChange }) {
   const exportJSON = async () => {
     const current = beginBackup();
     const result = await loadFullHistory(current);
-    if (result && current()) return deliver(current, JSON.stringify(result.history, null, 2), `athlete_data_${getTodayKey()}.json`, "application/json", "JSON Backup", result.note);
+    if (result && current()) return deliver(current, JSON.stringify(createTrainingBackup({ entries: result.history,
+      program: program || DEFAULT_PROGRAM, settings: settingsRef.current, complete: !result.note })), `athlete_data_${getTodayKey()}.json`, "application/json", "JSON Backup", result.note);
   };
   const exportCSV = async () => {
     const current = beginBackup();
@@ -1117,50 +1102,66 @@ function AppInner({ onThemeChange }) {
     if (result && current()) return deliver(current, entryStatsCsv(result.history), `athlete_stats_${getTodayKey()}.csv`, "text/csv", "CSV Export", result.note);
   };
 
-  const importFromText = async (text, current = beginBackup()) => {
+  const importFromText = (text, current = beginBackup(), fromFile = false) => {
     if (!current()) return;
-    if (typeof text !== "string" || new Blob([text]).size > 5 * 1024 * 1024) { showToast("File too large (max 5MB)"); return; }
-    let parsed; try { parsed = JSON.parse(text); } catch { showToast("Invalid JSON"); return; }
-    const invalid = entryBackupError(parsed);
-    if (invalid) { showToast(invalid); return; }
-    const importedDays = hydrateEntryDays(parsed);
-    if (demoMode) {
-      setData(importedDays);
-      setImportOpen(false);
-      showToast("Demo import loaded locally");
+    if (typeof text !== "string") { showToast("Could not read the backup."); return; }
+    if (!fromFile && new Blob([text]).size > PASTE_LIMIT_BYTES) { showToast("For backups over 50 MB, choose Import from a file."); return; }
+    let raw;
+    try { raw = JSON.parse(text); } catch { showToast("Invalid JSON"); return; }
+    const backup = readTrainingBackup(raw);
+    if (backup.error) { showToast(backup.error); return; }
+    setRestorePreview({ owner: accountOwner, current, backup });
+    setImportOpen(false);
+  };
+
+  const confirmRestore = async () => {
+    const { backup, current } = restorePreview;
+    if (!current() || restoreLock.current) return;
+    if (!demoMode && (!integrationAccountReady || refreshing)) { showToast("Reconnect and finish syncing this account before restoring."); return; }
+    if (!demoMode && Object.keys(entryQueue.pending()).length) {
+      entryQueue.retry();
+      showToast("Sync your pending changes before restoring. Then try again.");
       return;
     }
-    if (importing?.owner === accountOwner) return;
+    restoreLock.current = true;
     setImporting({ owner: accountOwner, current });
+    const resumeUploads = !demoMode && entryQueue.pauseUploads();
     try {
-      const res = await importEntries(parsed, accountOwner);
-      if (!current()) return;
-      if (res.error) { showToast(res.error); return; }
-      // Only the verified imported days changed. Keep unrelated local edits
-      // and older cached history, even if the network drops after the write.
-      setData(previous => ({ ...previous, ...importedDays }));
-      const cached = readCache(accountOwner);
-      writeCache(accountOwner, {
-        entries: { ...cached?.entries, ...recoveryInputs.current.data, ...importedDays },
-        program: cached?.program ?? program, settings: settingsRef.current, myUsername,
-      });
-      setImportOpen(false);
-      showToast("Data imported");
-    } catch { if (current()) showToast("Could not import the backup. Try again."); }
-    finally { setImporting(previous => previous?.current === current ? null : previous); }
+      if (!demoMode) {
+        await entryQueue.whenIdle();
+        if (!current()) return;
+        const res = await restoreTrainingBackup(backup, accountOwner);
+        if (!current()) return;
+        if (res.error) { showToast(res.error); return; }
+      }
+      const imported = { ...hydrateEntryDays(backup.entries), ...(!demoMode && entryQueue.pending()) };
+      const nextSettings = { ...settingsRef.current, ...backup.preferences };
+      setData(previous => ({ ...previous, ...imported }));
+      if (!backup.legacy) {
+        setProgram(backup.program);
+        setSettings(nextSettings);
+      }
+      if (!demoMode) {
+        const cached = readCache(accountOwner);
+        writeCache(accountOwner, { entries: { ...cached?.entries, ...currentEntries.current },
+          program: backup.program ?? program, settings: nextSettings, myUsername });
+      }
+      setRestorePreview(null);
+      showToast(demoMode ? "Backup restored in demo" : "Backup restored");
+    } catch { if (current()) showToast("Restore could not be confirmed. Keep the file and try again."); }
+    finally {
+      if (resumeUploads) resumeUploads();
+      restoreLock.current = false;
+      setImporting(previous => previous?.current === current ? null : previous);
+    }
   };
 
   const importFile = (e) => {
     const file = e.target.files[0]; if (!file) return;
     const current = beginBackup();
     if (!current()) return;
-    if (file.size > 5 * 1024 * 1024) {
-      showToast("File too large (max 5MB)");
-      e.target.value = "";
-      return;
-    }
     const reader = new FileReader();
-    reader.onload = ev => importFromText(ev.target.result, current);
+    reader.onload = ev => importFromText(ev.target.result, current, true);
     reader.onerror = () => { if (current()) showToast("Could not read the backup file."); };
     reader.readAsText(file); e.target.value = "";
   };
@@ -1179,7 +1180,7 @@ function AppInner({ onThemeChange }) {
     </div>
   );
   if (showDemo) return <Suspense fallback={null}><DemoPage signedIn={Boolean(user)} onClose={() => { try { history.replaceState(null, "", window.location.pathname + window.location.search); } catch {} setShowDemo(false); }} /></Suspense>;
-  if (!user && !demoMode) return <AuthScreen onAuthed={u => { void setWhoopBluetoothOwner(u?.id ?? null); setUser(u); }} />;
+  if (!user && !demoMode) return <AuthScreen initialNotice={accountNotice} onAuthed={u => { setAccountNotice(""); void setWhoopBluetoothOwner(u?.id ?? null); setUser(u); }} />;
 
   const yesterdayKey = (() => {
     const d = new Date(); d.setDate(d.getDate() - 1);
@@ -1197,6 +1198,32 @@ function AppInner({ onThemeChange }) {
   // Loading state first, so the tabs show their skeletons, not samples built
   // from the defaults, until the account answers.
   const retryBoot = () => { hasLoadedRef.current = null; setLoaded(false); setAccountUnavailable(null); setBootAttempt((n) => n + 1); };
+  const handleDeleteAccount = async password => {
+    if (demoMode || !integrationAccountReady) throw new Error("Open your signed-in profile to delete your account.");
+    const owner = accountOwner;
+    const current = backupSession(owner);
+    await requestDeletion(owner, password, current);
+    markDeletedForCleanup(owner);
+    const receipt = "Your 0VERTRAINED account has been deleted.";
+    if (current()) {
+      entryQueue.open(null);
+      hasLoadedRef.current = null;
+      setLoadedOwner(null);
+      setAccountNotice(receipt);
+      window.location.hash = "signin";
+      void nativePlugin("OTWidget")?.update({ cards: "[]" })?.catch(() => {});
+      void setWhoopBluetoothOwner(null);
+      // Supabase's local scope removes this device's auth session after the server deletes the identity.
+      const signingOut = supabase.auth.signOut({ scope: "local" });
+      clearCachedUserId();
+      setUser(previous => previous?.id === owner ? null : previous);
+      await signingOut.catch(() => {});
+    }
+    const cleaned = await cleanDeletedDevice(owner);
+    if (!cleaned) setAccountNotice(previous => previous === receipt
+      ? "Your account has been deleted. Reopen the app to finish removing local data. On iPhone, install the latest version and unlock the phone."
+      : previous);
+  };
   const handleLogout = async () => { if (!demoMode) { const id = user?.id || hasLoadedRef.current; await logOut(); void setWhoopBluetoothOwner(null); clearCache(id); clearRecoveryDashboardCache(id); clearAlertHistory(id); } setUser(demoMode ? DEMO_USER : null); hasLoadedRef.current = null; };
   const firstWeek = loaded && isFirstWeekUser(settings, data);
   const appLoadState = resolveLoadState({ loaded, refreshing });
@@ -1231,10 +1258,10 @@ function AppInner({ onThemeChange }) {
       <a className="skip" href="#main">Skip to content</a>
       {showTutorial && (
         <Suspense fallback={null}>
-          <Tutorial onComplete={handleTutorialComplete} />
+          <Tutorial owner={demoMode ? null : user?.id} onComplete={handleTutorialComplete} />
         </Suspense>
       )}
-      <Header title={bar.title} sub={bar.sub} back={bar.back} onBack={bar.onBack} close={bar.close} onClose={bar.onClose} saving={saving} demoMode={demoMode} onOpenProfile={overlay === "profile" && !isDesktop ? undefined : openProfile} isOnline={isOnline} pendingSaves={pendingSaves} currentTab={overlay === "profile" ? null : tab} onTabChange={changeTab} onQuickAction={() => setSheetOpen(true)} onOpenPalette={() => setPaletteOpen(true)} tabsOrder={TABS_ORDER} />
+      <Header title={bar.title} sub={bar.sub} back={bar.back} onBack={bar.onBack} close={bar.close} onClose={bar.onClose} storageRisk={entrySync.storageRisk} saving={saving || entrySync.uploading} demoMode={demoMode} onOpenProfile={overlay === "profile" && !isDesktop ? undefined : openProfile} isOnline={isOnline} pendingSaves={pendingSaves} currentTab={overlay === "profile" ? null : tab} onTabChange={changeTab} onQuickAction={() => setSheetOpen(true)} onOpenPalette={() => setPaletteOpen(true)} tabsOrder={TABS_ORDER} />
       {integrationAccountReady && <LiveLiftMirror key={accountOwner} owner={accountOwner} />}
       {appLoadState.showRefreshing && <RefreshingBar label="Refreshing your latest data in the background" />}
 
@@ -1254,7 +1281,7 @@ function AppInner({ onThemeChange }) {
               exportJSON={exportJSON} exportCSV={exportCSV} fileRef={fileRef}
               onPasteImport={() => setImportOpen(accountOwner)}
               onSettings={(section) => openSettings(section || null, null, "Profile")}
-              onLogout={handleLogout}
+              onLogout={handleLogout} onDelete={handleDeleteAccount}
               settings={settings}
               allData={data}
               showToast={showToast}
@@ -1290,7 +1317,7 @@ function AppInner({ onThemeChange }) {
             <div className={loaded && !dayZero.today.isZero ? "tab-screen" : "legacy-screen"}>
             {loaded && dayZero.today.isZero && !program?.__climbs?.[todayKey]
               ? <DayZeroSpecimen tab="Today" onAction={() => setShowTutorial(true)} />
-              : <TodayTab owner={demoMode ? "demo" : integrationAccountReady ? accountOwner : null} reminderOwner={integrationAccountReady ? accountOwner : null} onOpenClimb={() => { setClimbHistoryRequest(null); setTrainLanding("climb"); navigateTo("Train"); }} key={accountOwner} integrationRevision={integrationRevision} todayName={todayName} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onExport={exportJSON} loaded={loaded} program={liveProgram} baseProgram={program} onSaveProgram={handleSaveProgram} onUseRaceForPaces={applyRaceToPaces} settings={settings} allData={data} logDate={logDate} setLogDate={setLogDate} ouraRecovery={ouraRecovery} wearableSample={wearableSample} setTab={navigateTo} onChangeStartDate={() => { setTrainLanding("block"); navigateTo("Train"); }} saving={saving} isOnline={isOnline} savePending={Boolean(pendingSaves[todayKey])} intent={todayIntent} onIntentHandled={() => setTodayIntent(null)} onOpenEdition={openEdition} recoveryLoad={currentLoad} onCall={(read) => setTodayCall({ ...read, owner: user?.id ?? null })} />}
+              : <TodayTab owner={demoMode ? "demo" : localAccountReady ? accountOwner : null} reminderOwner={integrationAccountReady ? accountOwner : null} onOpenClimb={() => { setClimbHistoryRequest(null); setTrainLanding("climb"); navigateTo("Train"); }} key={accountOwner} integrationRevision={integrationRevision} todayName={todayName} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onExport={exportJSON} loaded={loaded} program={liveProgram} baseProgram={program} onSaveProgram={handleSaveProgram} onUseRaceForPaces={applyRaceToPaces} settings={settings} allData={data} logDate={logDate} setLogDate={setLogDate} ouraRecovery={ouraRecovery} wearableSample={wearableSample} setTab={navigateTo} onChangeStartDate={() => { setTrainLanding("block"); navigateTo("Train"); }} saving={saving || entrySync.uploading} storageRisk={entrySync.storageRisk} isOnline={isOnline} savePending={Boolean(pendingSaves[todayKey])} intent={todayIntent} onIntentHandled={() => setTodayIntent(null)} onOpenEdition={openEdition} recoveryLoad={currentLoad} onCall={(read) => setTodayCall({ ...read, owner: user?.id ?? null })} />}
             </div>
           )}
           {tab === "Train" && (
@@ -1350,6 +1377,8 @@ function AppInner({ onThemeChange }) {
       <input ref={fileRef} type="file" accept=".json" aria-label="Import data from JSON file" style={{ display:"none" }} onChange={importFile} />
       {exportModal && exportModal.owner === accountOwner && <ExportModal modal={exportModal} onClose={() => setExportModal(null)} showToast={showToast} />}
       {settingsOpen && accountReady && <Suspense fallback={null}><SettingsScreen key={accountOwner} owner={integrationAccountReady ? accountOwner : null} integrationRevision={integrationRevision} settings={settings} onSave={handleSaveSettings} onPatch={handlePatchSettings} onClose={() => setSettingsOpen(false)} busy={settingsBusy} onThemeChange={handleThemeChange} currentTheme={themeId} initialSection={settingsLanding.section} notice={settingsLanding.notice} backLabel={settingsLanding.from} loggedDays={countLoggedDays(data)} currentTab={tab} /></Suspense>}
+      {restorePreview?.owner === accountOwner && restorePreview?.current() && <RestorePreview backup={restorePreview.backup}
+        busy={importing?.owner === accountOwner} onConfirm={confirmRestore} onClose={() => !restoreLock.current && setRestorePreview(null)} />}
       {importOpen && importOpen === accountOwner && <ImportModal busy={importing?.owner === accountOwner} onImport={importFromText} onClose={() => setImportOpen(false)} />}
       {/* Coach stays always-mounted (it manages its own open/close animation and
           in-flight request state); lazy just moves its code out of the entry
@@ -1438,6 +1467,20 @@ function ExportModal({ modal, onClose, showToast }) {
   );
 }
 
+function RestorePreview({ backup, busy, onConfirm, onClose }) {
+  const dates = Object.keys(backup.entries).sort();
+  return <Flow label="Review backup" onClose={onClose}><div className="shell">
+    <TopBar title="Review backup" close="Cancel" onClose={onClose} />
+    <div className="main" style={{ gap: 12 }}>
+      <h2 className="t-h">{dates.length} {dates.length === 1 ? "training day" : "training days"}</h2>
+      {dates.length > 0 && <p className="t-b">{dates[0]} through {dates.at(-1)}. Matching dates will be replaced. Other dates stay in your history.</p>}
+      <p className="t-b">{backup.legacy ? "This older backup contains daily logs only." : "Restore the weekly program, its race and session schedule, and the training preferences in this file."}</p>
+      {!backup.legacy && <p className="t-s c2">Your account and connected devices keep their current settings.</p>}
+      {backup.partial && <p role="status">This file was exported with an incomplete history.</p>}
+    </div><div className="foot"><button type="button" className="btn btn-p btn-b" disabled={busy} onClick={onConfirm}>{busy ? "Restoring…" : "Restore backup"}</button></div>
+  </div></Flow>;
+}
+
 // Paste a backup's JSON and import it.
 function ImportModal({ onImport, onClose, busy }) {
   const [text, setText] = useState("");
@@ -1450,7 +1493,7 @@ function ImportModal({ onImport, onClose, busy }) {
           <p className="t-b">Paste the text of an exported backup (JSON), then import it.</p>
           <label className="field"><span className="lbl">Backup</span><textarea className="input area" rows={10} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} /></label>
         </div>
-        <div className="foot"><button type="button" className="btn btn-p btn-b" disabled={busy} aria-disabled={empty || busy || undefined} onClick={() => !empty && !busy && onImport(text)}>{busy ? "Importing…" : "Import backup"}</button></div>
+        <div className="foot"><button type="button" className="btn btn-p btn-b" disabled={busy} aria-disabled={empty || busy || undefined} onClick={() => !empty && !busy && onImport(text)}>{busy ? "Reading…" : "Review backup"}</button></div>
       </div>
     </Flow>
   );

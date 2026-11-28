@@ -1,3 +1,4 @@
+import { toDisplayWeight } from "./weightUnits.js";
 // src/setGhosts.js
 // Ghost taps — the highest-frequency interaction in the product,
 // reduced from typing to one tap.
@@ -76,14 +77,14 @@ export function ghostForSet(sets, index, last) {
  * The rest-overlay glance: what's next and what it looked like last time.
  * Called at the moment rest starts (the just-completed index is known).
  */
-export function buildNextGlance({ sets, completedIndex, exerciseName, last, nextExerciseName = null }) {
+export function buildNextGlance({ sets, completedIndex, exerciseName, last, nextExerciseName = null, unit = "lb" }) {
   const total = sets?.length || 0;
   const nextIdx = (sets || []).findIndex((s, i) => i > completedIndex && !s?.done);
   if (nextIdx !== -1) {
     const slot = last?.sets?.[nextIdx] || (last?.sets?.length ? last.sets[last.sets.length - 1] : null);
     return {
       line: `Next: set ${nextIdx + 1} of ${total}`,
-      ghost: slot ? `last time ${numOr(slot.weight) || "·"}\u00a0×\u00a0${numOr(slot.reps) || "·"}` : null,
+      ghost: slot ? `last time ${toDisplayWeight(slot.weight, unit) || "·"}\u00a0×\u00a0${numOr(slot.reps) || "·"}` : null,
       exercise: exerciseName,
     };
   }

@@ -1,3 +1,4 @@
+import { weightUnit } from "./weightUnits";
 import { Fragment, useState, useEffect, useRef } from "react";
 import { THEMES, PRIMARY_THEMES } from "./theme";
 import { FoldRow, Flow, Icon, LinkRow, Seg, Switch, TopBar } from "./ui/ledger";
@@ -132,6 +133,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
   const [supps, setSupps]     = useState([...settings.supplements]);
   const [newSupp, setNewSupp] = useState("");
   const [dietary, setDietary] = useState([...(settings.dietaryRestrictions || [])]);
+  const [unit, setUnit] = useState(weightUnit(settings));
   const [trainingCues, setTrainingCues] = useState({ haptics: true, restAudio: false, ...(settings.trainingCues || {}) });
   const [section, setSection] = useState(() => (SETTINGS_PAGES.includes(initialSection) ? initialSection : "home"));
   // Settings' own pages move like the app's screens: one in from the right,
@@ -467,7 +469,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
     prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
   );
 
-  const handleSave = () => onSave({ goals, supplements: supps, dietaryRestrictions: dietary, trainingCues });
+  const handleSave = () => onSave({ weightUnit: unit, goals, supplements: supps, dietaryRestrictions: dietary, trainingCues });
 
   const submitRecoveryPhrase = async () => {
     setRecErr(""); setRecMsg("");
@@ -492,7 +494,8 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
   // ── The screens ────────────────────────────────────────────────────────────
   const page = section;
   const goHome = () => setSection("home");
-  const draftDirty = JSON.stringify({ goals, supps, dietary, trainingCues }) !== JSON.stringify({
+  const draftDirty = JSON.stringify({ unit, goals, supps, dietary, trainingCues }) !== JSON.stringify({
+    unit: weightUnit(settings),
     goals: { ...settings.goals },
     supps: [...(settings.supplements || [])],
     dietary: [...(settings.dietaryRestrictions || [])],
@@ -538,6 +541,11 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
         <p className="t-s c2">Today and Fuel measure your day against these.</p>
       </section>
       <hr className="hr" />
+      <section aria-labelledby="set-lifting-unit" style={column(6)}>
+        <h2 id="set-lifting-unit" className="t-h">Weight units</h2>
+        <Seg labelledBy="set-lifting-unit" options={[{ value: "lb", label: "Pounds (lb)" }, { value: "kg", label: "Kilograms (kg)" }]} value={unit} onChange={setUnit} />
+        <p className="t-s c2">Used for weigh-ins, lifting weights, warm-ups and plates. Your watch uses the same units for lifting.</p>
+      </section>
       <section aria-labelledby="set-cues" style={column(4)}>
         <h2 id="set-cues" className="t-h">Training cues</h2>
         <div className="rows">

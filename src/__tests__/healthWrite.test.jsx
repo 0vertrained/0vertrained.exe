@@ -33,6 +33,15 @@ describe("planHealthWrites", () => {
     ]);
   });
 
+  it("saves a partial session only when it has its own logged sets", () => {
+    const partial = { ...lifted.workout.sessionState.main, status: "partial" };
+    const workout = { ...lifted.workout, sessionState: {
+      am: { ...partial, loggedSetCount: 2 }, pm: { ...partial, loggedSetCount: 0 },
+    } };
+    const result = planHealthWrites({ data: { [TODAY]: { workout } }, todayKey: TODAY });
+    expect(result.map(record => record.key)).toEqual([`lift.${TODAY}.am`]);
+  });
+
   it("leaves out what was saved as it is, and weight Health filled in", () => {
     const first = planHealthWrites({ data: { [TODAY]: lifted }, todayKey: TODAY });
     const saved = first.reduce((all, write) => recordWrite(all, write, true), {});

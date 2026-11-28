@@ -39,6 +39,18 @@ const setEvent = (id, setIndex, values, extra = {}) => JSON.stringify({
 });
 
 describe("buildWatchPlan", () => {
+  it("keeps the canonical load through an offline metric set, a duplicate transfer and a switch to pounds", () => {
+    const kgSet = setEvent("metric-100kg", 0, { weight: 220.462262, reps: 8 });
+    const result = applyWatchEvents({ program, events: [kgSet, kgSet] });
+    expect(result.applied).toBe(1);
+    const stored = result.days[DAY].workout.exercises["Bench Press"].sets[0];
+    expect(stored).toMatchObject({ weight: "220.462262", reps: "8", done: true });
+    for (const unit of ["kg", "lb"]) {
+      const plan = buildWatchPlan({ program, data: result.days, dateKey: DAY, weightUnit: unit });
+      expect(plan.sessions[0].exercises[0].sets[0].values.weight).toBe(220.462262);
+    }
+  });
+
   it("sends each top and back-off target in its own set slot", () => {
     const sets = [135, 105, 105].map(weight => ({ weight: String(weight), reps: "8", done: true }));
     const data = { [LAST_WEEK]: { workout: { exercises: { "Bench Press": { sets } } } } };
@@ -325,6 +337,12 @@ describe("Watch lifting guidance", () => {
     expect(plan.sessions[0].exercises[0].warmupSets).toEqual(log.warmupSets);
     expect(plan.sessions[0].exercises[1].barbell).toBeUndefined();
     expect(plan.barbellRules).toMatchObject({ bar: 45, plates: [45, 35, 25, 10, 5, 2.5] });
+    const metricEvent = warmup("metric", true, tick.at, { weightUnit: "kg", workingWeight: 220.462262 });
+    const metric = applyWatchEvents({ program: prescribed, data, events: [metricEvent] });
+    expect(metric.days[DAY].workout.exercises["Bench Press"].warmupSets[0]).toMatchObject({ weight: 121.254244, workingWeight: 220.462262 });
+    const metricWeek = buildWatchWeek({ program: prescribed, data: metric.days, todayKey: DAY, weightUnit: "kg" });
+    expect(metricWeek.days.every(day => day.weightUnit === "kg" && day.metricBarbellRules.bar === 20)).toBe(true);
+    expect(metricWeek.barbellRules.bar).toBe(45); // pre-metric Watch builds still operate in pounds
     const wrongMovement = warmup("swapped", true, tick.at, { performedName: "Dumbbell Bench Press" });
     const impossibleStep = warmup("invalid", true, tick.at, { workingWeight: 80 });
     expect(applyWatchEvents({ program: prescribed, events: [wrongMovement, impossibleStep] }).applied).toBe(0);

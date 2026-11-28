@@ -56,6 +56,11 @@
     Cache-Control = "public, max-age=31536000, immutable"
 
 [[redirects]]
+  from = "/api/account-delete"
+  to = "/.netlify/functions/account-delete"
+  status = 200
+
+[[redirects]]
   from = "/api/account-recovery"
   to = "/.netlify/functions/account-recovery"
   status = 200

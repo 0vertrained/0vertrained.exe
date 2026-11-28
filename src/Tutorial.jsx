@@ -1,3 +1,4 @@
+import { readSetupDraft, writeSetupDraft } from "./onboardingDraft";
 // src/Tutorial.jsx
 // First run. A four-card tour (Skip is always there and nothing moves on a
 // timer), then setup in five steps with one question each: goal, recovery
@@ -229,15 +230,20 @@ function PrivacyStep({ dataMode }) {
   );
 }
 
-export function Tutorial({ onComplete }) {
-  const [phase, setPhase] = useState("tour");
-  const [slide, setSlide] = useState(0);
-  const [step, setStep] = useState(0);
+export function Tutorial({ owner, onComplete }) {
+  return <SetupWizard key={owner || "guest"} owner={owner} onComplete={onComplete} />;
+}
+
+function SetupWizard({ owner, onComplete }) {
+  const [draft] = useState(() => readSetupDraft(owner));
+  const [phase, setPhase] = useState(draft.phase || "tour");
+  const [slide, setSlide] = useState(Math.max(0, Math.min(TOUR.length - 1, draft.slide || 0)));
+  const [step, setStep] = useState(Math.max(0, Math.min(STEPS.length - 1, draft.step || 0)));
   const [busy, setBusy] = useState(false);
-  const [goal, setGoal] = useState(null);
-  const [dataMode, setDataMode] = useState(null);
-  const [macroPreset, setMacroPreset] = useState(null);
-  const [targets, setTargets] = useState({});
+  const [goal, setGoal] = useState(ONBOARDING_GOALS.some(g => g.id === draft.goal) ? draft.goal : null);
+  const [dataMode, setDataMode] = useState(ONBOARDING_DATA_MODES.some(d => d.id === draft.dataMode) ? draft.dataMode : null);
+  const [macroPreset, setMacroPreset] = useState(Object.hasOwn(ONBOARDING_MACRO_PRESETS, draft.macroPreset) ? draft.macroPreset : null);
+  const [targets, setTargets] = useState(draft.targets || {});
   const [missing, setMissing] = useState("");
   const [builder, setBuilder] = useState({
     trainingDaysPerWeek: null,
@@ -248,7 +254,11 @@ export function Tutorial({ onComplete }) {
     cardioPreference: null,
     longRunDay: "Saturday",
     restDays: [],
+    ...draft.builder,
   });
+  useEffect(() => {
+    writeSetupDraft(owner, { phase, slide, step, goal, dataMode, macroPreset, targets, builder });
+  }, [owner, phase, slide, step, goal, dataMode, macroPreset, targets, builder]);
   const questionRef = useRef(null);
   const current = STEPS[step];
 

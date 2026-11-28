@@ -81,7 +81,7 @@ describe("broadsheet header (mounted)", () => {
   it("sync status is Saving, Saved or Offline with the queued count", () => {
     expect(syncState({ isOnline: true, saving: false, pendingCount: 0 }).label).toBe("Saved");
     expect(syncState({ isOnline: true, saving: true, pendingCount: 0 }).label).toBe("Saving");
-    expect(syncState({ isOnline: true, saving: false, pendingCount: 2 }).label).toBe("Saving");
+    expect(syncState({ isOnline: true, saving: false, pendingCount: 2 }).label).toBe("Saved on device");
     expect(syncState({ isOnline: false, saving: false, pendingCount: 0 }).label).toBe("Offline");
     const queued = syncState({ isOnline: false, saving: false, pendingCount: 3 });
     expect(queued.label).toBe("Offline · 3 queued");

@@ -23,16 +23,18 @@ extension SessionStore {
     }
 
     func toggleWarmup(_ key: ExerciseKey, workingWeight: Double, index: Int) {
-        guard let plan = today, let rules = plan.barbellRules, let ex = plan.exercise(key),
-              ex.barbell == true, workingWeight <= 1500 else { return }
+        guard let plan = today, let rules = plan.loadingRules, let ex = plan.exercise(key),
+              ex.barbell == true, plan.liftingUnit.pounds(workingWeight) <= 1500 else { return }
         let ramp = rules.ramp(to: workingWeight)
         guard ramp.indices.contains(index) else { return }
         var step = ramp[index]
+        step.weight = plan.liftingUnit.pounds(step.weight)
+        let canonicalWork = plan.liftingUnit.pounds(workingWeight)
         step.done = !(ex.warmupSets?.first(where: { $0.matches(step) })?.done ?? false)
         let event = GymEditEvent(type: "warmup", date: plan.date, session: key.session,
                                  exercise: key.name, performedName: ex.display, setIndex: index,
-                                 enabled: step.done, workingWeight: workingWeight)
-        step.workingWeight = workingWeight
+                                 enabled: step.done, workingWeight: canonicalWork, weightUnit: plan.weightUnit)
+        step.workingWeight = canonicalWork
         step.at = event.at
         commitGymEdit(event) { day in
             day.mutateExercise(key) { current in

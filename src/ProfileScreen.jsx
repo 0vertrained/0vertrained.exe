@@ -1,3 +1,4 @@
+import { AccountDeletion } from "./DeleteAccountForm";
 // src/ProfileScreen.jsx
 // Profile: the account, and the doors to notifications, the coach's settings,
 // app settings, integrations and your data. Three of those are screens of
@@ -89,11 +90,11 @@ function CoachSettings({ settings, allData, onSaveCoachPreferences, onSaveCoachi
 }
 
 // ── Your data: a backup out, a backup in ─────────────────────────────────────
-function YourData({ exportJSON, exportCSV, fileRef, onPasteImport }) {
+function YourData({ onDelete, demoMode, exportJSON, exportCSV, fileRef, onPasteImport }) {
   return (
     <div className="shell" data-screen="profile-data">
       <div className="main" style={{ gap: 16 }}>
-        <p className="t-b">Your data syncs as you log. Export a copy when you want one of your own.</p>
+        <p className="t-b">Back up your daily logs, weekly program, race schedule and training preferences. Device files, photos and integration credentials are excluded.</p>
         <section aria-labelledby="data-export" style={column(8)}>
           <h2 id="data-export" className="t-h">Export</h2>
           <button type="button" className="btn btn-s btn-b" onClick={exportJSON}>Export full backup (JSON)</button>
@@ -104,7 +105,7 @@ function YourData({ exportJSON, exportCSV, fileRef, onPasteImport }) {
           <button type="button" className="btn btn-s btn-b" onClick={() => fileRef?.current?.click()}>Import from a file (JSON)</button>
           <button type="button" className="btn btn-s btn-b" onClick={onPasteImport}>Import from pasted text</button>
         </section>
-        <p className="t-s c2">Erase-my-data controls are not included in this beta. Export a backup before you delete app data.</p>
+        <AccountDeletion onDelete={onDelete} demoMode={demoMode} />
       </div>
     </div>
   );
@@ -122,7 +123,7 @@ function useNotificationsLine() {
   return line;
 }
 
-export function ProfileScreen({ owner, view = "home", onView, username = null, demoMode = false, settings, allData, showToast, onSettings, onLogout, exportJSON, exportCSV, fileRef, onPasteImport, onSaveCoachPreferences, onSaveCoachingSettings }) {
+export function ProfileScreen({ owner, view = "home", onView, username = null, demoMode = false, settings, allData, showToast, onSettings, onLogout, onDelete, exportJSON, exportCSV, fileRef, onPasteImport, onSaveCoachPreferences, onSaveCoachingSettings }) {
   const notifications = useNotificationsLine();
 
   if (view === "notifications") {
@@ -132,7 +133,7 @@ export function ProfileScreen({ owner, view = "home", onView, username = null, d
     return <CoachSettings settings={settings} allData={allData} onSaveCoachPreferences={onSaveCoachPreferences} onSaveCoachingSettings={onSaveCoachingSettings} showToast={showToast} />;
   }
   if (view === "data") {
-    return <YourData exportJSON={exportJSON} exportCSV={exportCSV} fileRef={fileRef} onPasteImport={onPasteImport} />;
+    return <YourData key={owner} onDelete={onDelete} demoMode={demoMode} exportJSON={exportJSON} exportCSV={exportCSV} fileRef={fileRef} onPasteImport={onPasteImport} />;
   }
 
   const memoryOn = normalizeCoachPreferences(settings?.coachPreferences || DEFAULT_COACH_PREFERENCES).enabled === true;

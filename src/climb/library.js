@@ -169,3 +169,18 @@ export async function changeClimbLibrary(owner, changes, expectedToken) {
     tx.onerror = tx.onabort = () => reject(cause || tx.error || new Error("Could not save the climb on this device."));
   });
 }
+
+export async function eraseClimbLibrary(owner) {
+  const prefix = scope(owner);
+  const db = await openDatabase();
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(prefix)) localStorage.removeItem(key);
+  }
+  if (!db) return;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readwrite");
+    tx.objectStore(storeName).delete(IDBKeyRange.bound(prefix, prefix + "\uffff"));
+    tx.oncomplete = resolve;
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error("Could not erase local climb history."));
+  });
+}

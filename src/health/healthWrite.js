@@ -112,7 +112,8 @@ export function planHealthWrites({ data = {}, todayKey, saved = {}, days = WRITE
     for (const [session, state] of Object.entries(workout.sessionState || {})) {
       const start = time(state?.startedAt);
       const end = time(state?.completedAt);
-      if (state?.status !== "complete" || start == null || end == null || end <= start) continue;
+      const finished = state?.status === "complete" || (state?.status === "partial" && state.loggedSetCount > 0);
+      if (!finished || start == null || end == null || end <= start) continue;
       writes.push({ key: `lift.${date}.${session}`, signature: JSON.stringify([start, end, effort]), kind: "lift", date, id: `${date}-${session}`, start, end, effort });
     }
   }

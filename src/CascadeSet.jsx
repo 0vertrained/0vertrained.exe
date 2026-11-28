@@ -1,3 +1,4 @@
+import { toDisplayWeight, toStoredWeight } from "./weightUnits";
 // src/CascadeSet.jsx
 // The cascade, rendered. It sits directly under a set row in Today's Quick
 // edit and in the session runner:
@@ -25,7 +26,7 @@ const KIND_NAMES = { drop: "Drop set", rp: "Rest-pause" };
 // doctrine (final-set techniques) and keeping ordinary sets free of clutter.
 // compact: the runner's rest view, where the timer is the subject. The offer
 // is one row there and the hint shows once the technique is started.
-export function CascadeSet({ set, onChange, showOffer = false, isLast = true, compact = false, offerLabel = "Add to this set" }) {
+export function CascadeSet({ set, onChange, unit = "lb", showOffer = false, isLast = true, compact = false, offerLabel = "Add to this set" }) {
   if (!set) return null;
   const eligible = set.done && parseFloat(set.weight) > 0;
   const active = !!CASCADE_KINDS[set.type];
@@ -38,7 +39,7 @@ export function CascadeSet({ set, onChange, showOffer = false, isLast = true, co
         <div className="row" data-testid="cascade-offer" style={{ minHeight: 44, gap: 8 }}>
           <span className="t-s c2 grow">{offerLabel}</span>
           {Object.values(CASCADE_KINDS).map((k) => (
-            <button key={k.key} type="button" className="btn btn-s btn-sm" aria-label={OFFER_NAMES[k.key] || k.label} onClick={() => onChange(startCascade(set, k.key))}>{KIND_NAMES[k.key] || k.label}</button>
+            <button key={k.key} type="button" className="btn btn-s btn-sm" aria-label={OFFER_NAMES[k.key] || k.label} onClick={() => onChange(startCascade(set, k.key, unit))}>{KIND_NAMES[k.key] || k.label}</button>
           ))}
         </div>
       );
@@ -48,7 +49,7 @@ export function CascadeSet({ set, onChange, showOffer = false, isLast = true, co
         {Object.values(CASCADE_KINDS).map((k) => (
           <div key={k.key} className="row" style={{ minHeight: 44 }}>
             <span className="t-s c2 grow">{k.hint}</span>
-            <button type="button" className="btn btn-s btn-sm" onClick={() => onChange(startCascade(set, k.key))}>{OFFER_NAMES[k.key] || k.label}</button>
+            <button type="button" className="btn btn-s btn-sm" onClick={() => onChange(startCascade(set, k.key, unit))}>{OFFER_NAMES[k.key] || k.label}</button>
           </div>
         ))}
       </div>
@@ -65,13 +66,13 @@ export function CascadeSet({ set, onChange, showOffer = false, isLast = true, co
       </div>
       {(set.segments || []).map((seg, i) => (
         <div key={i} className="casc-r">
-          <input className="input n" inputMode="decimal" autoComplete="off" value={seg.weight} placeholder="lb" aria-label={`Segment ${i + 1} weight`} onChange={(e) => onChange(updateSegment(set, i, "weight", e.target.value))} />
+          <input className="input n" inputMode="decimal" autoComplete="off" type="number" step="any" value={toDisplayWeight(seg.weight, unit)} placeholder={unit} aria-label={`Segment ${i + 1} weight`} onChange={(e) => onChange(updateSegment(set, i, "weight", String(toStoredWeight(e.target.value, unit))))} />
           <span className="t-s c2" aria-hidden="true">×</span>
           <input className="input n" inputMode="numeric" autoComplete="off" value={seg.reps} placeholder="reps" aria-label={`Segment ${i + 1} reps`} onChange={(e) => onChange(updateSegment(set, i, "reps", e.target.value))} />
           <button type="button" className="ibtn" aria-label={`Remove segment ${i + 1}`} onClick={() => onChange(removeSegment(set, i))}><Icon name="close" size="s" /></button>
         </div>
       ))}
-      <button type="button" className="btn btn-s btn-sm" onClick={() => onChange(addSegment(set))} style={{ alignSelf: "flex-start" }}>Add segment</button>
+      <button type="button" className="btn btn-s btn-sm" onClick={() => onChange(addSegment(set, unit))} style={{ alignSelf: "flex-start" }}>Add segment</button>
     </div>
   );
 }

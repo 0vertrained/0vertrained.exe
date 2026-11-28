@@ -369,6 +369,40 @@ final class SessionStore: NSObject, ObservableObject {
 
     // MARK: - Storage
 
+    private func eraseAccount(_ owner: String) {
+        var erased = Set(defaults.stringArray(forKey: "ovt.watch.erasedAthletes") ?? [])
+        erased.insert(owner)
+        defaults.set(Array(erased), forKey: "ovt.watch.erasedAthletes")
+        let legacy = defaults.string(forKey: Key.legacyOwner) == owner
+        if athleteOwner == owner || (athleteOwner == nil && legacy) {
+            RehearsalTracker.shared.stop()
+            WorkoutManager.shared.endForAccountChange()
+            CardioWorkoutManager.shared.closeForAccountChange()
+            retry?.cancel()
+            restWork?.cancel()
+            inFlight.removeAll()
+            journal = LiftJournal()
+            week = nil
+            defaults.removeObject(forKey: Key.week)
+            if DayCards.save([]) { WidgetCenter.shared.reloadAllTimelines() }
+        }
+        let repPrefix = "repCalibration.v1." + String(owner.utf8.count) + "." + owner + "."
+        let legacyRepPrefix = "repMotion.v1." + owner + "."
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(repPrefix) || key.hasPrefix(legacyRepPrefix) {
+            defaults.removeObject(forKey: key)
+        }
+        if let data = defaults.data(forKey: "ot.cardio.active.v1"),
+           let saved = try? JSONDecoder().decode(CardioProgress.self, from: data),
+           saved.owner == owner || (saved.owner == nil && legacy) {
+            defaults.removeObject(forKey: "ot.cardio.active.v1")
+        }
+        defaults.removeObject(forKey: journalKey(for: owner))
+        if legacy {
+            for key in [Key.plan, Key.journal, Key.pending, Key.outbox] { defaults.removeObject(forKey: key) }
+        }
+        WCSession.default.transferUserInfo(["erasedOwner": owner])
+    }
+
     private func receive(_ context: [String: Any]) {
         let incoming: WatchWeek
         if let packed = context["week"] as? Data,
@@ -388,6 +422,8 @@ final class SessionStore: NSObject, ObservableObject {
         } else {
             return
         }
+        if let target = incoming.owner ?? defaults.string(forKey: Key.legacyOwner),
+           defaults.stringArray(forKey: "ovt.watch.erasedAthletes")?.contains(target) == true { return }
         if let had = week?.sentAt, let got = incoming.sentAt, got < had { return }
         // Once the phone sends scoped plans, an older unscoped transfer must
         // never replace an athlete's current week.
@@ -514,6 +550,10 @@ extension SessionStore: WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        if let owner = userInfo["eraseOwner"] as? String, UUID(uuidString: owner) != nil {
+            DispatchQueue.main.async { self.eraseAccount(owner) }
+            return
+        }
         guard let ids = userInfo["receipts"] as? [String] else { return }
         let owner = userInfo["owner"] as? String
         DispatchQueue.main.async {

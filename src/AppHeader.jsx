@@ -29,16 +29,17 @@ export function calcStreak(data) {
 
 // Sync status in three words: Saving, Saved or Offline, with the number of
 // queued changes. The screen-reader sentence answers "is my workout safe?".
-export function syncState({ isOnline, saving, pendingCount, demoMode }) {
+export function syncState({ isOnline, saving, pendingCount, demoMode, storageRisk }) {
   const changes = `${pendingCount} change${pendingCount === 1 ? "" : "s"}`;
   if (demoMode) return { key: "demo", label: "Demo", sr: "Demo mode. Changes are not saved." };
+  if (storageRisk) return { key: "offline", label: "Keep app open", sr: "Device storage is full or unavailable. Keep the app open until your changes sync." };
   if (!isOnline) return {
     key: "offline",
     label: pendingCount ? `Offline · ${pendingCount} queued` : "Offline",
     sr: pendingCount ? `Offline. ${changes} saved on this device, will sync when you reconnect.` : "Offline. Changes are saved on this device.",
   };
   if (saving) return { key: "saving", label: "Saving", sr: "Saving your changes." };
-  if (pendingCount) return { key: "queued", label: "Saving", sr: `Saved on this device. Syncing ${changes} now.` };
+  if (pendingCount) return { key: "queued", label: "Saved on device", sr: `Saved on this device. ${changes} waiting to sync.` };
   return { key: "synced", label: "Saved", sr: "All changes saved." };
 }
 
@@ -47,11 +48,11 @@ export function syncState({ isOnline, saving, pendingCount, demoMode }) {
 // full-screen one for a labelled Close. At 1024 px and up the four tabs move
 // into the bar in the same order, Log sits beside them, and the screen's h1
 // moves into the page (see ScreenTitle in App.jsx).
-export function Header({ title, sub, back, onBack, close, onClose, saving, demoMode, onOpenProfile, isOnline, pendingSaves, currentTab, onTabChange, onQuickAction, onOpenPalette, tabsOrder = [] }) {
+export function Header({ title, sub, back, onBack, close, onClose, saving, storageRisk, demoMode, onOpenProfile, isOnline, pendingSaves, currentTab, onTabChange, onQuickAction, onOpenPalette, tabsOrder = [] }) {
   const isDesktop = useIsDesktop();
   const isBroadsheet = useIsBroadsheet();
   const pendingCount = Object.keys(pendingSaves || {}).length;
-  const status = syncState({ isOnline, saving, pendingCount, demoMode });
+  const status = syncState({ isOnline, saving, pendingCount, demoMode, storageRisk });
   useScreenFocus({ title, back, close });
 
   if (!isDesktop) {

@@ -55,6 +55,24 @@ describe("the session runner", () => {
     expect(back.pair.getAttribute("aria-checked")).toBe("true");
   });
 
+  it("logs metric sets and warm-ups in canonical pounds and uses a 20 kg bar", () => {
+    const lifting = [{ name: "Barbell Bench Press", sets: 2, reps: 8 }];
+    const { view, ui, updates } = mountRunner({ lifting, settings: { weightUnit: "kg" } });
+    fireEvent.change(ui.getByRole("spinbutton", { name: "Weight in kilograms" }), { target: { value: "97.5" } });
+    fireEvent.click(ui.getByRole("button", { name: "More weight" }));
+    expect(ui.getByRole("spinbutton", { name: "Weight in kilograms" }).value).toBe("100");
+    fireEvent.click(ui.getByRole("button", { name: /^Exercise options/ }));
+    const sheet = within(within(view.container).getByRole("dialog", { name: lifting[0].name }));
+    expect(sheet.getByText("100 kg: 20 + 20 / side")).toBeTruthy();
+    fireEvent.click(sheet.getByRole("button", { name: /20\s+kg\s+×\s+10/ }));
+    const logged = () => updates.mock.calls.findLast(([key]) => key === "workout.exercises.Barbell Bench Press")[1];
+    expect(logged().warmupSets[0]).toMatchObject({ weight: 44.092452, workingWeight: 220.462262 });
+    fireEvent.click(sheet.getByRole("button", { name: "Close" }));
+    fireEvent.click(ui.getByRole("button", { name: "Log set" }));
+    expect(logged().sets[0]).toMatchObject({ weight: "220.462262", done: true });
+    expect(ui.getByRole("button", { name: /Set 1, logged: 100\s+kg/ })).toBeTruthy();
+  });
+
   it("logs the frozen recovery-adjusted weight instead of recalculating a heavier target", () => {
     const lift = { ...LIFTING[0], sets: 1, adaptivePrescription: { exerciseName: "Bench", mode: "loaded_reps", kind: "hold_for_quality",
       repRange: { min: 6, max: 8 }, targetSets: 1, targetWeight: 165, targetReps: [6], targetRir: 3, sourceDate: "2026-07-13", rationale: "Lighter targets today." } };
@@ -162,6 +180,58 @@ describe("the session runner", () => {
     fireEvent.click(ui.getByRole("button", { name: /^Set 1, logged/ }));
     expect(ui.getByText("Logged")).toBeTruthy();
     expect(ui.getByRole("button", { name: "Done editing" })).toBeTruthy();
+  });
+
+  it("restores the selected exercise and paused set timer after closing and reopening", () => {
+    const lifting = [LIFTING[1], LIFTING[0]];
+    const first = mountRunner({ lifting });
+    fireEvent.click(first.ui.getByRole("button", { name: /^Queue/ }));
+    const queue = within(first.view.baseElement).getByRole("dialog", { name: "Queue" });
+    fireEvent.click(within(queue).getByRole("button", { name: /Bench/ }));
+    fireEvent.click(first.ui.getByRole("button", { name: "Log set" }));
+    fireEvent.click(first.ui.getByRole("button", { name: "Pause" }));
+    const time = first.ui.getByRole("timer").textContent;
+    const saved = first.updates.mock.calls.reduce((workout, [path, value]) => setEntryPath(workout, entryPathKeys(path).slice(1), value), {});
+    fireEvent.click(first.ui.getByRole("button", { name: "Exit" }));
+    first.view.unmount();
+    const second = mountRunner({ workout: saved, lifting });
+    expect(second.ui.getByRole("heading", { name: "Bench" })).toBeTruthy();
+    expect(second.ui.getByRole("timer").textContent).toBe(time);
+    expect(second.ui.getByRole("button", { name: "Resume" })).toBeTruthy();
+    fireEvent.click(second.ui.getByRole("button", { name: "Skip rest, start set 2" }));
+    expect(second.ui.getByText("Set 2 of 2")).toBeTruthy();
+    second.view.unmount();
+    const other = mountRunner({ owner: "another-athlete", workout: saved, lifting });
+    expect(other.ui.getByRole("heading", { name: "Dip" })).toBeTruthy();
+    expect(other.ui.queryByRole("timer")).toBeNull();
+  });
+
+  it("resumes an elapsed rest without restarting it, and ignores a cursor from a different date", () => {
+    const start = Date.now() - 180000;
+    const completedAt = new Date(start).toISOString();
+    const cursor = { owner: "runner-athlete", date: "2026-07-20", exerciseName: "Bench", setIndex: 1, editing: false,
+      rest: { seconds: 120, startedAt: start, exerciseName: "Bench", setIndex: 0, completedAt } };
+    const lifting = [LIFTING[1], LIFTING[0]];
+    const workout = { exercises: { Bench: { sets: [done(185, 8, { completedAt })] } }, sessionState: { main: { startedAt: completedAt, status: "active", cursor } } };
+    const first = mountRunner({ workout, lifting });
+    expect(first.ui.getByRole("button", { name: "Start set 2" })).toBeTruthy();
+    first.view.unmount();
+    const otherDay = mountRunner({ workout: { ...workout, sessionState: { main: { ...workout.sessionState.main, cursor: { ...cursor, date: "2026-07-19" } } } }, lifting });
+    expect(otherDay.ui.getByRole("heading", { name: "Dip" })).toBeTruthy();
+    expect(otherDay.ui.queryByRole("timer")).toBeNull();
+  });
+
+  it("finishes a partial lift without marking the unperformed sets", () => {
+    const { ui, view, updates, onFinish } = mountRunner();
+    fireEvent.click(ui.getByRole("button", { name: "Log set" }));
+    fireEvent.click(ui.getByRole("button", { name: /^Exercise options/ }));
+    fireEvent.click(within(view.container).getByRole("button", { name: "End session early" }));
+    fireEvent.click(within(view.container).getByRole("button", { name: "Save partial session" }));
+    const saved = updates.mock.calls.reduce((workout, [path, value]) => setEntryPath(workout, entryPathKeys(path).slice(1), value), {});
+    expect(saved.sessionState.main).toMatchObject({ status: "partial", completedAt: expect.any(String), cursor: null });
+    expect(saved.exercises.Bench.sets.filter(set => set.done)).toHaveLength(1);
+    expect(saved.exercises.Dip).toBeUndefined();
+    expect(onFinish).toHaveBeenCalledOnce();
   });
 
   it("refuses an empty set with a plain reason", () => {

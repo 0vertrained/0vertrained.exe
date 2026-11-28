@@ -16,6 +16,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 
 const h = vi.hoisted(() => ({
   user: { id: "user-new", email: "new@example.com" },
+  noInitialSession: false,
   authCb: null, // the app's auth listener, so a test can sign another account in
   store: { entries: {}, program: null, settings: null, failSettingsSaves: 0, failSettingsReads: 0, failProgramReads: 0, missingProfile: false, historyIncomplete: false, failEntrySaves: false, settingsReadDelay: 0 },
 }));
@@ -30,7 +31,7 @@ vi.mock("../supabaseClient", () => {
   return {
     supabase: {
       auth: {
-        onAuthStateChange: (cb) => { h.authCb = cb; setTimeout(() => cb("INITIAL_SESSION", session), 0); return { data: { subscription: { unsubscribe() {} } } }; },
+        onAuthStateChange: (cb) => { h.authCb = cb; setTimeout(() => cb("INITIAL_SESSION", h.noInitialSession ? null : session), 0); return { data: { subscription: { unsubscribe() {} } } }; },
         getSession: async () => ({ data: { session } }),
         getUser: async () => ({ data: { user: h.user } }),
         signOut: async () => ({ error: null }),
@@ -93,11 +94,13 @@ import * as dataLayer from "../data";
 import * as authLayer from "../auth";
 import { DEFAULT_PROGRAM, defaultDay } from "../constants";
 import { THEMES } from "../theme";
+import { createTrainingBackup } from "../trainingBackup";
 import { lastSessionSets } from "../setGhosts";
 
 const MONDAY = new Date("2026-10-26T09:00:00"); // a lifting day in the Strength split
 
 beforeEach(() => {
+  h.noInitialSession = false;
   h.store.entries = {};
   h.store.program = null;
   h.store.settings = null;
@@ -472,6 +475,37 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
     expect(dataLayer.saveSettings).not.toHaveBeenCalled();
   }, 20000);
 
+  it("previews a full restore, keeps it retryable after failure, and commits matching data only on confirmation", async () => {
+    h.store.settings = { ...PROFILE };
+    h.store.entries = { "2026-10-20": { body: { weight: "200" } } };
+    render(<App />);
+    await liveToday();
+    const write = vi.spyOn(dataLayer, "restoreTrainingBackup").mockResolvedValueOnce({ error: "Server busy" }).mockResolvedValueOnce({ ok: true });
+    try {
+      const program = { ...DEFAULT_PROGRAM, __raceBuild: "trail", Monday: { ...DEFAULT_PROGRAM.Monday, type: "Restored training" } };
+      const raw = createTrainingBackup({ entries: { "2026-10-21": { nutrition: { water: 24 } } },
+        program, settings: { weightUnit: "kg" }, complete: false });
+      fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /^Your data/ }, WAIT));
+      fireEvent.click(await screen.findByRole("button", { name: /Import from pasted text/ }, WAIT));
+      fireEvent.change(screen.getByRole("textbox", { name: "Backup" }), { target: { value: JSON.stringify(raw) } });
+      fireEvent.click(screen.getByRole("button", { name: "Review backup" }));
+      const preview = await screen.findByRole("dialog", { name: "Review backup" }, WAIT);
+      expect(preview.textContent).toContain("2026-10-21");
+      expect(preview.textContent).toContain("incomplete history");
+      expect(write).not.toHaveBeenCalled();
+      fireEvent.click(within(preview).getByRole("button", { name: "Restore backup" }));
+      await screen.findByText("Server busy", {}, WAIT);
+      const cache = () => JSON.parse(localStorage.getItem(`ovt-cache-${h.user.id}`));
+      expect(cache().program.__raceBuild).toBeUndefined();
+      fireEvent.click(within(preview).getByRole("button", { name: "Restore backup" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Review backup" })).toBeNull(), WAIT);
+      expect(cache()).toMatchObject({ entries: { "2026-10-20": { body: { weight: "200" } }, "2026-10-21": { nutrition: { water: 24 } } },
+        program: { __raceBuild: "trail" }, settings: { weightUnit: "kg" } });
+      expect(write).toHaveBeenCalledTimes(2);
+    } finally { write.mockRestore(); }
+  }, 20000);
+
   it("signed out from another tab with the export or import screen open: the next sign-in sees neither", async () => {
     h.store.settings = { ...PROFILE };
     h.store.entries = { "2026-10-20": { body: { weight: "201.5" } } };
@@ -641,7 +675,7 @@ describe("History and the current day's Fuel log", () => {
     fireEvent.click(addWater);
     await waitFor(() => expect(dataLayer.saveEntry).toHaveBeenCalledWith("2026-10-26", expect.objectContaining({
       nutrition: expect.objectContaining({ water: "34" }),
-    })), WAIT);
+    }), h.user.id), WAIT);
     expect(h.store.entries["2026-10-25"].nutrition.water).toBe("25");
   });
 });
@@ -661,4 +695,63 @@ it("saves a dotted custom exercise under its literal name and reads it back for 
     .toMatchObject({ done: true, reps: "8", weight: "100" }), WAIT);
   expect(Object.keys(h.store.entries["2026-10-26"].workout.exercises)).toEqual([name]);
   expect(lastSessionSets(h.store.entries, name, "2026-10-27").sets[0]).toMatchObject({ weight: "100", reps: "8" });
+});
+
+it("recovers a set logged immediately before closing and uploads it over the older server day", async () => {
+  const day = "2026-10-26";
+  const name = "Bench Press";
+  h.store.settings = { ...PROFILE, setup: { ...PROFILE.setup, dataMode: "manual" } };
+  h.store.program = { ...DEFAULT_PROGRAM, Monday: { type: "Strength", lifting: [{ name, sets: 2, reps: 8 }], cardio: null } };
+  const prior = defaultDay();
+  prior.body.weight = "185";
+  h.store.entries[day] = prior;
+  const client = render(<App />);
+  fireEvent.click(await startButton());
+  const session = within(await screen.findByRole("dialog", { name: /workout session/ }, WAIT));
+  fireEvent.change(session.getByRole("spinbutton", { name: "Weight in pounds" }), { target: { value: "100" } });
+  fireEvent.click(session.getByRole("button", { name: "Log set" }));
+  expect(document.querySelector("header").textContent).toContain("Saved on device");
+  expect(JSON.parse(localStorage.getItem("ovt-pending-saves-v1-" + h.user.id))[day].workout.exercises[name].sets[0])
+    .toMatchObject({ done: true, reps: "8", weight: "100" });
+  client.unmount();
+  expect(dataLayer.saveEntry).not.toHaveBeenCalled();
+  render(<App />);
+  await waitFor(() => expect(h.store.entries[day].workout.exercises[name]?.sets[0]).toMatchObject({ done: true, reps: "8", weight: "100" }), WAIT);
+  expect(h.store.entries[day].body.weight).toBe("185");
+  await waitFor(() => expect(document.querySelector("header").textContent).toContain("All changes saved"), WAIT);
+});
+
+it("logs locally on a cached offline cold start and waits for renewed identity before syncing", async () => {
+  const project = "https://offline-test.supabase.co";
+  vi.stubEnv("VITE_SUPABASE_URL", project);
+  const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    h.noInitialSession = true;
+    h.store.settings = { ...PROFILE };
+    h.store.program = DEFAULT_PROGRAM;
+    seedCache(PROFILE, DEFAULT_PROGRAM);
+    localStorage.setItem("sb-offline-test-auth-token", JSON.stringify({
+      user: { id: h.user.id }, expires_at: 1000, access_token: "expired",
+    }));
+    render(<App />);
+    fireEvent.click(await startButton());
+    const runner = within(await screen.findByRole("dialog", { name: /workout session/ }, WAIT));
+    fireEvent.click(runner.getByRole("button", { name: /Exit/ }));
+    tab("Fuel");
+    fireEvent.click(await screen.findByRole("button", { name: "Add 8 ounces of water" }, WAIT));
+    const pending = JSON.parse(localStorage.getItem("ovt-pending-saves-v1-" + h.user.id));
+    const day = pending["2026-10-26"];
+    expect(Number(day.nutrition.water)).toBe(8);
+    const session = Object.values(day.workout.sessionState)[0];
+    expect(session.cursor.owner).toBe(h.user.id);
+    expect(session.cursor.date).toBe("2026-10-26");
+    expect(dataLayer.saveEntry).not.toHaveBeenCalled();
+    expect(dataLayer.loadRecentEntries).not.toHaveBeenCalled();
+    network.mockReturnValue(true);
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await waitFor(() => expect(dataLayer.saveEntry).toHaveBeenCalledWith("2026-10-26", expect.any(Object), h.user.id), WAIT);
+  } finally {
+    network.mockRestore();
+    vi.unstubAllEnvs();
+  }
 });

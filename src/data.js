@@ -128,9 +128,11 @@ export async function loadOlderEntries(beforeDate, onBatch) {
 
 // Upsert a single day's entry. Uses cached user ID — no auth round-trip per save.
 // Payload is size-checked before transmitting to prevent accidental oversized writes.
-export async function saveEntry(entryDate, payload) {
+export async function saveEntry(entryDate, payload, expectedOwner) {
   const userId = await getUserId();
   if (!userId) return { error: "Not authenticated." };
+
+  if (expectedOwner && expectedOwner !== userId) return { error: "Account changed before saving." };
 
   // Guard: reject entries over 100KB — a legitimate day's log is well under 10KB.
   // This prevents a runaway state mutation from bloating the database.
@@ -161,6 +163,17 @@ export async function importEntries(dataMap, expectedOwner) {
   const { error } = await supabase.from("entries").upsert(rows, { onConflict: "user_id,entry_date" });
   if (error) return { error: error.message };
   return { ok: true, count: rows.length };
+}
+
+// A failure rolls back the entries, program and preferences together.
+export async function restoreTrainingBackup(backup, expectedOwner) {
+  if (backup.legacy) return importEntries(backup.entries, expectedOwner);
+  if (!expectedOwner || await getUserId() !== expectedOwner) return { error: "Sign in again before restoring." };
+  const { error } = await supabase.rpc("restore_training_backup_v1", {
+    expected_owner: expectedOwner, days: backup.entries, weekly_program: backup.program, preferences: backup.preferences,
+  });
+  if (error?.code === "PGRST202") return { error: "Full restores are unavailable until the server update is installed. Your backup is safe to retry." };
+  return error ? { error: "Restore could not be confirmed. Keep this backup and retry when connected." } : { ok: true };
 }
 
 // Program

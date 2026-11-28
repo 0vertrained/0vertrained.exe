@@ -8,7 +8,7 @@ import Capacitor
 public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralManagerDelegate, CBPeripheralDelegate {
     public let identifier = "WhoopBluetoothPlugin"
     public let jsName = "WhoopBluetooth"
-    public let pluginMethods: [CAPPluginMethod] = ["setOwner", "getState", "scan", "stopScan", "connect", "disconnect",
+    public let pluginMethods: [CAPPluginMethod] = ["setOwner", "eraseAccount", "getState", "scan", "stopScan", "connect", "disconnect",
                                                        "startHistorySync", "readHistory"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
@@ -166,6 +166,30 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
         status = value
         message = detail
         notifyListeners("state", data: snapshot)
+    }
+
+    @objc func eraseAccount(_ call: CAPPluginCall) {
+        guard let erased = call.getString("owner"), UUID(uuidString: erased) != nil else { call.reject("Missing athlete."); return }
+        DispatchQueue.main.async {
+            guard UIApplication.shared.isProtectedDataAvailable else { call.reject("Unlock your phone to clear WHOOP readings."); return }
+            if self.owner == erased {
+                self.cancelRetry()
+                self.stopScanning()
+                self.endConnection(stopVendor: true)
+                self.owner = nil
+                self.pairing = nil
+                self.restoreReadings(id: nil)
+            }
+            self.pairings.save(nil, owner: erased)
+            let prefix = "ot.whoopBluetooth." + WhoopHistoryStore.key(erased) + "."
+            for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            self.archiveQueue.async {
+                do { try WhoopHistoryStore.erase(owner: erased); call.resolve() }
+                catch { call.reject("Unlock your phone to finish clearing stored WHOOP readings.") }
+            }
+        }
     }
 
     @objc func setOwner(_ call: CAPPluginCall) {

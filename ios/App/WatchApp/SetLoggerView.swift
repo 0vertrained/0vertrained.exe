@@ -22,6 +22,7 @@ struct SetLoggerView: View {
         _key = State(initialValue: key)
     }
 
+    private var unit: LiftingUnit { store.today?.liftingUnit ?? .lb }
     private var exercise: PlanExercise? { store.today?.exercise(key) }
 
     var body: some View {
@@ -57,13 +58,13 @@ struct SetLoggerView: View {
         }
         .sheet(isPresented: $showingOptions) { options }
         .sheet(isPresented: $showingBarbell) {
-            if let exercise, let rules = store.today?.barbellRules,
+            if let exercise, let rules = store.today?.loadingRules,
                let field = exercise.fields.first(where: { $0.prop == "weight" }),
                let current = store.nextOpenSet(for: key) {
                 let entered = value(field, current: current)
                 let lastWarmup = exercise.warmupSets?.max { ($0.at ?? "") < ($1.at ?? "") }?.workingWeight
                 NavigationStack {
-                    barbellSheet(exercise, rules: rules, weight: entered > 0 ? entered : lastWarmup ?? 0)
+                    barbellSheet(exercise, rules: rules, weight: unit.display(entered > 0 ? entered : lastWarmup ?? 0))
                 }
             }
         }
@@ -80,7 +81,7 @@ struct SetLoggerView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let target = exercise.sets[current.index].target, !target.isEmpty {
-                    Text("Program target · " + Format.summary(target, fields: exercise.fields))
+                    Text("Program target · " + Format.summary(target, fields: exercise.fields, unit: unit))
                         .font(.footnote)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -99,7 +100,7 @@ struct SetLoggerView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if exercise.barbell == true, store.today?.barbellRules != nil {
+                if exercise.barbell == true, store.today?.loadingRules != nil {
                     Button("Warm-up & plates") { showingBarbell = true }
                         .buttonStyle(SecondaryButtonStyle())
                 }
@@ -155,13 +156,13 @@ struct SetLoggerView: View {
 
     private func barbellSheet(_ exercise: PlanExercise, rules: BarbellRules, weight: Double) -> some View {
         List {
-            Section("Working load · \(Format.number(rules.bar)) lb bar") {
-                if let plates = rules.perSide(for: weight) {
-                    Text("\(Format.number(weight)) lb")
+            Section("Working load · \(Format.number(rules.bar)) \(unit.rawValue) bar") {
+                if let plates = rules.perSide(for: weight, unit: unit) {
+                    Text("\(Format.number(weight)) \(unit.rawValue)")
                     Text(plates)
                         .font(.footnote)
                 } else {
-                    Text("Set the working weight to at least \(Format.number(rules.bar)) lb in the set logger.")
+                    Text("Set the working weight to at least \(Format.number(rules.bar)) \(unit.rawValue) in the set logger.")
                         .font(.footnote)
                 }
             }
@@ -170,7 +171,7 @@ struct SetLoggerView: View {
                 Section("Warm-up sets") {
                     ForEach(ramp.indices, id: \.self) { index in
                         let step = ramp[index]
-                        let done = exercise.warmupSets?.first(where: { $0.matches(step) })?.done == true
+                        let done = exercise.warmupSets?.first(where: { $0.weight == unit.pounds(step.weight) && $0.reps == step.reps })?.done == true
                         Button {
                             store.toggleWarmup(key, workingWeight: weight, index: index)
                         } label: {
@@ -178,8 +179,8 @@ struct SetLoggerView: View {
                                 Image(systemName: done ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(done ? Ledger.good : Ledger.ink2)
                                 VStack(alignment: .leading) {
-                                    Text("\(Format.number(step.weight)) lb × \(step.reps)")
-                                    if let plates = rules.perSide(for: step.weight) {
+                                    Text("\(Format.number(step.weight)) \(unit.rawValue) × \(step.reps)")
+                                    if let plates = rules.perSide(for: step.weight, unit: unit) {
                                         Text(plates)
                                             .font(.caption2).foregroundStyle(Ledger.ink2)
                                     }
@@ -260,7 +261,9 @@ struct SetLoggerView: View {
     }
 
     private func tile(_ field: PlanField, current: SetState) -> some View {
-        let shown = value(field, current: current)
+        let stored = value(field, current: current)
+        let shown = field.isLoad ? unit.display(stored) : stored
+        let field = unit.field(field)
         return ValueTile(field: field, value: shown, focused: focus == field.prop)
             .focusable(true)
             .focused($focus, equals: field.prop)
@@ -303,13 +306,14 @@ struct SetLoggerView: View {
     private func binding(_ field: PlanField, current: SetState) -> Binding<Double> {
         let forSet = setKey(current)
         return Binding(
-            get: { value(field, current: current) },
+            get: { field.isLoad ? unit.display(value(field, current: current)) : value(field, current: current) },
             set: { newValue in
                 if editsFor != forSet {
                     edits = [:]
                     editsFor = forSet
                 }
-                edits[field.prop] = min(max(0, newValue), field.max)
+                let input = min(max(0, newValue), field.max)
+                edits[field.prop] = field.isLoad ? unit.pounds(input) : input
             }
         )
     }
@@ -372,7 +376,7 @@ struct SetLoggerView: View {
     /// What the rest screen says comes next.
     private func nextUp(_ exercise: PlanExercise) -> String? {
         if let next = store.nextOpenSet(for: key) {
-            let summary = Format.summary(next.values, fields: exercise.fields)
+            let summary = Format.summary(next.values, fields: exercise.fields, unit: unit)
             return summary.isEmpty ? "Next: set \(next.index + 1)" : "Next: set \(next.index + 1) · \(summary)"
         }
         if let following = store.nextExercise(after: key), let nextExercise = store.today?.exercise(following) {

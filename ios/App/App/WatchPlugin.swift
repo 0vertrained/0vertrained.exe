@@ -15,6 +15,7 @@ public class WatchPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "climbClose", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sendPlan", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pending", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "eraseAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "ack", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "mirrorStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "mirrorCommand", returnType: CAPPluginReturnPromise),
@@ -68,6 +69,15 @@ public class WatchPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         WatchLink.shared.sendPlan(plan)
+        call.resolve()
+    }
+
+    @objc func eraseAccount(_ call: CAPPluginCall) {
+        guard let owner = call.getString("owner"), UUID(uuidString: owner) != nil else {
+            call.reject("Missing athlete.")
+            return
+        }
+        WatchLink.shared.eraseAccount(owner)
         call.resolve()
     }
 

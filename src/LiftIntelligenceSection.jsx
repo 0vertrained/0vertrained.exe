@@ -7,6 +7,7 @@
 //      each was last trained (muscleVolume.buildMuscleRecency).
 
 import { useMemo, useState } from "react";
+import { formatWeight, toDisplayWeight } from "./weightUnits";
 import { buildLiftIntelligence } from "./e1rmTrend";
 import { buildMuscleRecency } from "./muscleVolume";
 import { getTodayKey } from "./constants";
@@ -17,7 +18,7 @@ const NBSP = "\u00a0";
 const VERDICT = { progressing: "Progressing", stalled: "Level", regressing: "Slipping", building: "Building a baseline" };
 const column = (gap) => ({ display: "flex", flexDirection: "column", gap });
 
-export function LiftIntelligenceSection({ data, glance = false }) {
+export function LiftIntelligenceSection({ unit = "lb", data, glance = false }) {
   const report = useMemo(() => buildLiftIntelligence(data), [data]);
   const [picked, setPicked] = useState(null);
   const [choosing, setChoosing] = useState(false);
@@ -26,11 +27,11 @@ export function LiftIntelligenceSection({ data, glance = false }) {
     if (!report.ready) return <Glance text="Log the same lift in three sessions and its trend appears here." />;
     const lead = report.lifts[0];
     return (
-      <Glance text={`${lead.name} estimated one-rep max: ${lead.current}${NBSP}lb. ${lead.verdict.note}`}>
+      <Glance text={`${lead.name} estimated one-rep max: ${formatWeight(lead.current, unit)}. ${lead.verdict.note}`}>
         <LineChart
-          label={`Line chart of ${lead.name} estimated one-rep max over ${lead.series.length} sessions, from ${lead.series[0].e1rm} to ${lead.current} pounds.`}
-          points={lead.series.map((point) => ({ date: point.date, value: point.e1rm }))}
-          unit="lb"
+          label={`Line chart of ${lead.name} estimated one-rep max over ${lead.series.length} sessions, from ${toDisplayWeight(lead.series[0].e1rm, unit)} to ${toDisplayWeight(lead.current, unit)} ${unit === "kg" ? "kilograms" : "pounds"}.`}
+          points={lead.series.map((point) => ({ date: point.date, value: toDisplayWeight(point.e1rm, unit) }))}
+          unit={unit}
         />
       </Glance>
     );
@@ -49,7 +50,7 @@ export function LiftIntelligenceSection({ data, glance = false }) {
   const first = lift.series[0];
   const change = lift.delta30 == null ? ""
     : lift.delta30 === 0 ? ", the same as 30 days ago"
-    : `, ${Math.abs(lift.delta30)}${NBSP}lb ${lift.delta30 > 0 ? "higher" : "lower"} than 30 days ago`;
+    : `, ${formatWeight(Math.abs(lift.delta30), unit)} ${lift.delta30 > 0 ? "higher" : "lower"} than 30 days ago`;
   const flagged = lift.verdict.status === "stalled" || lift.verdict.status === "regressing";
 
   return (
@@ -61,18 +62,18 @@ export function LiftIntelligenceSection({ data, glance = false }) {
 
       <section aria-labelledby="e1rm-title" style={column(8)}>
         <div className="sec"><h2 id="e1rm-title" className="t-h">Estimated one-rep max</h2><span className={flagged ? "tag" : "tag tag-f"}>{VERDICT[lift.verdict.status]}</span></div>
-        <p className="t-s c2">{lift.current}{NBSP}lb at the last session{change}.</p>
+        <p className="t-s c2">{formatWeight(lift.current, unit)} at the last session{change}.</p>
         <LineChart
-          label={`Line chart of ${lift.name} estimated one-rep max over ${lift.series.length} sessions, from ${first.e1rm} to ${lift.current} pounds.`}
-          points={lift.series.map((point) => ({ date: point.date, value: point.e1rm }))}
+          label={`Line chart of ${lift.name} estimated one-rep max over ${lift.series.length} sessions, from ${toDisplayWeight(first.e1rm, unit)} to ${toDisplayWeight(lift.current, unit)} ${unit === "kg" ? "kilograms" : "pounds"}.`}
+          points={lift.series.map((point) => ({ date: point.date, value: toDisplayWeight(point.e1rm, unit) }))}
           height={124}
-          unit="lb"
+          unit={unit}
         />
         {lift.verdict.note && <p className={flagged ? "banner" : "t-s"}>{flagged && <Icon name="info" size="s" />}<span>{lift.verdict.note}</span></p>}
         <DataTable
           caption={`${lift.name}: estimated one-rep max by session`}
           head={["Session", "Estimated max"]}
-          rows={[...lift.series].reverse().map((point) => [dayDate(point.date), `${point.e1rm}${NBSP}lb`])}
+          rows={[...lift.series].reverse().map((point) => [dayDate(point.date), `${formatWeight(point.e1rm, unit)}`])}
         />
         <Method
           testId="method-e1rm"
@@ -88,7 +89,7 @@ export function LiftIntelligenceSection({ data, glance = false }) {
             <li key={item.name}>
               <button type="button" className="row" aria-pressed={item.name === lift.name} onClick={() => { setPicked(item.name); setChoosing(false); }} style={{ minHeight: 56 }}>
                 <span className="kv grow"><span className="t-bs">{item.name}</span><span className="t-s c2">{VERDICT[item.verdict.status]}</span></span>
-                <span className="n">{item.current}{NBSP}lb</span>
+                <span className="n">{formatWeight(item.current, unit)}</span>
                 {item.name === lift.name ? <Icon name="done" size="s" /> : <span style={{ width: 20, flex: "none" }} />}
               </button>
             </li>

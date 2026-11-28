@@ -133,7 +133,8 @@ final class WatchLiftMirror {
             values.merge(draft.values) { _, edited in edited }
             cursor.revision = draft.revision
         }
-        let fields = (exercise?.fields ?? []).map {
+        values = plan.liftingUnit.displayedValues(values)
+        let fields = (exercise?.fields ?? []).map(plan.liftingUnit.field).map {
             LiftMirrorField(prop: $0.prop, label: $0.label, unit: $0.unit, max: $0.max, step: $0.step, required: $0.required)
         }
         return LiftMirrorSnapshot(cursor: cursor, title: plan.title ?? "Lifting", display: exercise?.display,
@@ -190,7 +191,11 @@ final class WatchLiftMirror {
             guard let section = command.cursor.section, let name = command.cursor.exercise, let index = command.cursor.index else { return false }
             let key = ExerciseKey(session: section, name: name)
             guard let exercise = store.today?.exercise(key) else { return false }
-            let values = command.values.filter { $0.value > 0 || $0.key == "assistance" }
+            let entered = command.values.filter { $0.value > 0 || $0.key == "assistance" }
+            let unit = store.today?.liftingUnit ?? .lb
+            var original = store.nextOpenSet(for: key)?.values ?? [:]
+            if let draft, draft.revision == command.cursor.revision { original.merge(draft.values) { _, edit in edit } }
+            let values = unit.storedValues(entered, preserving: original)
             focus = key
             if command.action == .setTarget {
                 guard store.setNextMirrorTarget(key, index: index, values: values) else { return false }

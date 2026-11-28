@@ -16,7 +16,8 @@ import { getProgramSessions } from "../programSessions";
 import { withAdded } from "../addedExercises";
 import { resolveCustomTrainingDay, sessionPrescription } from "../customTrainingDay";
 import { lastSessionSets } from "../setGhosts";
-import { BARBELL_RULES, buildWarmupRamp, suggestRestSeconds, updateWarmup, warmupEntry } from "../sessionIntelligence";
+import { BARBELL_RULES, barbellRulesFor, buildWarmupRamp, suggestRestSeconds, updateWarmup, warmupEntry } from "../sessionIntelligence";
+import { toDisplayWeight, toStoredWeight } from "../weightUnits.js";
 import { proposeSet, setFields } from "../workout/setFill";
 import { completeSet } from "../workout/completeSet";
 import { defaultWeightIncrement, isSessionHandled, reconcileExerciseSets, resolveTrackingMode, TRACKING_MODES, validateSet } from "../workoutLogging";
@@ -44,7 +45,10 @@ const toNumber = (value) => {
 };
 
 // The log keeps numbers as the strings the runner's fields produce.
-const toEntry = (value) => String(Math.round(value * 100) / 100);
+const toEntry = (value, prop) => {
+  const precision = prop === "weight" || prop === "assistance" ? 1e6 : 100;
+  return String(Math.round(value * precision) / precision);
+};
 
 function numbers(set, fields) {
   const values = {};
@@ -163,7 +167,7 @@ function watchExercise(args) {
 
 // `seen` is the ids of watch events the phone has dealt with, so the watch
 // can stop showing them as its own.
-export function buildWatchPlan({ owner = null, builderPreferences, data = {}, program = null, dateKey, currentDateKey = dateKey, wearableScore, readiness, sentAt = new Date().toISOString(), seen = [] } = {}) {
+export function buildWatchPlan({ owner = null, weightUnit = "lb", builderPreferences, data = {}, program = null, dateKey, currentDateKey = dateKey, wearableScore, readiness, sentAt = new Date().toISOString(), seen = [] } = {}) {
   const { dayName, day, sessions } = liftingSessionsFor(program, dateKey, data[dateKey]?.workout, { data, currentDateKey, wearableScore, readiness });
   const exercises = (data[dateKey] || defaultDay()).workout?.exercises || {};
   const cardio = ["rest", "safety"].includes(day.adaptation?.status) && !getProgramSessions(day).some(session => session.cardio)
@@ -174,6 +178,7 @@ export function buildWatchPlan({ owner = null, builderPreferences, data = {}, pr
   }
   return {
     ...(rehearsal && { rehearsal }),
+    ...(weightUnit === "kg" && { weightUnit, metricBarbellRules: barbellRulesFor("kg") }),
     v: WATCH_PLAN_VERSION,
     ...(sessions.length > 0 && { barbellRules: BARBELL_RULES }),
     ...(owner && { owner }),
@@ -182,7 +187,7 @@ export function buildWatchPlan({ owner = null, builderPreferences, data = {}, pr
     title: dayName,
     ...(day.adaptation?.reason && { adaptationReason: day.adaptation.reason }),
     seen: seen.slice(-50),
-    sessions: sessions.map((session) => ({
+    sessions: sessions.filter(session => data[dateKey]?.workout?.sessionState?.[session.id]?.status !== "partial").map((session) => ({
       id: session.id,
       title: sessionTitle(session, dayName),
       exercises: session.lifting.map((exercise) => watchExercise({
@@ -234,13 +239,13 @@ function offlineSessions(event) {
  * watch app built before weeks keeps working until it's rebuilt; `days`
  * holds the week, and `week` says which version of it this is.
  */
-export function buildWatchWeek({ owner = null, builderPreferences, data = {}, program = null, todayKey, wearableScore, readiness, sentAt = new Date().toISOString(), seen = [], days = WATCH_WEEK_DAYS } = {}) {
-  const today = buildWatchPlan({ owner, builderPreferences, data, program, dateKey: todayKey, currentDateKey: todayKey, wearableScore, readiness, sentAt, seen });
+export function buildWatchWeek({ owner = null, weightUnit = "lb", builderPreferences, data = {}, program = null, todayKey, wearableScore, readiness, sentAt = new Date().toISOString(), seen = [], days = WATCH_WEEK_DAYS } = {}) {
+  const today = buildWatchPlan({ owner, weightUnit, builderPreferences, data, program, dateKey: todayKey, currentDateKey: todayKey, wearableScore, readiness, sentAt, seen });
   const plans = [];
   for (let offset = 0; offset < days; offset += 1) {
     const { sentAt: omitSentAt, seen: omitSeen, ...plan } = offset === 0
       ? today
-      : buildWatchPlan({ owner, builderPreferences, data, program, dateKey: addDays(todayKey, offset), currentDateKey: todayKey, sentAt });
+      : buildWatchPlan({ owner, weightUnit, builderPreferences, data, program, dateKey: addDays(todayKey, offset), currentDateKey: todayKey, sentAt });
     void omitSentAt;
     void omitSeen;
     plans.push(plan);
@@ -318,7 +323,7 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {},
     for (const field of setFields(exercise)) {
       const value = Number(event.values?.[field.prop]);
       const usable = Number.isFinite(value) && (value > 0 || (field.prop === "assistance" && value === 0));
-      entered[field.prop] = usable ? toEntry(value) : "";
+      entered[field.prop] = usable ? toEntry(value, field.prop) : "";
     }
     const reserve = event.values?.rir;
     if ((custom || exercise.rir != null || offline?.rir != null) && Number.isInteger(reserve) && reserve >= 0 && reserve <= 10) entered.rir = String(reserve);
@@ -391,7 +396,10 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {},
       if (event.performedName !== (log.performedName || ex.name) || !usesStandardBarbell(event.performedName) ||
           typeof event.enabled !== "boolean" || !Number.isFinite(event.workingWeight) ||
           event.workingWeight > FIELD_MAX.weight || !Number.isInteger(event.setIndex)) return false;
-      const step = buildWarmupRamp(event.workingWeight)?.steps[event.setIndex];
+      const unit = event.weightUnit === "kg" ? "kg" : "lb";
+      const rampWeight = unit === "kg" ? toDisplayWeight(event.workingWeight, unit) : event.workingWeight;
+      const displayStep = buildWarmupRamp(rampWeight, undefined, unit)?.steps[event.setIndex];
+      const step = displayStep && { ...displayStep, weight: Number(toStoredWeight(displayStep.weight, unit)) };
       if (!step) return false;
       const previous = warmupEntry(log.warmupSets, step);
       if ([previous?.at, log.watchSwapAt].some(at => at && Date.parse(at) >= Date.parse(event.at))) return false;

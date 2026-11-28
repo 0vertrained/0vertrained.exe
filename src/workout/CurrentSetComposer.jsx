@@ -1,3 +1,4 @@
+import { displayWeightIncrement, toDisplayWeight, toStoredWeight, weightField, weightText } from "../weightUnits";
 // src/workout/CurrentSetComposer.jsx
 // The current set, as the hero of the runner: what it is filled from, the two
 // numbers on steppers big enough for a gym floor, reps in reserve, and the
@@ -45,7 +46,7 @@ function Stepper({ field, value, step, onChange }) {
           className={`stepin ${text.length > 4 ? "n-lg" : "n-xl"}`}
           type="number"
           inputMode={field.inputMode}
-          min="0"
+          min="0" step="any"
           autoComplete="off"
           placeholder="0"
           value={text}
@@ -62,14 +63,14 @@ function Stepper({ field, value, step, onChange }) {
 
 // The sets already logged for this exercise. A row opens its set for editing;
 // the heaviest set on record carries the PR tag.
-export function LoggedSets({ exercise, sets, activeIndex = -1, freshIndex = -1, recordIndex = -1, onSelect }) {
+export function LoggedSets({ exercise, sets, unit = "lb", activeIndex = -1, freshIndex = -1, recordIndex = -1, onSelect }) {
   const logged = sets.map((set, index) => ({ set, index })).filter((entry) => entry.set.done);
   if (!logged.length) return null;
   return (
     <ul className="rows" aria-label="Logged sets" style={{ borderTop: "1px solid var(--line)", paddingTop: 4 }}>
       {logged.map(({ set, index }) => {
         const fresh = index === freshIndex;
-        const line = displaySet(set, exercise);
+        const line = displaySet(set, exercise, unit);
         const outcome = set.progressionTarget && set.progressionTarget.kind !== "establish"
           ? { met: "Target met", missed: "Outside target", unknown: "Target unassessed" }[evaluateSetOutcome(set.progressionTarget, set)] : null;
         return (
@@ -93,6 +94,7 @@ export function LoggedSets({ exercise, sets, activeIndex = -1, freshIndex = -1, 
 
 export function CurrentSetComposer({
   exercise,
+  unit = "lb",
   sets,
   setIndex,
   onReplaceSet,
@@ -106,9 +108,9 @@ export function CurrentSetComposer({
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const stored = sets[setIndex] || {};
-  const { set, options, source, proposed } = proposeSet({ set: stored, setIndex, sets, exercise, prescription, lastRaw, choice });
-  const fields = setFields(exercise);
-  const increment = defaultWeightIncrement(exercise);
+  const { set, options, source, proposed } = proposeSet({ set: stored, setIndex, sets, exercise, prescription, lastRaw, choice, unit });
+  const fields = setFields(exercise, unit);
+  const increment = displayWeightIncrement(defaultWeightIncrement(exercise), unit);
   const type = stored.type || "straight";
   const targetRir = exercise.rir != null && String(exercise.rir).trim() !== "" ? String(exercise.rir) : null;
 
@@ -156,13 +158,13 @@ export function CurrentSetComposer({
 
         {!stored.done && prescription && (
           <div data-testid="progression-prescription" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <p className="t-s c2"><span className="t-ss" style={{ color: "var(--ink)" }}>Today’s target: {formatPrescription(prescription)}.</span> {prescription.rationale}</p>
-            {prescription.caution && <p className="t-s" style={{ display: "flex", gap: 6, alignItems: "flex-start" }}><Icon name="warn" size="s" className="caution" /><span>{prescription.caution}</span></p>}
+            <p className="t-s c2"><span className="t-ss" style={{ color: "var(--ink)" }}>Today’s target: {formatPrescription(prescription, unit)}.</span> {weightText(prescription.rationale, unit)}</p>
+            {prescription.caution && <p className="t-s" style={{ display: "flex", gap: 6, alignItems: "flex-start" }}><Icon name="warn" size="s" className="caution" /><span>{weightText(prescription.caution, unit)}</span></p>}
           </div>
         )}
 
         {fields.map((field) => (
-          <Stepper key={field.prop} field={field} value={set[field.prop] ?? ""} step={field.step ?? increment} onChange={(value) => patch(field.prop, value)} />
+          <Stepper key={field.prop} field={field} value={weightField(field.prop) ? toDisplayWeight(set[field.prop], unit) : set[field.prop] ?? ""} step={field.step ?? increment} onChange={(value) => patch(field.prop, weightField(field.prop) ? String(toStoredWeight(value, unit)) : value)} />
         ))}
 
         {error && <p className="err" role="alert"><Icon name="warn" size="s" />{error}</p>}
@@ -200,7 +202,7 @@ export function CurrentSetComposer({
               ))}
             </div>
           </div>
-          {(type === "drop" || type === "rp") && <CascadeSet set={set} onChange={(next) => onReplaceSet(setIndex, next)} />}
+          {(type === "drop" || type === "rp") && <CascadeSet unit={unit} set={set} onChange={(next) => onReplaceSet(setIndex, next)} />}
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <span id="set-feel" className="lbl">How it felt (optional)</span>
             <div className="seg" role="group" aria-labelledby="set-feel">
