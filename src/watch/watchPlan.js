@@ -22,6 +22,7 @@ import { completeSet } from "../workout/completeSet";
 import { defaultWeightIncrement, isSessionHandled, reconcileExerciseSets, resolveTrackingMode, TRACKING_MODES, validateSet } from "../workoutLogging";
 import { availableSwapNames, exercisePrescription, findLibraryExercise, usesStandardBarbell } from "../programExerciseLibrary";
 import { getRankedSubstitutions } from "../exerciseSubstitutions";
+import { entryFieldPath } from "../entryPath";
 import { readSupersetPref } from "../liftLogPrefs";
 import { runWorkoutsFor } from "./runWorkouts";
 import { WATCH_WORKOUTS_PER_DAY, watchWorkoutRecord } from "./liftSummary";
@@ -93,7 +94,7 @@ function swapNames(exercise, preferences) {
     resolveTrackingMode(exercisePrescription(name) || { name }) === resolveTrackingMode(exercise)).slice(0, 4);
 }
 
-function planExercise({ data, exercise, exData, dateKey, adaptive, dayName, reduced }) {
+function planExercise({ owner, data, exercise, exData, dateKey, adaptive, dayName, reduced }) {
   const performedName = exData.performedName || exercise.name;
   const swapped = performedName !== exercise.name;
   const movement = swapped ? { ...exercise, name: performedName, notes: exercisePrescription(performedName)?.notes } : exercise;
@@ -113,7 +114,7 @@ function planExercise({ data, exercise, exData, dateKey, adaptive, dayName, redu
     display: performedName,
     ...(exData.skipped ? { skipped: true } : {}),
     restSeconds: suggestRestSeconds(exercise),
-    ...((exData.pairNext ?? (readSupersetPref(dayName, exercise.name) || exercise.pairNext)) && { pairNext: true }),
+    ...((exData.pairNext ?? (readSupersetPref(owner, dayName, exercise.name) || exercise.pairNext)) && { pairNext: true }),
     ...(exercise.rir != null && { targetRir: String(exercise.rir) }),
     ...(barbell && { barbell: true }),
     ...(warmupSets.length > 0 && { warmupSets }),
@@ -185,7 +186,7 @@ export function buildWatchPlan({ owner = null, builderPreferences, data = {}, pr
       id: session.id,
       title: sessionTitle(session, dayName),
       exercises: session.lifting.map((exercise) => watchExercise({
-        data, exercise, exData: exercises[exercise.name] || {}, dateKey, dayName, adaptive: day.adaptivePlan?.version === 1,
+        owner, data, exercise, exData: exercises[exercise.name] || {}, dateKey, dayName, adaptive: day.adaptivePlan?.version === 1,
         builderPreferences: day.adaptivePlan ? builderPreferences : null,
         reduced: ["reduce", "hold", "rest", "safety"].includes(day.adaptation?.status),
       })),
@@ -272,7 +273,7 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {},
 
   const write = (dateKey, parts, value) => {
     working[dateKey] = setIn(working[dateKey] || defaultDay(), parts, value);
-    writes.set(`${dateKey}|${parts.join(".")}`, { dateKey, path: parts.join("."), value });
+    writes.set(JSON.stringify([dateKey, ...parts]), { dateKey, path: entryFieldPath(...parts), value });
   };
 
   const applySet = (event) => {

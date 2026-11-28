@@ -27,6 +27,7 @@ import { getSkeletonPlan } from "./uiStability";
 import { buildProgressLimiters, buildProgressEvidence, buildBlockProgressPreview } from "./progressSummary";
 import { buildWearableTrendNotes } from "./recovery/wearableProgressContext";
 import { epley1RM } from "./TodayTab";
+import { DayZeroSpecimen } from "./DayZeroSpecimen";
 import { ProgressHistory } from "./ProgressHistory";
 import { RaceWeekLine } from "./RaceWeekLine";
 import { PhysiqueSection } from "./sections/PhysiqueSection";
@@ -64,11 +65,12 @@ function secondsToPace(secs) {
 }
 
 // Progress tab
-export function ProgressTab({ owner, onRaceClimb, data, settings, program, baseProgram = program, loaded, updateEntryAtDate, showToast, onOpenDay, onOpenEdition = null, onOpenBlock = null }) {
+export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, program, baseProgram = program, loaded, updateEntryAtDate, showToast, onOpenDay, onOpenEdition = null, onOpenBlock = null }) {
   // Train links straight to the block ("program") and to history; Back from
   // either returns there.
   // home | strength | running | body | recovery | review | history
   const [subView, setSubView] = useState("home");
+  const previewTrends = progressInfo?.isZero === true;
   const [selectedDay, setSelectedDay] = useState(null);
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
   // The saved block settings, read once for the weekly review's block row.
@@ -91,7 +93,7 @@ export function ProgressTab({ owner, onRaceClimb, data, settings, program, baseP
 
   useEffect(() => {
     let cancelled = false;
-    if (!loaded) {
+    if (!loaded || previewTrends) {
       setWearableTrends(buildWearableTrendNotes({}));
       return () => { cancelled = true; };
     }
@@ -113,27 +115,12 @@ export function ProgressTab({ owner, onRaceClimb, data, settings, program, baseP
       }
     })();
     return () => { cancelled = true; };
-  }, [loaded, settings?.ouraConnected, settings?.whoopConnected]);
+  }, [loaded, previewTrends, settings?.ouraConnected, settings?.whoopConnected]);
   
   // Show loading state if app data hasn't loaded yet. Keep hooks above this guard
   // so switching from loading → loaded never changes hook order.
   if (!loaded) return <LoadingShell plan={getSkeletonPlan("Progress")} />;
-  const entries  = Object.entries(data).sort((a,b) => a[0].localeCompare(b[0]));
-  const last30   = entries.slice(-30);
-  const avg      = arr => arr.length ? (arr.reduce((a,b)=>a+b,0)/arr.length).toFixed(1) : "—";
-  const weights  = last30.map(([,d]) => parseFloat(d.body?.weight)).filter(Boolean);
-  const proteins = last30.map(([,d]) => parseFloat(d.nutrition?.protein)).filter(Boolean);
-  const sleeps   = last30.map(([,d]) => parseFloat(d.body?.sleep)).filter(Boolean);
-  const workoutsDone = entries.filter(([, day]) => hasLoggedWorkout(day)).length;
-  const totalMiles = entries.reduce((acc,[,d]) => acc + manualMilesForDay(d),0);
   const goals = settings?.goals || { protein:200, calories:3600, water:128 };
-  const review = calcWeeklyReview(data, goals);
-  const TARGET_LABELS = review.targetLabels || ["5 or more workouts", "15 or more miles", `${goals.protein} g protein on 5 days`, "7 hours of sleep a night", "Water goal on 5 days"];
-  const calibrationProfile = buildCoachingCalibrationProfile({ data, wearableTrends });
-  const coachReview = buildWeeklyCoachReview({ data, goals, settings, program, wearableTrends, calibrationProfile });
-  const decisionFeedback = buildDecisionFeedbackWeekly(data);
-  const streak = calcStreak(data);
-
   if (subView === "history") {
     return (
       <ProgressHistory
@@ -148,6 +135,25 @@ export function ProgressTab({ owner, onRaceClimb, data, settings, program, baseP
       />
     );
   }
+
+  if (previewTrends) {
+    return <DayZeroSpecimen tab="Progress" progressInfo={progressInfo} onAction={() => setSubView("history")} />;
+  }
+
+  const entries  = Object.entries(data).sort((a,b) => a[0].localeCompare(b[0]));
+  const last30   = entries.slice(-30);
+  const avg      = arr => arr.length ? (arr.reduce((a,b)=>a+b,0)/arr.length).toFixed(1) : "—";
+  const weights  = last30.map(([,d]) => parseFloat(d.body?.weight)).filter(Boolean);
+  const proteins = last30.map(([,d]) => parseFloat(d.nutrition?.protein)).filter(Boolean);
+  const sleeps   = last30.map(([,d]) => parseFloat(d.body?.sleep)).filter(Boolean);
+  const workoutsDone = entries.filter(([, day]) => hasLoggedWorkout(day)).length;
+  const totalMiles = entries.reduce((acc,[,d]) => acc + manualMilesForDay(d),0);
+  const review = calcWeeklyReview(data, goals);
+  const TARGET_LABELS = review.targetLabels || ["5 or more workouts", "15 or more miles", `${goals.protein} g protein on 5 days`, "7 hours of sleep a night", "Water goal on 5 days"];
+  const calibrationProfile = buildCoachingCalibrationProfile({ data, wearableTrends });
+  const coachReview = buildWeeklyCoachReview({ data, goals, settings, program, wearableTrends, calibrationProfile });
+  const decisionFeedback = buildDecisionFeedbackWeekly(data);
+  const streak = calcStreak(data);
 
   // Block guidance reuses the saved (not draft) block settings. It is read
   // only: nothing on Progress writes a program or a workout.

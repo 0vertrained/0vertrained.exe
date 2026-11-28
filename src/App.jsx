@@ -22,7 +22,7 @@ import { logOut, ensureProfileExists } from "./auth";
 import { useMediaQuery, useIsDesktop, BROADSHEET_QUERY } from "./ui/useMediaQuery";
 import { CommandPalette } from "./ui/CommandPalette";
 import { supabase } from "./supabaseClient";
-import { entryBackupError, restoreEntryBackup, entryStatsCsv } from "./entryBackup";
+import { entryBackupError, hydrateEntryDays, entryStatsCsv } from "./entryBackup";
 import { backupSession, loadAllEntriesChecked, loadRecentEntries, loadOlderEntries, entriesWindowCutoff, saveEntry, importEntries, loadProgramChecked, saveProgram, loadSettingsChecked, saveSettings, patchSettings, DEFAULT_SETTINGS, setCachedUserId, clearCachedUserId } from "./data";
 import { readCache, writeCache, clearCache, getCacheStatus } from "./appDataCache";
 import { readPendingSaves, writePendingSaves } from "./pendingSavesStore";
@@ -423,7 +423,7 @@ function AppInner({ onThemeChange }) {
     // the skeleton like no cache at all.
     if (cachedData?.settings) {
       // Cache hit — hydrate immediately (fast perceived load)
-      setData({ ...(cachedData.entries || {}), ...storedPending });
+      setData(hydrateEntryDays({ ...(cachedData.entries || {}), ...storedPending }));
       perfMark("boot", "cache-paint");
       setProgram(cachedData.program || DEFAULT_PROGRAM);
       setMyUsername(cachedData.myUsername || null);
@@ -505,7 +505,7 @@ function AppInner({ onThemeChange }) {
         // days (their server copy is by definition stale or absent).
         const cachedHistory = cachedData?.entries || {};
         let mergedEntries = { ...cachedHistory, ...recent, ...storedPending };
-        setData(mergedEntries);
+        setData(hydrateEntryDays(mergedEntries));
         perfMark("boot", "revalidate-done");
         setProgram(prog || DEFAULT_PROGRAM);
         setMyUsername(username);
@@ -545,7 +545,8 @@ function AppInner({ onThemeChange }) {
         loadOlderEntries(HISTORY_CUTOFF, (chunk) => {
           if (cancelled) throw new Error("cancelled");
           mergedEntries = { ...chunk, ...mergedEntries };
-          setData((prev) => ({ ...chunk, ...prev }));
+          const olderDays = hydrateEntryDays(chunk);
+          setData((prev) => ({ ...olderDays, ...prev }));
         }).then((count) => {
           if (cancelled) return;
           perfMark("boot", "entries-hydrated");
@@ -600,8 +601,9 @@ function AppInner({ onThemeChange }) {
     return () => window.removeEventListener("ovt:service-worker-update", onUpdate);
   }, []);
 
-  const todayKey  = logDate || getTodayKey();
-  const todayName = getDayName(logDate ? new Date(logDate + "T12:00:00") : new Date());
+  // Only the Today editor follows the day opened from History.
+  const todayKey = tab === "Today" && logDate ? logDate : currentDayKey;
+  const todayName = getDayName(new Date(todayKey + "T12:00:00"));
   const todayData = data[todayKey] || defaultDay();
   // Race-build overlay: consuming surfaces see the current build week;
   // Train's program screens keep the raw template so edits target the source of truth.
@@ -751,7 +753,7 @@ function AppInner({ onThemeChange }) {
     setData(prev => {
       const current = prev[dateKey] || defaultDay();
       const beforeEdit = snapshotOnTrainingWrite({ entry: current, program, data: prev, dateKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, path });
-      const updated = setPath(beforeEdit, path.split("."), value);
+      const updated = setPath(beforeEdit, path, value);
       const next = { ...prev, [dateKey]: updated };
       // Optimistically cache local edits so a reload does not drop visible work
       // while a debounced/offline save is still pending. Only once the
@@ -1121,9 +1123,9 @@ function AppInner({ onThemeChange }) {
     let parsed; try { parsed = JSON.parse(text); } catch { showToast("Invalid JSON"); return; }
     const invalid = entryBackupError(parsed);
     if (invalid) { showToast(invalid); return; }
-    parsed = restoreEntryBackup(parsed);
+    const importedDays = hydrateEntryDays(parsed);
     if (demoMode) {
-      setData(parsed);
+      setData(importedDays);
       setImportOpen(false);
       showToast("Demo import loaded locally");
       return;
@@ -1136,10 +1138,10 @@ function AppInner({ onThemeChange }) {
       if (res.error) { showToast(res.error); return; }
       // Only the verified imported days changed. Keep unrelated local edits
       // and older cached history, even if the network drops after the write.
-      setData(previous => ({ ...previous, ...parsed }));
+      setData(previous => ({ ...previous, ...importedDays }));
       const cached = readCache(accountOwner);
       writeCache(accountOwner, {
-        entries: { ...cached?.entries, ...recoveryInputs.current.data, ...parsed },
+        entries: { ...cached?.entries, ...recoveryInputs.current.data, ...importedDays },
         program: cached?.program ?? program, settings: settingsRef.current, myUsername,
       });
       setImportOpen(false);
@@ -1288,7 +1290,7 @@ function AppInner({ onThemeChange }) {
             <div className={loaded && !dayZero.today.isZero ? "tab-screen" : "legacy-screen"}>
             {loaded && dayZero.today.isZero && !program?.__climbs?.[todayKey]
               ? <DayZeroSpecimen tab="Today" onAction={() => setShowTutorial(true)} />
-              : <TodayTab reminderOwner={integrationAccountReady ? accountOwner : null} onOpenClimb={() => { setClimbHistoryRequest(null); setTrainLanding("climb"); navigateTo("Train"); }} key={accountOwner} integrationRevision={integrationRevision} todayName={todayName} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onExport={exportJSON} loaded={loaded} program={liveProgram} baseProgram={program} onSaveProgram={handleSaveProgram} onUseRaceForPaces={applyRaceToPaces} settings={settings} allData={data} logDate={logDate} setLogDate={setLogDate} ouraRecovery={ouraRecovery} wearableSample={wearableSample} setTab={navigateTo} onChangeStartDate={() => { setTrainLanding("block"); navigateTo("Train"); }} saving={saving} isOnline={isOnline} savePending={Boolean(pendingSaves[todayKey])} intent={todayIntent} onIntentHandled={() => setTodayIntent(null)} onOpenEdition={openEdition} recoveryLoad={currentLoad} onCall={(read) => setTodayCall({ ...read, owner: user?.id ?? null })} />}
+              : <TodayTab owner={demoMode ? "demo" : integrationAccountReady ? accountOwner : null} reminderOwner={integrationAccountReady ? accountOwner : null} onOpenClimb={() => { setClimbHistoryRequest(null); setTrainLanding("climb"); navigateTo("Train"); }} key={accountOwner} integrationRevision={integrationRevision} todayName={todayName} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onExport={exportJSON} loaded={loaded} program={liveProgram} baseProgram={program} onSaveProgram={handleSaveProgram} onUseRaceForPaces={applyRaceToPaces} settings={settings} allData={data} logDate={logDate} setLogDate={setLogDate} ouraRecovery={ouraRecovery} wearableSample={wearableSample} setTab={navigateTo} onChangeStartDate={() => { setTrainLanding("block"); navigateTo("Train"); }} saving={saving} isOnline={isOnline} savePending={Boolean(pendingSaves[todayKey])} intent={todayIntent} onIntentHandled={() => setTodayIntent(null)} onOpenEdition={openEdition} recoveryLoad={currentLoad} onCall={(read) => setTodayCall({ ...read, owner: user?.id ?? null })} />}
             </div>
           )}
           {tab === "Train" && (
@@ -1305,14 +1307,13 @@ function AppInner({ onThemeChange }) {
             <div className={loaded && !dayZero.fuel.isZero ? "tab-screen" : "legacy-screen"}>
             {loaded && dayZero.fuel.isZero
               ? <DayZeroSpecimen tab="Fuel" onAction={() => setShowTutorial(true)} />
-              : <><BaselineBanner tab="Fuel" firstWeek={firstWeek} settings={settings} entries={data} program={liveProgram} ouraConnected={ouraConnected} /><FuelTab settings={settings} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} todayKey={todayKey} loaded={loaded} data={data} onPatchSettings={handlePatchSettings} /></>}
+              : <><BaselineBanner tab="Fuel" firstWeek={firstWeek} settings={settings} entries={data} program={liveProgram} ouraConnected={ouraConnected} /><FuelTab key={todayKey} settings={settings} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} todayKey={todayKey} loaded={loaded} data={data} onPatchSettings={handlePatchSettings} /></>}
             </div>
           )}
           {tab === "Progress" && (
             <div className={loaded && !dayZero.progress.isZero ? "tab-screen" : "legacy-screen"}>
-            {loaded && dayZero.progress.isZero
-              ? <DayZeroSpecimen tab="Progress" progressInfo={dayZero.progress} />
-              : <><BaselineBanner tab="Progress" firstWeek={firstWeek} settings={settings} entries={data} program={liveProgram} ouraConnected={ouraConnected} /><ProgressTab onRaceClimb={run => { setClimbHistoryRequest({ owner: accountOwner, run }); setTrainLanding("climb"); navigateTo("Train"); }} owner={integrationAccountReady ? accountOwner : null} data={data} settings={settings} program={recoveryProgram} baseProgram={program} loaded={loaded} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onOpenDay={(dateKey) => { setLogDate(dateKey); navigateTo("Today"); }} onOpenEdition={openEdition} onOpenBlock={() => { setTrainLanding("block"); navigateTo("Train"); }} /></>}
+            {!dayZero.progress.isZero && <BaselineBanner tab="Progress" firstWeek={firstWeek} settings={settings} entries={data} program={liveProgram} ouraConnected={ouraConnected} />}
+            <ProgressTab progressInfo={dayZero.progress} onRaceClimb={run => { setClimbHistoryRequest({ owner: accountOwner, run }); setTrainLanding("climb"); navigateTo("Train"); }} owner={integrationAccountReady ? accountOwner : null} data={data} settings={settings} program={recoveryProgram} baseProgram={program} loaded={loaded} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onOpenDay={(dateKey) => { setLogDate(dateKey); navigateTo("Today"); }} onOpenEdition={openEdition} onOpenBlock={() => { setTrainLanding("block"); navigateTo("Train"); }} />
             </div>
           )}
           </>)}

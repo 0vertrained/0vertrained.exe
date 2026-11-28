@@ -60,6 +60,12 @@ describe("swapCandidates — filtering & sorting", () => {
     }
   });
 
+  it("keeps unavailable dietary combinations empty in generation and swaps", () => {
+    const restrictions = ["no-matching-recipes"];
+    expect(generateMealPlans(GOALS, restrictions)).toEqual([]);
+    expect(swapCandidates(GOALS, restrictions, "breakfast", basePlan())).toEqual([]);
+  });
+
   it("respects the optional limit", () => {
     const plan = basePlan();
     const limited = swapCandidates(GOALS, [], "lunch", plan, 4);

@@ -28,6 +28,7 @@ import { getRankedSubstitutions } from "./exerciseSubstitutions";
 import { buildExercisePrescription, buildProgressionDecision, formatPrescription, prescriptionWeightAt } from "./progressionEngine";
 import { buildDeloadRecommendation } from "./fatigueManagement";
 import { buildSessionArbitration, buildSessionVolumeProjection } from "./trainingArbitration";
+import { entryFieldPath } from "./entryPath";
 import { readExerciseNote, writeExerciseNote, readSupersetPref, writeSupersetPref } from "./liftLogPrefs";
 import { playRestChirp, triggerHaptic, useScreenWakeLock } from "./sessionDevice";
 import { cancelRestAlert, hideRestTimer, scheduleRestAlert, showRestTimer } from "./native";
@@ -156,6 +157,7 @@ function VolumeAfter({ projection }) {
 
 export function SessionMode({
   open,
+  owner,
   onClose: closeRunner,
   onFinish = null,
   lifting: configuredLifting,
@@ -310,7 +312,7 @@ export function SessionMode({
   );
   const canPair = idx < (lifting?.length || 0) - 1;
   const previous = lifting?.[idx - 1];
-  const pairedFromPrev = previous && (workoutData?.exercises?.[previous.name]?.pairNext ?? readSupersetPref(todayName, previous.name));
+  const pairedFromPrev = previous && (workoutData?.exercises?.[previous.name]?.pairNext ?? readSupersetPref(owner, todayName, previous.name));
 
   useEffect(() => {
     if (!open || !lifting?.length) return;
@@ -338,15 +340,15 @@ export function SessionMode({
     setSheet(null);
     setSkipAsk(false);
     setSubstitutionReason("equipment");
-    setPaired(canPair && (exData.pairNext ?? readSupersetPref(todayName, exercise.name)));
-    setNote(readExerciseNote(exercise.name));
+    setPaired(canPair && (exData.pairNext ?? readSupersetPref(owner, todayName, exercise.name)));
+    setNote(readExerciseNote(owner, exercise.name));
     // sets is deliberately excluded; logging a set controls selection directly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idx, exercise?.name, todayName, canPair, exData.pairNext]);
+  }, [owner, idx, exercise?.name, todayName, canPair, exData.pairNext]);
 
   if (!open || !exercise) return null;
 
-  const saveExercise = (next) => onUpdate(`workout.exercises.${exercise.name}`, next);
+  const saveExercise = (next) => onUpdate(entryFieldPath("workout", "exercises", exercise.name), next);
 
   const replaceSet = (setIndex, nextSet) => {
     const next = sets.map((set, index) => index === setIndex ? { ...nextSet, watchEventID: undefined } : set);
@@ -466,7 +468,7 @@ export function SessionMode({
   const togglePair = () => {
     const next = !paired;
     setPaired(next);
-    writeSupersetPref(todayName, exercise.name, next);
+    writeSupersetPref(owner, todayName, exercise.name, next);
     saveExercise({ ...exData, pairNext: next });
   };
 
@@ -496,7 +498,7 @@ export function SessionMode({
     for (const item of lifting) {
       const data = workoutData?.exercises?.[item.name];
       if (!data?.sets?.some((set) => set?.pain)) continue;
-      onUpdate(`workout.exercises.${item.name}`, { ...data, sets: data.sets.map((set) => set?.pain ? { ...set, pain: false } : set) });
+      onUpdate(entryFieldPath("workout", "exercises", item.name), { ...data, sets: data.sets.map((set) => set?.pain ? { ...set, pain: false } : set) });
     }
   };
 
@@ -746,7 +748,7 @@ export function SessionMode({
                     onChoice={setChoice}
                     onAcceptPrescription={(setIndex, nextSet) => {
                       if (!exData.progressionDecision) {
-                        onUpdate(`workout.exercises.${exercise.name}.progressionDecision`, buildProgressionDecision(prescription, nextSet, { setIndex, selectedSource: "target" }));
+                        onUpdate(entryFieldPath("workout", "exercises", exercise.name, "progressionDecision"), buildProgressionDecision(prescription, nextSet, { setIndex, selectedSource: "target" }));
                       }
                     }}
                   />
@@ -823,7 +825,7 @@ export function SessionMode({
           <label className="field">
             <span className="lbl">Setup note</span>
             <span className="hint">Seat, pin, grip. Kept for this exercise.</span>
-            <input className="input" type="text" autoComplete="off" maxLength={140} value={note} onChange={(event) => { setNote(event.target.value); writeExerciseNote(exercise.name, event.target.value); }} />
+            <input className="input" type="text" autoComplete="off" maxLength={140} value={note} onChange={(event) => { setNote(event.target.value); writeExerciseNote(owner, exercise.name, event.target.value); }} />
           </label>
           {plates && (
             <div className="kv"><span className="t-ss">Plate math</span><span className="n-s">{workingWeight}{NBSP}lb: {plates.label}</span></div>

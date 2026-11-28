@@ -4,6 +4,7 @@
 // plan, the day's progress and the daily log. The pieces private to this
 // screen (FirstWeekCard, CardioFields, QuickEdit, DailyLog, CardioNotes,
 // ExerciseLogger) live below it.
+import { entryFieldPath } from "./entryPath";
 import { useState, useEffect, useRef, memo, lazy, Suspense } from "react";
 import { useMediaQuery, BROADSHEET_QUERY } from "./ui/useMediaQuery";
 import { buildWhoopSummary } from "./whoop";
@@ -210,7 +211,7 @@ function QuickEdit({ lifting, workout, allData, todayKey, updateToday, onPR, onA
         })}
       </ul>
       {lifting.map((ex, i) => (
-        <ExerciseLogger key={ex.name + i} exercise={ex} data={workout.exercises[ex.name] || {}} lastSets={lastSessionSets(allData, workout.exercises[ex.name]?.performedName || ex.name, todayKey)} onChange={(v) => updateToday(`workout.exercises.${ex.name}`, v)} onPR={onPR} />
+        <ExerciseLogger key={ex.name + i} exercise={ex} data={workout.exercises[ex.name] || {}} lastSets={lastSessionSets(allData, workout.exercises[ex.name]?.performedName || ex.name, todayKey)} onChange={(v) => updateToday(entryFieldPath("workout", "exercises", ex.name), v)} onPR={onPR} />
       ))}
       {onAddExercise && (
         <button type="button" className="btn btn-s btn-b" onClick={onAddExercise} style={{ marginTop: 8 }}><Icon name="plus" size="s" />Add an exercise</button>
@@ -219,7 +220,7 @@ function QuickEdit({ lifting, workout, allData, todayKey, updateToday, onPR, onA
   );
 }
 
-export function TodayTab({ reminderOwner, onOpenClimb, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
+export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
   // Broadsheet: below 1440px every wrapper is display:contents and
   // this component lays out as before.
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
@@ -1009,7 +1010,7 @@ export function TodayTab({ reminderOwner, onOpenClimb, integrationRevision = 0, 
       {sessionModeOpen && (
         <Suspense fallback={null}>
           <SessionMode
-            open={sessionModeOpen}
+            owner={owner} open={sessionModeOpen}
             onClose={() => setSessionModeOpen(false)}
             lifting={activeLiftingSession.lifting || plannedLifting}
             workoutData={wo}

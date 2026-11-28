@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { entryBackupError, restoreEntryBackup, entryStatsCsv } from "../entryBackup";
+import { entryBackupError, restoreEntryBackup, hydrateEntryDays, entryStatsCsv } from "../entryBackup";
 import { buildDemoEntries } from "../demoData";
 import { backupSession, clearCachedUserId, setCachedUserId, importEntries } from "../data";
 
@@ -56,4 +56,25 @@ it("accepts the 140-day app-generated backup and preserves older sparse sets at 
   expect(entryBackupError(old)).toBeNull();
   expect(restoreEntryBackup(old)["2025-01-02"].workout.exercises.Curl.sets).toEqual([{ done: false }, {}, { reps: "8", done: true }]);
   expect(old["2025-01-02"].workout.exercises.Curl.sets[0]).toBeNull();
+});
+
+
+it("fills missing containers on read while preserving imported values, workout set indexes and unknown fields", () => {
+  const input = {
+    "2026-02-09": { nutrition: { calories: 0, meals: null }, body: { illnessOrInjury: false },
+      workout: { cardio: null, exercises: { "Incline DB": { " Row": { sets: [null, { reps: 5 }] } } } },
+      intelligence: { physiqueOS: null }, externalNotes: { id: "imported" } },
+    "2026-02-10": {},
+  };
+  expect(entryBackupError(input)).toBeNull();
+  const days = hydrateEntryDays(input);
+  expect(days["2026-02-09"]).toMatchObject({
+    nutrition: { calories: 0, meals: [], water: "", plannedMeals: {} }, body: { illnessOrInjury: false, energy: "" },
+    workout: { cardio: { miles: "" }, exercises: { "Incline DB. Row": { sets: [{ done: false }, { reps: 5 }] } } },
+    intelligence: { physiqueOS: { mode: null } }, externalNotes: { id: "imported" },
+  });
+  expect(days["2026-02-10"].nutrition.meals).not.toBe(days["2026-02-09"].nutrition.meals);
+  expect(hydrateEntryDays(days)).toBe(days);
+  expect(input["2026-02-09"].nutrition).toEqual({ calories: 0, meals: null });
+  expect(input["2026-02-10"]).toEqual({});
 });

@@ -17,6 +17,40 @@ function openEditor(day) {
 }
 
 describe("weekly program library", () => {
+  it("keeps the PM session selected and its logged identity intact through a rename", async () => {
+    const save = openEditor({ type: "Hybrid", sessions: [
+      { id: "am", label: "AM", title: "Morning lift" },
+      { id: "pm", label: "PM", title: "Evening run" },
+    ] });
+    fireEvent.click(screen.getByRole("radio", { name: "PM" }));
+    const label = screen.getByLabelText("Label");
+    fireEvent.change(label, { target: { value: "" } });
+    expect(label.value).toBe("");
+    fireEvent.change(label, { target: { value: "After work" } });
+    expect(screen.getByRole("radio", { name: "After work" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByLabelText("Title").value).toBe("Evening run");
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Evening hill repeats" } });
+    const { sessions } = await save();
+    expect(sessions).toMatchObject([
+      { id: "am", label: "AM", title: "Morning lift" },
+      { id: "pm", label: "After work", title: "Evening hill repeats" },
+    ]);
+  });
+
+  it("selects the new session when existing sessions occupy the suggested IDs", async () => {
+    const save = openEditor({ sessions: [
+      { id: "am", label: "AM" }, { id: "am-copy", label: "Previous copy" },
+      { id: "session-5", label: "Previous session" },
+    ] });
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "New evening run" } });
+    const { sessions } = await save();
+    expect(new Set(sessions.map(session => session.id)).size).toBe(5);
+    expect(sessions.at(-1).title).toBe("New evening run");
+    expect(sessions.find(session => session.id === "session-5").title).not.toBe("New evening run");
+  });
+
   it("adds a machine lift and a timed erg workout to the selected session", async () => {
     const save = openEditor({ type: "Gym", sessions: [{ id: "pm", label: "PM", lifting: [] }] });
     fireEvent.click(screen.getByRole("button", { name: "Add exercise" }));

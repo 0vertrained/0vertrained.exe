@@ -5,8 +5,8 @@
 // data. Pins: (1) the detector's meaningful-content rules (a blank defaultDay
 // shell never defeats zero; one logged set/meal/weigh-in always does);
 // (2) demo mode counts as real everywhere; (3) mounted specimens carry the
-// SPECIMEN stamp, the sample caption, and exactly one action button (zero for
-// Progress, which shows its honest unlock countdown instead); (4) App wiring
+// SPECIMEN stamp, the sample caption, and one action button (History for
+// Progress, alongside the trend countdown); (4) App wiring
 // gates on `loaded` and swaps the whole tab; (5) the wizard (Tutorial)
 // survives — it collects goals/macros at signup; specimens are the per-tab
 // activation layer after it. Complementary, not duplicates.
@@ -128,13 +128,15 @@ describe("V17.0 specimens (mounted) — Sample label, caption, one action", () =
     expect(container.textContent).toMatch(/minute|two minutes|two numbers/i);
   });
 
-  it("Progress: zero buttons; how many logged days are left", () => {
-    const { container, getByText } = wrap(
-      <DayZeroSpecimen tab="Progress" progressInfo={{ daysHave: 4, daysNeeded: 3 }} />
+  it("opens History while counting the days until trends are available", () => {
+    const openHistory = vi.fn();
+    const { getByRole, getByText } = wrap(
+      <DayZeroSpecimen tab="Progress" progressInfo={{ daysHave: 4, daysNeeded: 3 }} onAction={openHistory} />
     );
-    expect(container.querySelectorAll("button").length).toBe(0);
+    fireEvent.click(getByRole("button", { name: "History" }));
+    expect(openHistory).toHaveBeenCalledOnce();
     expect(getByText("Three more days.")).toBeTruthy();
-    expect(getByText(/Progress opens after 7 logged days/)).toBeTruthy();
+    expect(getByText(/Trends open after 7 logged days/)).toBeTruthy();
   });
 
   it("plates render the curated specimen content, not empty frames", () => {
@@ -150,8 +152,8 @@ describe("V17.0 specimens (mounted) — Sample label, caption, one action", () =
 describe("V17.0 App wiring (source guards)", () => {
   const app = read("src/App.jsx");
 
-  it("every tab swap gates on loaded && its zero flag — no boot flash, whole-tab swap", () => {
-    for (const t of ["today", "fuel", "recovery", "progress"]) {
+  it("setup samples wait for loading to finish before replacing their tab", () => {
+    for (const t of ["today", "fuel", "recovery"]) {
       expect(app).toContain(`loaded && dayZero.${t}.isZero`);
     }
   });

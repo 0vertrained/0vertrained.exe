@@ -5,26 +5,21 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, within } from "@testing-library/react";
 import { ThemeProvider } from "../theme";
 import { SessionMode } from "../SessionMode";
+import { entryPathKeys, setEntryPath } from "../entryPath";
 import { WORKOUT_PANES_QUERY } from "../ui/useMediaQuery";
 
 const done = (weight, reps, extra = {}) => ({ weight: String(weight), reps: String(reps), rir: "", done: true, ...extra });
 const HISTORY = { "2026-07-13": { workout: { exercises: { Bench: { sets: [done(185, 8), done(185, 8)] } } } } };
 const LIFTING = [{ name: "Bench", sets: 2, reps: 8 }, { name: "Dip", sets: 1, reps: 10 }];
 
-function setPath(object, keys, value) {
-  if (!keys.length) return value;
-  const [head, ...rest] = keys;
-  return { ...(object || {}), [head]: setPath(object?.[head], rest, value) };
-}
-
-function mountRunner({ workout = { exercises: {}, sessionState: {} }, settings = {}, lifting = LIFTING, onClose = vi.fn(), onFinish = vi.fn() } = {}) {
+function mountRunner({ owner = "runner-athlete", workout = { exercises: {}, sessionState: {} }, settings = {}, lifting = LIFTING, onClose = vi.fn(), onFinish = vi.fn() } = {}) {
   const updates = vi.fn();
   function Harness() {
     const [state, setState] = useState(workout);
-    const onUpdate = (path, value) => { updates(path, value); setState((prev) => setPath(prev, path.split(".").slice(1), value)); };
+    const onUpdate = (path, value) => { updates(path, value); setState((prev) => setEntryPath(prev, entryPathKeys(path).slice(1), value)); };
     return (
       <ThemeProvider>
-        <SessionMode open onClose={onClose} onFinish={onFinish} lifting={lifting} workoutData={state} onUpdate={onUpdate} todayKey="2026-07-20" allData={HISTORY} todayName="Monday" settings={settings} sessionLabel="Push" />
+        <SessionMode owner={owner} open onClose={onClose} onFinish={onFinish} lifting={lifting} workoutData={state} onUpdate={onUpdate} todayKey="2026-07-20" allData={HISTORY} todayName="Monday" settings={settings} sessionLabel="Push" />
       </ThemeProvider>
     );
   }
@@ -34,6 +29,32 @@ function mountRunner({ workout = { exercises: {}, sessionState: {} }, settings =
 }
 
 describe("the session runner", () => {
+  it("reopens the signed-in athlete’s setup and pairing on a shared device", () => {
+    localStorage.clear();
+    localStorage.setItem("ovt_exercise_notes_v1", JSON.stringify({ Bench: "Unowned note" }));
+    localStorage.setItem("ovt_superset_pairs_v1", JSON.stringify({ "Monday|Bench": true }));
+    const options = owner => {
+      const { view, ui } = mountRunner({ owner });
+      fireEvent.click(ui.getByRole("button", { name: /^Exercise options/ }));
+      const sheet = within(within(view.container).getByRole("dialog", { name: "Bench" }));
+      return { view, note: sheet.getByRole("textbox", { name: /Setup note/ }), pair: sheet.getByRole("switch", { name: /Superset/ }) };
+    };
+    const first = options("athlete-a");
+    expect(first.note.value).toBe("");
+    expect(first.pair.getAttribute("aria-checked")).toBe("false");
+    fireEvent.change(first.note, { target: { value: "Seat 4" } });
+    fireEvent.click(first.pair);
+    first.view.unmount();
+    const second = options("athlete-b");
+    expect(second.note.value).toBe("");
+    expect(second.pair.getAttribute("aria-checked")).toBe("false");
+    fireEvent.change(second.note, { target: { value: "Seat 2" } });
+    second.view.unmount();
+    const back = options("athlete-a");
+    expect(back.note.value).toBe("Seat 4");
+    expect(back.pair.getAttribute("aria-checked")).toBe("true");
+  });
+
   it("logs the frozen recovery-adjusted weight instead of recalculating a heavier target", () => {
     const lift = { ...LIFTING[0], sets: 1, adaptivePrescription: { exerciseName: "Bench", mode: "loaded_reps", kind: "hold_for_quality",
       repRange: { min: 6, max: 8 }, targetSets: 1, targetWeight: 165, targetReps: [6], targetRir: 3, sourceDate: "2026-07-13", rationale: "Lighter targets today." } };

@@ -91,11 +91,11 @@ describe("V17.4 The Double Edition — preset integrity", () => {
   });
 
   it("preset apply seeds the sticky pairing prefs, additively", () => {
-    const n = seedSupersetPrefsFromProgram(preset.program);
+    const n = seedSupersetPrefsFromProgram("athlete", preset.program);
     expect(n).toBe(4); // one per PM, Mon–Thu; Fri/Sat PMs run straight sets
-    expect(readSupersetPref("Monday", "EZ-Bar Curl")).toBe(true);
-    expect(readSupersetPref("Tuesday", "Cable Lateral Raise")).toBe(true);
-    expect(readSupersetPref("Monday", "Rope Pushdown")).toBeFalsy(); // B-sides aren't A-sides
+    expect(readSupersetPref("athlete", "Monday", "EZ-Bar Curl")).toBe(true);
+    expect(readSupersetPref("athlete", "Tuesday", "Cable Lateral Raise")).toBe(true);
+    expect(readSupersetPref("athlete", "Monday", "Rope Pushdown")).toBeFalsy(); // B-sides aren't A-sides
   });
 });
 

@@ -12,8 +12,8 @@
 //     single logged set, meal, or weigh-in must.
 //   · Demo mode counts as real data everywhere (the demo build's job is a
 //     full fake environment; specimens would fight it).
-//   · Progress is honest about its unlock: it reports how many logged days
-//     exist and how many remain, in the Morning Edition calibration voice.
+//   · Progress previews trends until seven days have been logged. History
+//     stays available during that first week.
 //   · A specimen never hides the only way past it. A specimen
 //     replaces its whole tab, so what clears it can't be something only that
 //     tab can log: Today and Fuel clear when setup finishes, Recovery when a

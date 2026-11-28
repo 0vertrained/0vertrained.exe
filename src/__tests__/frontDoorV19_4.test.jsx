@@ -91,8 +91,9 @@ vi.mock("../funnel", () => ({ logFunnelEvent: vi.fn() }));
 import App from "../App";
 import * as dataLayer from "../data";
 import * as authLayer from "../auth";
-import { DEFAULT_PROGRAM } from "../constants";
+import { DEFAULT_PROGRAM, defaultDay } from "../constants";
 import { THEMES } from "../theme";
+import { lastSessionSets } from "../setGhosts";
 
 const MONDAY = new Date("2026-10-26T09:00:00"); // a lifting day in the Strength split
 
@@ -271,6 +272,27 @@ const seedCache = (settings, program = null) => {
     settings: { ...dataLayer.DEFAULT_SETTINGS, ...settings, username: "athlete" }, myUsername: "athlete",
   }));
 };
+
+describe("loading a partial day from an earlier backup", () => {
+  it.each(["server", "cache"])("opens Today and Fuel for a nutrition-only day from %s without issuing an entry write", async (source) => {
+    const date = "2026-10-26";
+    const day = { nutrition: { calories: "2100", water: "25" } };
+    h.store.settings = { ...PROFILE };
+    if (source === "cache") {
+      seedCache(PROFILE, DEFAULT_PROGRAM);
+      const key = `ovt-cache-${h.user.id}`;
+      const cached = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...cached, entries: { [date]: day } }));
+    } else {
+      h.store.entries = { [date]: day };
+    }
+    render(<App />);
+    await liveToday();
+    tab("Fuel");
+    expect(await screen.findByRole("img", { name: "Water: 25 of 128 ounces" }, WAIT)).toBeTruthy();
+    expect(dataLayer.saveEntry).not.toHaveBeenCalled();
+  });
+});
 
 describe("the strap follows the signed-in athlete", () => {
   it("binds after initial auth, changes on a direct switch and forgets on sign-out", async () => {
@@ -571,4 +593,72 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Export full backup/ }, WAIT));
     expect(await screen.findByText("The server couldn't be reached, so this has only what's on this device.", {}, WAIT)).toBeTruthy();
   }, 20000);
+});
+
+describe("History and the current day's Fuel log", () => {
+  beforeEach(() => {
+    h.store.settings = { onboarded: true, setup: { goal: "strength", dataMode: "manual", completedAt: "2026-10-25T00:00:00Z" } };
+    h.store.program = DEFAULT_PROGRAM;
+  });
+
+  async function openHistoryDay(query) {
+    fireEvent.click((await screen.findByText("History", { exact: true }, WAIT)).closest("button"));
+    fireEvent.change(await screen.findByRole("searchbox", {}, WAIT), { target: { value: query } });
+    fireEvent.click(await screen.findByRole("button", { name: /Oct.*25/i }, WAIT));
+    return screen.findByRole("button", { name: "Edit this day" }, WAIT);
+  }
+
+  it("opens and edits the first recorded lift while weekly trends are still a preview", async () => {
+    const sunday = defaultDay();
+    sunday.workout.exercises.Bench = { sets: [{ weight: 100, reps: 8, done: true }] };
+    h.store.entries = { "2026-10-25": sunday };
+    render(<App />);
+    await liveToday();
+    tab("Progress");
+    expect(await screen.findByText("Six more days.", {}, WAIT)).toBeTruthy();
+    const edit = await openHistoryDay("Bench");
+    expect(screen.getByText("Bench")).toBeTruthy();
+    fireEvent.click(edit);
+    expect(await screen.findByRole("button", { name: "Back to today" }, WAIT)).toBeTruthy();
+  });
+
+  it("shows and saves Monday's water after editing Sunday from History", async () => {
+    for (let day = 19; day <= 26; day++) {
+      const entry = defaultDay();
+      entry.nutrition.calories = "2200";
+      entry.nutrition.water = String(day);
+      h.store.entries[`2026-10-${day}`] = entry;
+    }
+    render(<App />);
+    await liveToday();
+    tab("Progress");
+    fireEvent.click(await openHistoryDay("2026-10-25"));
+    await screen.findByRole("button", { name: "Back to today" }, WAIT);
+
+    tab("Fuel");
+    const addWater = await screen.findByRole("button", { name: "Add 8 ounces of water" }, WAIT);
+    expect(document.querySelector("header").textContent).toContain("Mon, Oct 26");
+    fireEvent.click(addWater);
+    await waitFor(() => expect(dataLayer.saveEntry).toHaveBeenCalledWith("2026-10-26", expect.objectContaining({
+      nutrition: expect.objectContaining({ water: "34" }),
+    })), WAIT);
+    expect(h.store.entries["2026-10-25"].nutrition.water).toBe("25");
+  });
+});
+
+it("saves a dotted custom exercise under its literal name and reads it back for the next session", async () => {
+  const name = "1.5 Rep Squat";
+  h.store.settings = { ...PROFILE, setup: { ...PROFILE.setup, dataMode: "manual" } };
+  h.store.program = { ...DEFAULT_PROGRAM, Monday: { type: "Strength", lifting: [{ name, sets: 1, reps: 8 }], cardio: null } };
+  render(<App />);
+  fireEvent.click(await startButton());
+  const runner = within(await screen.findByRole("dialog", { name: /workout session/ }, WAIT));
+  const weight = runner.getByRole("spinbutton", { name: "Weight in pounds" });
+  fireEvent.change(weight, { target: { value: "100" } });
+  expect(weight.value).toBe("100");
+  fireEvent.click(runner.getByRole("button", { name: "Log set" }));
+  await waitFor(() => expect(h.store.entries["2026-10-26"]?.workout.exercises[name]?.sets[0])
+    .toMatchObject({ done: true, reps: "8", weight: "100" }), WAIT);
+  expect(Object.keys(h.store.entries["2026-10-26"].workout.exercises)).toEqual([name]);
+  expect(lastSessionSets(h.store.entries, name, "2026-10-27").sets[0]).toMatchObject({ weight: "100", reps: "8" });
 });

@@ -4,8 +4,8 @@
 // labelled Sample and described as not your data.
 //
 // Rules (dayZeroEdition.test.jsx):
-//   · One action per tab. Progress has none; it shows how many logged days
-//     are left before it opens.
+//   · One action per tab. Progress opens the athlete’s History while trends
+//     wait for enough logged days.
 //   · The sample is labelled as a sample above and below, and screen readers
 //     hear a one-line summary that says so. App renders this only on true
 //     zero states (dayZero.js), so it never mixes with real data.
@@ -168,7 +168,8 @@ export function DayZeroSpecimen({ tab, onAction = null, progressInfo = null }) {
       {tab === "Progress" && progressInfo && (
         <div className="kv" style={{ gap: 8 }}>
           <h2 id={headingId} className="t-xl">{left === 0 ? "Ready." : `${WORDS[left] || left} more ${left === 1 ? "day" : "days"}.`}</h2>
-          <p className="t-b c2">Progress opens after {total} logged days, when there is enough to draw a trend. You have logged {progressInfo.daysHave}.</p>
+          <p className="t-b c2">Trends open after {total} logged days. You have logged {progressInfo.daysHave}.</p>
+          {onAction && <button type="button" className="btn btn-s" onClick={onAction}>History</button>}
           <span className="bar" role="img" aria-label={`${progressInfo.daysHave} of ${total} days logged`}><i style={{ width: `${total ? Math.min(100, (progressInfo.daysHave / total) * 100) : 0}%` }} /></span>
           <p className="t-s c2">Log a session, a meal or a weigh-in, and the day counts.</p>
         </div>
@@ -176,12 +177,12 @@ export function DayZeroSpecimen({ tab, onAction = null, progressInfo = null }) {
       <hr className="hr" />
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span className="tag tag-f stamp" data-testid="specimen-stamp">Sample</span>
-        <h3 className="t-s c2 grow">What {tab} looks like once you have data</h3>
+        <h3 className="t-s c2 grow">{tab === "Progress" ? "Preview of your trends" : `What ${tab} looks like once you have data`}</h3>
       </div>
       <div className="card" role="img" aria-label={SUMMARY[tab]} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <Plate tab={tab} />
       </div>
-      <p className="t-s c2">This is a sample, not your data. Yours replaces it as soon as you log.</p>
+      <p className="t-s c2">{tab === "Progress" ? "The figures above come from a sample week." : "This is a sample, not your data. Yours replaces it as soon as you log."}</p>
     </section>
   );
 }

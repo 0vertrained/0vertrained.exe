@@ -277,6 +277,6 @@ describe("whole-program iteration sites tolerate the object marker", () => {
     expect(() => buildCoachEvidencePacket({ question: "how is my bench?", data: {}, settings: {}, program, todayKey: "2026-10-28", todayName: "Wednesday" })).not.toThrow();
   });
   it("superset seeding", () => {
-    expect(() => seedSupersetPrefsFromProgram(program)).not.toThrow();
+    expect(() => seedSupersetPrefsFromProgram("athlete", program)).not.toThrow();
   });
 });

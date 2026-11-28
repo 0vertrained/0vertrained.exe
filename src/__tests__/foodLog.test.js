@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addFoodToDay, clampServings, dayFoods, foodsTotal, isSavedFood, makeFoodItem, mealFromFoods,
-  recentFoods, removeFoodFromDay, savedFoods, servingsLabel, setFoodServings, toggleSavedFood, untrackedTotals,
+  recentFoods, removeFoodFromDay, savedFoods, servingsLabel, setFoodServings, toggleSavedFood, unlogPlannedRecipe, untrackedTotals,
 } from "../foodLog";
 
 const yogurt = { name: "Greek yogurt", serving: "170g", calories: 100, protein: 17, carbs: 6, fats: 0 };
@@ -57,6 +57,22 @@ describe("the day's totals", () => {
     const day = addFoodToDay({}, item);
     expect(day.plannedMeals).toEqual({ breakfast: "r12" });
     expect(removeFoodFromDay(day, "p").plannedMeals).toEqual({ breakfast: null });
+  });
+
+  it("preserves a pre-food-log recipe marker when another plan logs the same slot", () => {
+    const recipe = { id: "old", macros: { calories: 300 } };
+    const newer = makeFoodItem(whey, { id: "new-food", source: "plan", slot: "snack1", planId: "new" });
+    const legacy = { calories: "500", plannedMeals: { snack1: recipe.id } };
+    const both = addFoodToDay(legacy, newer);
+    expect(both.plannedMeals.snack1).toBe(recipe.id);
+    expect(removeFoodFromDay(both, newer.id)).toMatchObject(legacy);
+    const onlyNew = unlogPlannedRecipe(both, "snack1", recipe);
+    expect(onlyNew).toMatchObject({ calories: "320", plannedMeals: { snack1: "new" }, meals: [newer] });
+    expect(unlogPlannedRecipe(onlyNew, "snack1", recipe)).toBe(onlyNew);
+    // A boolean marker does not identify a recipe to subtract from the totals.
+    const unknown = { ...legacy, plannedMeals: { snack1: true } };
+    expect(unlogPlannedRecipe(unknown, "snack1", recipe)).toBe(unknown);
+    expect(removeFoodFromDay(addFoodToDay(unknown, newer), newer.id)).toMatchObject(unknown);
   });
 
   it("can hold more than the foods add up to, typed in by hand", () => {

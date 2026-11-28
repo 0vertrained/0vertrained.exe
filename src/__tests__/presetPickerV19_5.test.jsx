@@ -43,7 +43,7 @@ function openPicker({ program = DEFAULT_PROGRAM, original = true, todayKey } = {
   const onSaveProgram = vi.fn(async () => true);
   render(
     <ThemeProvider>
-      <ProgramHome program={program} todayKey={todayKey} onSaveProgram={onSaveProgram} onEdit={vi.fn()} onBuild={vi.fn()} />
+      <ProgramHome owner="athlete" program={program} todayKey={todayKey} onSaveProgram={onSaveProgram} onEdit={vi.fn()} onBuild={vi.fn()} />
     </ThemeProvider>,
   );
   if (original) fireEvent.change(screen.getByRole("combobox", { name: "Plan collection" }), { target: { value: "original" } });
@@ -125,11 +125,11 @@ describe("Switch preset", () => {
 
   it("a plan's declared supersets are live as soon as it's loaded", async () => {
     const { onSaveProgram } = openPicker();
-    expect(readSupersetPref("Monday", "Pull-Up")).toBe(false);
+    expect(readSupersetPref("athlete", "Monday", "Pull-Up")).toBe(false);
     await switchTo("Calisthenics");
     await waitFor(() => expect(onSaveProgram).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(readSupersetPref("Monday", "Pull-Up")).toBe(true));
-    expect(readSupersetPref("Thursday", "Chin-Up")).toBe(true);
+    await waitFor(() => expect(readSupersetPref("athlete", "Monday", "Pull-Up")).toBe(true));
+    expect(readSupersetPref("athlete", "Thursday", "Chin-Up")).toBe(true);
   });
 });
 

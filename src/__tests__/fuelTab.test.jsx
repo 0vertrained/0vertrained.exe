@@ -7,6 +7,7 @@ import { act, fireEvent, render, within } from "@testing-library/react";
 import { ThemeProvider } from "../theme";
 import { ShellProvider } from "../ui/shell";
 import { FuelTab } from "../FuelTab";
+import { generateMealPlans, SLOTS, SLOT_LABELS } from "../mealPlan";
 
 const GOALS = { calories: 3400, protein: 200, carbs: 380, fats: 95, water: 128 };
 
@@ -19,20 +20,23 @@ function setPath(object, keys, value) {
 function mountFuel(nutrition = { calories: "1000", protein: "60", carbs: "100", fats: "30", water: "32" }) {
   const showToast = vi.fn();
   let latest = null;
-  function Harness() {
+  function Harness({ settings }) {
     const [day, setDay] = useState({ nutrition });
     latest = day;
     const updateToday = (path, value) => setDay((prev) => setPath(prev, path.split("."), value));
     return (
       <ThemeProvider>
         <ShellProvider>
-          <FuelTab settings={{ goals: GOALS }} todayData={day} updateToday={updateToday} showToast={showToast} todayKey="2026-11-27" loaded data={{}} />
+          <FuelTab settings={settings} todayData={day} updateToday={updateToday} showToast={showToast} todayKey="2026-11-27" loaded data={{}} />
         </ShellProvider>
       </ThemeProvider>
     );
   }
-  const view = render(<Harness />);
-  return { ui: within(view.container), showToast, day: () => latest };
+  const view = render(<Harness settings={{ goals: GOALS }} />);
+  return {
+    ui: within(view.container), showToast, day: () => latest,
+    refreshSettings: settings => view.rerender(<Harness settings={settings} />),
+  };
 }
 
 describe("Fuel", () => {
@@ -81,6 +85,80 @@ describe("Fuel", () => {
     fireEvent.click(ui.getAllByRole("button", { name: /, logged$/ })[0]);
     expect(Number(day().nutrition.calories)).toBe(before);
     expect(Object.values(day().nutrition.plannedMeals).filter(Boolean)).toHaveLength(0);
+  });
+
+  it("keeps each plan's snack linked to the food actually eaten, including Undo across plans", () => {
+    const { ui, day, showToast } = mountFuel();
+    const [one, two] = generateMealPlans(GOALS, []);
+    const slot = SLOTS.find(key => one.meals[key].id !== two.meals[key].id);
+    const toggle = plan => ui.getByRole("button", { name: `${plan.meals[slot].name}, ${SLOT_LABELS[slot]}, logged` });
+    const choose = number => fireEvent.click(ui.getByRole("radio", { name: `Plan ${number}` }));
+    fireEvent.click(ui.getByRole("button", { name: /^Meal plan/ }));
+    const initial = Number(day().nutrition.calories);
+
+    fireEvent.click(toggle(one));
+    const undoFirst = showToast.mock.calls.at(-1)[1].onAction;
+    const [first] = day().nutrition.meals;
+    choose(2);
+    expect(toggle(two).getAttribute("aria-pressed")).toBe("false");
+    expect(ui.getByText("0 of 5 logged")).toBeTruthy();
+    fireEvent.click(toggle(two));
+    const second = day().nutrition.meals[1];
+    expect(second.planId).toBe(two.meals[slot].id);
+    expect(Number(day().nutrition.calories)).toBe(initial + first.calories + second.calories);
+
+    fireEvent.click(toggle(two));
+    expect(day().nutrition.meals).toEqual([first]);
+    fireEvent.click(toggle(two));
+    act(undoFirst);
+    expect(toggle(two).getAttribute("aria-pressed")).toBe("true");
+    expect(day().nutrition.meals.map(item => item.planId)).toEqual([second.planId]);
+    expect(Number(day().nutrition.calories)).toBe(initial + second.calories);
+    choose(1);
+    expect(toggle(one).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("swaps a suggested meal without removing its logged food or changing totals", () => {
+    const { ui, day, refreshSettings } = mountFuel();
+    fireEvent.click(ui.getByRole("button", { name: /^Meal plan/ }));
+    fireEvent.click(ui.getAllByRole("button", { name: /, logged$/ })[0]);
+    const eaten = day().nutrition;
+    const old = eaten.meals[0];
+    fireEvent.click(ui.getByRole("button", { name: `Swap ${old.name}` }));
+    const chooser = ui.getByRole("region", { name: "Swap Breakfast" });
+    const alternate = within(chooser).getAllByRole("button")[0];
+    const name = alternate.querySelector(".t-bs").textContent;
+    fireEvent.click(alternate);
+    const checkbox = () => ui.getByRole("button", { name: `${name}, Breakfast, logged` });
+    expect(checkbox().getAttribute("aria-pressed")).toBe("false");
+    expect(day().nutrition).toEqual(eaten);
+    refreshSettings({ goals: { ...GOALS, water: 100 }, dietaryRestrictions: [], theme: "light" });
+    expect(checkbox().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("refreshes recipes and targets in an open plan while preserving the food diary", () => {
+    const { ui, day, refreshSettings } = mountFuel();
+    fireEvent.click(ui.getByRole("button", { name: /^Meal plan/ }));
+    const original = generateMealPlans(GOALS, [])[0];
+    const slot = SLOTS.find(key => !original.meals[key].tags.includes("nut-free"));
+    const recipe = original.meals[slot];
+    fireEvent.click(ui.getByRole("button", { name: `${recipe.name}, ${SLOT_LABELS[slot]}, logged` }));
+    const eaten = day().nutrition;
+    const assertPlan = expected => {
+      for (const key of SLOTS) {
+        expect(ui.getByRole("button", { name: `${expected.meals[key].name}, ${SLOT_LABELS[key]}, logged` })).toBeTruthy();
+      }
+    };
+    refreshSettings({ goals: GOALS, dietaryRestrictions: ["nut-free"] });
+    const nutFree = generateMealPlans(GOALS, ["nut-free"])[0];
+    assertPlan(nutFree);
+    expect(ui.queryByRole("button", { name: `Recipe for ${recipe.name}` })).toBeNull();
+    const changedGoals = { calories: 2500, protein: 130, carbs: 300, fats: 75, water: 100 };
+    const updated = generateMealPlans(changedGoals, ["nut-free"])[0];
+    expect(updated.meals).not.toEqual(nutFree.meals);
+    refreshSettings({ goals: changedGoals, dietaryRestrictions: ["nut-free"] });
+    assertPlan(updated);
+    expect(day().nutrition).toEqual(eaten);
   });
 
   it("totals can be corrected by hand from Log food", () => {

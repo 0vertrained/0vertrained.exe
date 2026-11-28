@@ -146,7 +146,7 @@ export function TrainTab({ owner, initialHealthRun, onSaveClimbAttempt, onSaveRe
   }
 
   if (view === "program") {
-    return <ProgramHome program={program} liveProgram={liveProgram} todayKey={todayKey} onOpenBlock={() => setView("block")} onSaveProgram={onSaveProgram} onBuild={() => setView("build")} onEdit={(day = null) => { setEditDay(day); setView("edit"); }} />;
+    return <ProgramHome owner={owner} program={program} liveProgram={liveProgram} todayKey={todayKey} onOpenBlock={() => setView("block")} onSaveProgram={onSaveProgram} onBuild={() => setView("build")} onEdit={(day = null) => { setEditDay(day); setView("edit"); }} />;
   }
   if (view === "edit") {
     return <ProgramEditor program={program} initialDay={editDay} onSaveProgram={onSaveProgram} onDone={() => setView("program")} onGuard={setLeaveGuard} />;

@@ -1,3 +1,5 @@
+import { defaultDay } from "./constants";
+import { restoreExerciseNames } from "./entryPath";
 import { validDateKey } from "./plans/hybridAlignmentDates";
 
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -35,19 +37,48 @@ export function entryBackupError(value) {
 export function restoreEntryBackup(value) {
   let restored = value;
   for (const [date, day] of Object.entries(value)) {
-    const exercises = day.workout?.exercises;
+    const original = day?.workout?.exercises;
+    const exercises = restoreExerciseNames(original);
     let updated = exercises;
     for (const [name, exercise] of Object.entries(exercises || {})) {
-      if (!Array.isArray(exercise.sets) || !exercise.sets.includes(null)) continue;
+      if (!Array.isArray(exercise?.sets) || !exercise.sets.includes(null)) continue;
       if (updated === exercises) updated = { ...exercises };
       updated[name] = { ...exercise, sets: Array.from(exercise.sets, set => set ?? { done: false }) };
     }
-    if (updated !== exercises) {
+    if (updated !== original) {
       if (restored === value) restored = { ...value };
       restored[date] = { ...day, workout: { ...day.workout, exercises: updated } };
     }
   }
   return restored;
+}
+
+// Complete the read shape for older/imported days. Keep the original backup
+// payload available for transfer and leave existing logs and extra fields intact.
+function withDayDefaults(value, defaults) {
+  if (Array.isArray(defaults)) return Array.isArray(value) ? value : defaults;
+  if (!isRecord(defaults)) return value === undefined ? defaults : value;
+  if (!isRecord(value)) return defaults;
+  let result = value;
+  for (const [key, fallback] of Object.entries(defaults)) {
+    const field = withDayDefaults(value[key], fallback);
+    if (field === value[key]) continue;
+    if (result === value) result = { ...value };
+    result[key] = field;
+  }
+  return result;
+}
+
+export function hydrateEntryDays(entries) {
+  const restored = restoreEntryBackup(entries);
+  let days = restored;
+  for (const [date, entry] of Object.entries(restored)) {
+    const day = withDayDefaults(entry, defaultDay());
+    if (day === entry) continue;
+    if (days === restored) days = { ...restored };
+    days[date] = day;
+  }
+  return days;
 }
 
 function csvCell(value) {

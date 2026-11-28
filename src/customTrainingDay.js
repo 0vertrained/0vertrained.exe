@@ -1,3 +1,4 @@
+import { entryPathKeys } from "./entryPath";
 import { adaptCustomProgramDay } from "./customPlanAdaptation";
 import { applyRaceBuild } from "./raceBuild";
 import { shiftDate } from "./coachWindows";
@@ -38,8 +39,9 @@ export function liveTrainingWeek({ program, data, dateKey, currentDateKey, weara
 // Save the targets with the first lift edit or session start, in the same
 // daily entry write as the athlete's action. Merely previewing a day is free.
 export function snapshotOnTrainingWrite({ entry, program, data, dateKey, currentDateKey, wearableScore, readiness, path }) {
-  if (savedDay(entry, dateKey) || dateKey !== currentDateKey ||
-      !(path.startsWith("workout.exercises.") || path.startsWith("workout.sessionState."))) return entry;
+  const [section, field, item] = entryPathKeys(path);
+  if (savedDay(entry, dateKey) || dateKey !== currentDateKey || section !== "workout" ||
+      !item || (field !== "exercises" && field !== "sessionState")) return entry;
   const day = applyRaceBuild(program, dateKey)?.[weekdayOf(dateKey)];
   if (day?.adaptivePlan?.version !== 1) return entry;
   const resolved = resolveCustomTrainingDay({ day, data, dateKey, currentDateKey, wearableScore, readiness });

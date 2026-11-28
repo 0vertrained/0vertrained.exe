@@ -6,8 +6,10 @@
 // normalize-on-read. These are conveniences, not training data: losing them
 // costs annoyance, not history.
 
-const NOTES_KEY = "ovt_exercise_notes_v1";
-const PAIRS_KEY = "ovt_superset_pairs_v1";
+// Earlier, unscoped v1 notes and pairs have no trustworthy owner. Never adopt
+// them on sign-in. Each athlete starts their own local preferences.
+const notesKey = owner => `ovt_exercise_notes_v2:${owner}`;
+const pairsKey = owner => `ovt_superset_pairs_v2:${owner}`;
 const NOTE_MAX = 200;
 
 function readJson(key) {
@@ -22,19 +24,19 @@ function writeJson(key, obj) {
 }
 
 // Sticky notes
-export function readExerciseNote(exerciseName) {
-  if (!exerciseName) return "";
-  const notes = readJson(NOTES_KEY);
+export function readExerciseNote(owner, exerciseName) {
+  if (!owner || !exerciseName) return "";
+  const notes = readJson(notesKey(owner));
   return typeof notes[exerciseName] === "string" ? notes[exerciseName] : "";
 }
 
-export function writeExerciseNote(exerciseName, note) {
-  if (!exerciseName) return false;
-  const notes = readJson(NOTES_KEY);
+export function writeExerciseNote(owner, exerciseName, note) {
+  if (!owner || !exerciseName) return false;
+  const notes = readJson(notesKey(owner));
   const trimmed = String(note || "").slice(0, NOTE_MAX).trim();
   if (trimmed) notes[exerciseName] = trimmed;
   else delete notes[exerciseName];
-  return writeJson(NOTES_KEY, notes);
+  return writeJson(notesKey(owner), notes);
 }
 
 // Superset pairing memory
@@ -42,17 +44,17 @@ export function writeExerciseNote(exerciseName, note) {
 // i+1 in the session order). Stored as { "<dayName>|<exerciseName>": true }.
 const pairKey = (dayName, exerciseName) => `${dayName || "any"}|${exerciseName}`;
 
-export function readSupersetPref(dayName, exerciseName) {
-  if (!exerciseName) return false;
-  return readJson(PAIRS_KEY)[pairKey(dayName, exerciseName)] === true;
+export function readSupersetPref(owner, dayName, exerciseName) {
+  if (!owner || !exerciseName) return false;
+  return readJson(pairsKey(owner))[pairKey(dayName, exerciseName)] === true;
 }
 
-export function writeSupersetPref(dayName, exerciseName, paired) {
-  if (!exerciseName) return false;
-  const pairs = readJson(PAIRS_KEY);
+export function writeSupersetPref(owner, dayName, exerciseName, paired) {
+  if (!owner || !exerciseName) return false;
+  const pairs = readJson(pairsKey(owner));
   if (paired) pairs[pairKey(dayName, exerciseName)] = true;
   else delete pairs[pairKey(dayName, exerciseName)];
-  return writeJson(PAIRS_KEY, pairs);
+  return writeJson(pairsKey(owner), pairs);
 }
 
 // Preset-declared supersets. A program exercise may carry
@@ -60,7 +62,8 @@ export function writeSupersetPref(dayName, exerciseName, paired) {
 // that weekday+exercise so the Session Mode superset flow works on day one
 // with zero taps. Seeding is additive only: it never unpairs anything the
 // user set themselves.
-export function seedSupersetPrefsFromProgram(program) {
+export function seedSupersetPrefsFromProgram(owner, program) {
+  if (!owner) return 0;
   let seeded = 0;
   try {
     for (const [dayName, day] of Object.entries(program || {})) {
@@ -70,8 +73,7 @@ export function seedSupersetPrefsFromProgram(program) {
       for (const lifting of lists) {
         lifting.forEach((ex, i) => {
           if (ex?.pairNext === true && lifting[i + 1]) {
-            writeSupersetPref(dayName, ex.name, true);
-            seeded++;
+            if (writeSupersetPref(owner, dayName, ex.name, true)) seeded++;
           }
         });
       }

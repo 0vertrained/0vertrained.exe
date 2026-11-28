@@ -137,21 +137,21 @@ describe("liftLogPrefs", () => {
   beforeEach(() => { try { localStorage.clear(); } catch {} });
 
   it("round-trips, trims, caps, and clears sticky notes", () => {
-    expect(readExerciseNote("Bench Press")).toBe("");
-    writeExerciseNote("Bench Press", "  seat 4 · elbows tucked  ");
-    expect(readExerciseNote("Bench Press")).toBe("seat 4 · elbows tucked");
-    writeExerciseNote("Bench Press", "x".repeat(500));
-    expect(readExerciseNote("Bench Press").length).toBe(200);
-    writeExerciseNote("Bench Press", "");
-    expect(readExerciseNote("Bench Press")).toBe("");
+    expect(readExerciseNote("athlete", "Bench Press")).toBe("");
+    writeExerciseNote("athlete", "Bench Press", "  seat 4 · elbows tucked  ");
+    expect(readExerciseNote("athlete", "Bench Press")).toBe("seat 4 · elbows tucked");
+    writeExerciseNote("athlete", "Bench Press", "x".repeat(500));
+    expect(readExerciseNote("athlete", "Bench Press").length).toBe(200);
+    writeExerciseNote("athlete", "Bench Press", "");
+    expect(readExerciseNote("athlete", "Bench Press")).toBe("");
   });
 
   it("remembers superset pairing per day name", () => {
-    expect(readSupersetPref("Arms", "EZ Curl")).toBe(false);
-    writeSupersetPref("Arms", "EZ Curl", true);
-    expect(readSupersetPref("Arms", "EZ Curl")).toBe(true);
-    expect(readSupersetPref("Push A", "EZ Curl")).toBe(false); // day-scoped
-    writeSupersetPref("Arms", "EZ Curl", false);
-    expect(readSupersetPref("Arms", "EZ Curl")).toBe(false);
+    expect(readSupersetPref("athlete", "Arms", "EZ Curl")).toBe(false);
+    writeSupersetPref("athlete", "Arms", "EZ Curl", true);
+    expect(readSupersetPref("athlete", "Arms", "EZ Curl")).toBe(true);
+    expect(readSupersetPref("athlete", "Push A", "EZ Curl")).toBe(false); // day-scoped
+    writeSupersetPref("athlete", "Arms", "EZ Curl", false);
+    expect(readSupersetPref("athlete", "Arms", "EZ Curl")).toBe(false);
   });
 });

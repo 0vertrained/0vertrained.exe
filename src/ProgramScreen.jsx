@@ -223,7 +223,7 @@ function matchesPresetDays(program, preset) {
   return DAYS.every((day) => program?.[day]?.type === preset[day]?.type && samePrescription(program[day], preset[day]));
 }
 
-export function ProgramHome({ program, liveProgram, onSaveProgram, onEdit, onBuild, onOpenBlock, todayKey = getTodayKey() }) {
+export function ProgramHome({ owner, program, liveProgram, onSaveProgram, onEdit, onBuild, onOpenBlock, todayKey = getTodayKey() }) {
   const { confirm, confirmDialog } = useConfirm();
   const current = program || DEFAULT_PROGRAM;
   const hasRacePlan = isRunPlanSpec(program?.__raceBuild);
@@ -276,7 +276,7 @@ export function ProgramHome({ program, liveProgram, onSaveProgram, onEdit, onBui
     setBusy(true);
     const saved = canRestore ? { ...current, ...Object.fromEntries(DAYS.map(day => [day, template[day]])) } : next;
     try {
-      if (await onSaveProgram(saved)) seedSupersetPrefsFromProgram(saved);
+      if (await onSaveProgram(saved)) seedSupersetPrefsFromProgram(owner, saved);
     } finally {
       setBusy(false);
     }
@@ -515,13 +515,19 @@ export function ProgramEditor({ program, initialDay = null, onSaveProgram, onDon
   const setActive = (id) => setActiveByDay((prev) => ({ ...prev, [day]: id }));
   const updateSessions = (next) => setDayValue({ ...p, sessions: next, lifting: [], cardio: null });
   const updateSession = (patch) => updateSessions(sessions.map((s, i) => (i === activeIndex ? { ...s, ...patch } : s)));
+  const newSessionId = (base) => {
+    let id = base;
+    for (let n = 2; sessions.some(session => session.id === id); n++) id = `${base}-${n}`;
+    return id;
+  };
   const addSession = () => {
     const n = sessions.length + 1;
-    updateSessions([...sessions, { id: `session-${n}`, label: `S${n}`, title: `Session ${n}`, lifting: [], cardio: null }]);
-    setActive(`session-${n}`);
+    const id = newSessionId(`session-${n}`);
+    updateSessions([...sessions, { id, label: `S${n}`, title: `Session ${n}`, lifting: [], cardio: null }]);
+    setActive(id);
   };
   const duplicateSession = () => {
-    const id = `${active.id}-copy`;
+    const id = newSessionId(`${active.id}-copy`);
     const clone = { ...active, id, label: `${active.label}+`, title: `${active.title} Copy`, lifting: [...(active.lifting || [])], cardio: active.cardio ? { ...active.cardio } : null };
     updateSessions([...sessions.slice(0, activeIndex + 1), clone, ...sessions.slice(activeIndex + 1)]);
     setActive(id);
@@ -587,7 +593,7 @@ export function ProgramEditor({ program, initialDay = null, onSaveProgram, onDon
               </div>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <label className="field" style={{ flex: "1 1 0", minWidth: 0 }}><span className="lbl">Label</span><input className="input" value={active.label || ""} onChange={(event) => updateSession({ label: event.target.value, id: event.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || active.id })} /></label>
+              <label className="field" style={{ flex: "1 1 0", minWidth: 0 }}><span className="lbl">Label</span><input className="input" value={p.sessions[activeIndex]?.label ?? active.label} onChange={(event) => updateSession({ label: event.target.value })} /></label>
               <label className="field" style={{ flex: "2 1 0", minWidth: 0 }}><span className="lbl">Title</span><input className="input" value={active.title || ""} onChange={(event) => updateSession({ title: event.target.value })} /></label>
             </div>
             <label className="field"><span className="lbl">Emphasis or guardrail</span><input className="input" value={active.emphasis || ""} onChange={(event) => updateSession({ emphasis: event.target.value })} /></label>

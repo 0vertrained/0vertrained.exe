@@ -1375,10 +1375,9 @@ export function generateMealPlans(goals, restrictions = [], n = 3, seed = 0) {
   for (const slot of SLOTS) {
     const recipeSlot = SLOT_TO_RECIPE[slot];
     const pool = eligible.filter(r => r.slot === recipeSlot);
-    const fallback = RECIPES.filter(r => r.slot === recipeSlot);
-    const source = pool.length >= 2 ? pool : fallback;
+    if (pool.length === 0) return [];
 
-    const scored = source.map(r => ({ ...r, _score: macroScore(r.macros, targets[slot]) }));
+    const scored = pool.map(r => ({ ...r, _score: macroScore(r.macros, targets[slot]) }));
     const good   = shuffle(scored.filter(r => r._score < 0.4), seed + slot.length);
     const ok     = shuffle(scored.filter(r => r._score >= 0.4 && r._score < 0.7), seed + slot.length + 7);
     const rest   = shuffle(scored.filter(r => r._score >= 0.7), seed + slot.length + 13);
@@ -1449,9 +1448,6 @@ export function swapCandidates(goals, restrictions = [], slot, plan, limit = nul
   const targets    = slotTargets(goals)[slot];
 
   const eligible = filterRecipes(restrictions).filter(r => r.slot === recipeSlot);
-  // Fall back to the unrestricted pool only if restrictions leave nothing — the
-  // generator uses the same guard so the chooser never renders an empty list.
-  const source = eligible.length >= 1 ? eligible : RECIPES.filter(r => r.slot === recipeSlot);
 
   const currentId    = plan?.meals?.[slot]?.id;
   const otherSnackId = slot === "snack1" ? plan?.meals?.snack2?.id
@@ -1459,7 +1455,7 @@ export function swapCandidates(goals, restrictions = [], slot, plan, limit = nul
                      : null;
   const excluded = new Set([currentId, otherSnackId].filter(Boolean));
 
-  const ranked = source
+  const ranked = eligible
     .filter(r => !excluded.has(r.id))
     .map(r => ({ ...r, _score: macroScore(r.macros, targets) }))
     .sort((a, b) => a._score - b._score);

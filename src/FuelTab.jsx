@@ -9,7 +9,7 @@
 // later; a planned meal also marks nutrition.plannedMeals.<slot>. Water and
 // totals typed by hand write the totals directly. A log is confirmed at once
 // and can be undone from the confirmation.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMediaQuery, BROADSHEET_QUERY } from "./ui/useMediaQuery";
 import { Icon, Seg } from "./ui/ledger";
 import { useTopBar } from "./ui/shell";
@@ -23,7 +23,7 @@ import { getSkeletonPlan } from "./uiStability";
 import { EnergyIntelligence } from "./EnergyIntelligence";
 import { confirmedCalories, loggedCalories } from "./adaptiveTDEE";
 import { getTodayKey } from "./constants";
-import { addFoodToDay, dayFoods, makeFoodItem, recentFoods, removeFoodFromDay, savedFoods, setFoodServings, toggleSavedFood } from "./foodLog";
+import { addFoodToDay, dayFoods, loggedPlanFood, makeFoodItem, recentFoods, removeFoodFromDay, savedFoods, setFoodServings, toggleSavedFood, unlogPlannedRecipe } from "./foodLog";
 import { FoodEditSheet, SaveMealSheet, ScannedFoodSheet, TodayFoods, YourFoods } from "./FoodLog.jsx";
 import { barcodeScanner, scanFood } from "./barcode";
 
@@ -101,9 +101,16 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
   const nutritionRecommendation = buildNutritionRecommendation({ nutrition: nut, goals, todayProgram: null, recommendation: null });
   const stillNeeded = computeStillNeeded(nut, goals);
 
-  const [seed, setSeed]         = useState(0);
-  const [plans, setPlans]       = useState(() => generateMealPlans(goals, restrictions, 3, 0));
-  const [planIdx, setPlanIdx]   = useState(0);
+  const [seed, setSeed] = useState(0);
+  const { calories, protein, carbs, fats } = goals;
+  const dietKey = JSON.stringify([...restrictions].sort());
+  const generatedPlans = useMemo(() => generateMealPlans(
+    { calories, protein, carbs, fats }, JSON.parse(dietKey), 3, seed
+  ), [calories, protein, carbs, fats, dietKey, seed]);
+  const [swapped, setSwapped] = useState(null);
+  const plans = swapped?.base === generatedPlans ? swapped.plans : generatedPlans;
+  const [selectedPlan, setPlanIdx] = useState(0);
+  const planIdx = plans[selectedPlan] ? selectedPlan : 0;
   const [expandedMeal, setExpandedMeal] = useState(null);
   // Which slot's swap chooser is open, and how far "More options" has paged.
   const [swapSlot, setSwapSlot]     = useState(null);
@@ -221,48 +228,43 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
   };
   const addWater = (oz) => updateToday("nutrition.water", String(num(nut.water) + oz));
 
-  const plan         = plans[planIdx];
-  const checkedMeals = todayData?.nutrition?.plannedMeals || {};
+  const plan = plans[planIdx];
+  // Older logs keep only a recipe ID in the slot. A bare true has no
+  // recipe identity, so it cannot mark a particular suggestion as eaten.
+  const isLogged = (nutrition, slot, recipe) => recipe && Boolean(
+    loggedPlanFood(nutrition, slot, recipe.id) || nutrition.plannedMeals?.[slot] === recipe.id
+  );
+  const checkedMeals = Object.fromEntries(SLOTS.map(slot => [slot, isLogged(nut, slot, plan?.meals[slot])]));
 
-  // A planned meal eaten is kept on the day like any food, marked with its
-  // slot; taking it off unmarks the slot. A meal logged before foods were
-  // kept has no item, so its macros come straight off the totals.
-  const uncheckMeal = (recipe, slot, quiet = false) => {
+  const uncheckMeal = (recipe, slot) => {
     const current = nutRef.current || {};
-    const item = dayFoods(current).find((entry) => entry.source === "plan" && entry.slot === slot);
-    if (item) writeNutrition(removeFoodFromDay(current, item.id));
-    else {
-      const next = { ...current, plannedMeals: { ...(current.plannedMeals || {}), [slot]: null } };
-      for (const key of ["calories", "protein", "carbs", "fats"]) next[key] = String(Math.max(0, Math.round(num(current[key]) - recipe.macros[key])));
-      writeNutrition(next);
-    }
-    if (!quiet) showToast?.(`${recipe.name} removed from today`);
+    const next = unlogPlannedRecipe(current, slot, recipe);
+    if (next === current) return;
+    writeNutrition(next);
+    showToast?.(`${recipe.name} removed from today`);
   };
   const checkMeal = (recipe, slot) => {
-    if (checkedMeals[slot]) return;
-    const item = makeFoodItem({ name: recipe.name, ...recipe.macros }, { source: "plan", slot, planId: recipe.id });
-    if (!item) return;
-    writeNutrition(addFoodToDay(nutRef.current || {}, item));
-    logged(recipe.name, () => uncheckMeal(recipe, slot, true));
+    if (isLogged(nutRef.current || {}, slot, recipe)) return;
+    logItem(makeFoodItem({ name: recipe.name, ...recipe.macros }, { source: "plan", slot, planId: recipe.id }));
   };
 
   const regenerate = () => {
-    const nextSeed = seed + 1;
-    setSeed(nextSeed);
-    setPlans(generateMealPlans(goals, restrictions, 3, nextSeed));
+    setSeed(value => value + 1);
+    setSwapped(null);
     setPlanIdx(0);
     setExpandedMeal(null);
     setSwapSlot(null);
     showToast?.("New plans generated");
   };
 
-  // Replace one meal in the selected plan. If the meal being replaced was
-  // already logged its macros come off first, and the new meal starts unlogged.
+  // Swaps change a suggested plan. The athlete's food diary stays independent.
   const swapMeal = (slot, newRecipe) => {
     const current = plan?.meals?.[slot];
     if (!current || !newRecipe || current.id === newRecipe.id) { setSwapSlot(null); return; }
-    if (checkedMeals[slot]) uncheckMeal(current, slot, true);
-    setPlans((prev) => prev.map((p, i) => (i === planIdx ? replaceMealInPlan(p, slot, newRecipe, goals) : p)));
+    setSwapped({
+      base: generatedPlans,
+      plans: plans.map((p, i) => i === planIdx ? replaceMealInPlan(p, slot, newRecipe, goals) : p),
+    });
     setSwapSlot(null);
     if (expandedMeal === slot) setExpandedMeal(null);
     showToast?.(`Swapped to ${newRecipe.name}`);
@@ -351,7 +353,7 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
       <div className="shell" data-screen="fuel-plan">
         <div className="main">
           {!plan ? (
-            <p className="banner"><Icon name="info" size="s" /><span>No recipes match your dietary restrictions. Change them in Settings, under Dietary.</span></p>
+            <p className="banner"><Icon name="info" size="s" /><span>No complete meal plan matches your dietary restrictions. You can still log food in Fuel.</span></p>
           ) : (
             <>
               <div className="sec"><h2 className="t-h">Today’s meals</h2><span className="t-s c2">{mealProgress.logged} of {mealProgress.total} logged</span></div>
@@ -542,7 +544,7 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
           <ul className="rows">
             <li>
               <button type="button" className="row" onClick={() => setFuelView("plan")}>
-                <span className="kv grow"><span className="t-bs">Meal plan</span><span className="t-s c2">{plan ? `${mealProgress.logged} of ${mealProgress.total} planned meals logged` : "No recipes match your dietary restrictions"}</span></span>
+                <span className="kv grow"><span className="t-bs">Meal plan</span><span className="t-s c2">{plan ? `${mealProgress.logged} of ${mealProgress.total} planned meals logged` : "No complete plan matches your dietary restrictions"}</span></span>
                 <Icon name="next" size="s" className="c2" />
               </button>
             </li>

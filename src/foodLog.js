@@ -92,6 +92,12 @@ export function dayFoods(nutrition) {
     .sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
 }
 
+/** The logged instance of this recipe in this slot, independent of the plan on screen. */
+export function loggedPlanFood(nutrition, slot, planId) {
+  if (!Array.isArray(nutrition?.meals) || !planId) return null;
+  return nutrition.meals.find(item => item?.id && item.source === "plan" && item.slot === slot && item.planId === planId) || null;
+}
+
 // Totals moved by `sign` times an item's share, never below zero, kept as
 // the whole-number strings the rest of the app writes.
 function moveTotals(nutrition, totals, sign) {
@@ -103,13 +109,21 @@ function moveTotals(nutrition, totals, sign) {
   return next;
 }
 
+function firstSlotMarker(items, slot) {
+  const remaining = items.find(item => item?.id && item.source === "plan" && item.slot === slot);
+  return remaining ? remaining.planId || true : null;
+}
+
 /** The day's nutrition with an item added and its share on the totals. */
 export function addFoodToDay(nutrition = {}, item) {
   if (!item) return nutrition;
   const items = Array.isArray(nutrition.meals) ? nutrition.meals : [];
   const next = moveTotals(nutrition, itemTotals(item), 1);
   next.meals = [...items, item];
-  if (item.source === "plan" && item.slot) next.plannedMeals = { ...(nutrition.plannedMeals || {}), [item.slot]: item.planId || true };
+  // Keep any older marker: it may be the only record of a pre-food-log meal.
+  if (item.source === "plan" && item.slot && !nutrition.plannedMeals?.[item.slot]) {
+    next.plannedMeals = { ...nutrition.plannedMeals, [item.slot]: item.planId || true };
+  }
   return next;
 }
 
@@ -123,7 +137,19 @@ export function removeFoodFromDay(nutrition = {}, id) {
   if (!item) return nutrition;
   const next = moveTotals(nutrition, itemTotals(item), -1);
   next.meals = items.filter((entry) => entry?.id !== id);
-  if (item.source === "plan" && item.slot) next.plannedMeals = { ...(nutrition.plannedMeals || {}), [item.slot]: null };
+  if (item.source === "plan" && item.slot && nutrition.plannedMeals?.[item.slot] === (item.planId || true)) {
+    next.plannedMeals = { ...nutrition.plannedMeals, [item.slot]: firstSlotMarker(next.meals, item.slot) };
+  }
+  return next;
+}
+
+/** Remove the matching food, or its legacy recipe marker when no item was recorded. */
+export function unlogPlannedRecipe(nutrition, slot, recipe) {
+  const item = loggedPlanFood(nutrition, slot, recipe.id);
+  if (item) return removeFoodFromDay(nutrition, item.id);
+  if (nutrition.plannedMeals?.[slot] !== recipe.id) return nutrition;
+  const next = moveTotals(nutrition, recipe.macros, -1);
+  next.plannedMeals = { ...nutrition.plannedMeals, [slot]: firstSlotMarker(dayFoods(nutrition), slot) };
   return next;
 }
 
