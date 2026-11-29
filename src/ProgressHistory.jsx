@@ -7,11 +7,11 @@
 import { freeLiftSessions, freeLiftExercises } from "./freeLiftHistory";
 import { HistoryClimbs } from "./climb/HistoryClimbs";
 import { applyRaceBuild } from "./raceBuild";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_PROGRAM, defaultDay, getTodayKey, getDayName } from "./constants";
 import { buildAthleteTimeline, filterTimelineEvents, groupTimelineByDate, summarizeTimeline } from "./athleteTimeline";
 import { formatWeight, toDisplayWeight, weightText } from "./weightUnits";
-import { displaySet } from "./workoutLogging";
+import { displaySet, performedExerciseName } from "./workoutLogging";
 import { Icon, Seg } from "./ui/ledger";
 import { dayDate } from "./sections/charts";
 import { watchLiftLine, watchLiftSummary } from "./watch/liftSummary";
@@ -86,8 +86,14 @@ function StoredWorkoutWindows({ bridge, workout }) {
 }
 
 // A day, read-only.
-export function DayDetail({ unit = "lb", owner, onRaceClimb, data, dateKey, program, goals = {}, onOpenDay, onClose }) {
-  const [allLifts, setAllLifts] = useState(false);
+export function DayDetail({ unit = "lb", owner, onRaceClimb, data, dateKey, program, goals = {}, onOpenDay, onClose, sourceLift }) {
+  const [allLifts, setAllLifts] = useState(Boolean(sourceLift && !sourceLift.sessionID));
+  const sourceRow = useRef(null);
+  useEffect(() => {
+    if (!sourceRow.current) return;
+    const frame = requestAnimationFrame(() => sourceRow.current?.scrollIntoView?.({ block: "center" }));
+    return () => cancelAnimationFrame(frame);
+  }, [sourceLift]);
   const strap = useWhoopBluetooth();
   const day = data[dateKey] || defaultDay();
   const dayName = getDayName(new Date(`${dateKey}T12:00:00`));
@@ -133,9 +139,9 @@ export function DayDetail({ unit = "lb", owner, onRaceClimb, data, dateKey, prog
           {watchLine && <p className="t-s c2">On your watch: {watchLine}.</p>}
           <dl style={column(10)}>
             {shown.map(([name, exercise]) => (
-              <div key={name} className="kv">
-                <dt className="t-bs">{name}</dt>
-                <dd className="n-s c2">{doneSets(exercise).length ? doneSets(exercise).map((set) => displaySet(set, exercise, unit)).join(`${NBSP}${NBSP} `) : "No sets completed"}</dd>
+              <div key={name} className="kv" ref={sourceLift?.slot === name && !sourceLift.sessionID ? sourceRow : null}>
+                <dt className="t-bs">{performedExerciseName(name, exercise)}</dt>
+                <dd className="n-s c2">{doneSets(exercise).length ? doneSets(exercise).map((set) => displaySet(set, { ...exercise, name: performedExerciseName(name, exercise) }, unit)).join(`${NBSP}${NBSP} `) : "No sets completed"}</dd>
               </div>
             ))}
           </dl>
@@ -156,7 +162,7 @@ export function DayDetail({ unit = "lb", owner, onRaceClimb, data, dateKey, prog
             session.activeEnergy > 0 && Math.round(session.activeEnergy) + " kcal"].filter(Boolean).join(" · ")}</p>
           <dl style={column(10)}>
             {freeLiftExercises(session).map(([name, exercise]) => (
-              <div key={name} className="kv"><dt className="t-bs">{name}</dt>
+              <div key={name} className="kv" ref={sourceLift?.sessionID === session.id && sourceLift?.slot === name ? sourceRow : null}><dt className="t-bs">{name}</dt>
                 <dd className="n-s c2">{exercise.sets.map(set => freeSetText(set, exercise, unit)).join(" · ")}</dd>
               </div>
             ))}

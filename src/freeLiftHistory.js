@@ -9,7 +9,7 @@ export function freeLiftExercises(session) {
   const exercises = new Map();
   for (const set of session.sets) {
     if (!set?.name || !set.values) continue;
-    if (!exercises.has(set.name)) exercises.set(set.name, { trackingMode: set.trackingMode, freeLiftAliases: session.aliases?.[set.movementID], sets: [] });
+    if (!exercises.has(set.name)) exercises.set(set.name, { trackingMode: set.trackingMode, freeLiftSessionID: session.id, freeLiftAliases: session.aliases?.[set.movementID], sets: [] });
     // Existing workout summaries use yards for carries. Free-lift history keeps the original meters.
     const values = { ...set.values };
     if (values.distance != null) {

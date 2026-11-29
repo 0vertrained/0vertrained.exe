@@ -313,6 +313,9 @@ a.row:active, button.row:active { background: var(--press); }
   padding: 16px 24px;
   border-right: 1px solid var(--line);
 }
+.today-session-timeline > li { display: grid; min-width: 0; gap: 2px; padding: 8px 0; overflow-wrap: anywhere; }
+.today-session-timeline .session-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.today-session-timeline .session-actions:not(:empty) { margin-top: 4px; }
 .today-plan {
   display: flex;
   flex-direction: column;

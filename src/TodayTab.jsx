@@ -52,6 +52,7 @@ import { useDayOps, CallCard, FuelSnapshot, DayProgress, CallSheets } from "./To
 import { describeRoadTrailWeek } from "./plans/roadTrailHybrid";
 import { formatPlanDate, RaceWeekLine } from "./RaceWeekLine";
 import { SessionSchedule } from "./MoveSession";
+import { TodaySessionTimeline } from "./TodaySessionTimeline";
 import { cardioLabel, cardioModality, cardioResultText, hasCardioResult, isRunCardio, legacyCardioSessionId } from "./cardioLog";
 import { paceCheck, paceCheckText } from "./runPaceCheck";
 import { tomorrowSummary } from "./tomorrowLine";
@@ -60,7 +61,7 @@ import { RaceLine, RaceSheet, likelyRaceDistance } from "./RaceResult";
 import { normalizeRace, personalBests, raceBestKey, raceLabel, raceMiles, racePace, raceResults } from "./raceResults";
 import { formatDuration, formatPace, parseRunTime } from "./runPaces";
 import { isRunPlanSpec } from "./runPlanGenerator";
-import { movedFrom } from "./weekMoves";
+import { datedSessionEdits, movedFrom } from "./weekMoves";
 
 // SessionMode is lazy — it only loads when a session actually starts,
 // keeping it out of the initial bundle.
@@ -555,6 +556,11 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
     line: `${partialLift ? "Ended early" : "Done"} · ${doneExercises - skippedExercises} of ${totalExercises}\u00a0exercises${skippedExercises ? `, ${skippedExercises} skipped` : ""}`,
     onOpen: () => setSessionDone(true),
   } : null;
+  const sessionEdits = datedSessionEdits(baseProgram).filter(edit => edit.from === todayKey || edit.to === todayKey);
+  const splitTimeline = !isLoggingPast && (sessionEdits.length > 0 || (sessionAwareProgram &&
+    (programSessions.length > 1 || programSessions.some(session => /^(am|pm)$/i.test(session.label)))));
+  const launchLift = id => { setActiveLiftingSessionId(id); setSessionModeOpen(true); };
+  const launchCardio = id => { setActiveCardioSessionId(id); setCardioSessionOpen(true); };
   const closeIsNext = !isLoggingPast && !primary && Boolean(nextAction) && (nextAction.status === "done" || nextAction.status === "rest");
 
   const hybridWeek = describeRoadTrailWeek(baseProgram || activeProgram, todayKey);
@@ -744,7 +750,13 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
           {typeof onOpenEdition === "function" && (
             <LinkRow label="The Sunday Edition is out" sub="Your week, ending on one change" onClick={onOpenEdition} style={{ borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)" }} />
           )}
-          <CallCard ops={ops} decision={todayDecision} recommendation={dailyRecommendation} call={sharedCall} sessionTitle={sessionTitle} exerciseCount={totalExercises} primary={primary} isRest={todayPlan.isRest} upcomingHybridStart={upcomingHybridStart} onChangeStartDate={isLoggingPast ? null : onChangeStartDate} finished={finished} onOpenRecovery={() => setTab?.("Recovery")} />
+          <CallCard ops={ops} decision={todayDecision} recommendation={dailyRecommendation} call={sharedCall} sessionTitle={sessionTitle} exerciseCount={totalExercises} primary={splitTimeline ? null : primary} isRest={todayPlan.isRest} upcomingHybridStart={upcomingHybridStart} onChangeStartDate={isLoggingPast ? null : onChangeStartDate} finished={finished} onOpenRecovery={() => setTab?.("Recovery")}>
+            {splitTimeline && <TodaySessionTimeline key={todayKey} sessions={programSessions} workout={wo} logFor={logFor}
+              cardioTarget={cardioTarget} openLifts={openLifts} nextLiftId={(startedLift || openLifts[0])?.id}
+              nextCardioId={nextAction?.status === "cardio" ? pendingCardio?.id : null} finished={finished}
+              startLift={launchLift} startCardio={launchCardio} todayKey={todayKey} edits={sessionEdits}
+              schedule={onSaveProgram && baseProgram ? { program: baseProgram, entries: allData, onSaveProgram } : null} />}
+          </CallCard>
           <FuelSnapshot ops={ops} onOpenFuel={() => setTab?.("Fuel")} />
           <OuraStressLine owner={reminderOwner} enabled={ouraConnected} todayKey={todayKey} body={bod} updateToday={updateToday} fill />
         </>
@@ -760,12 +772,9 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
         <RaceWeekLine program={activeProgram} dateKey={todayKey} />
         {movedFrom(baseProgram || activeProgram, todayKey) && <p className="t-s c2">Moved here from {movedFrom(baseProgram || activeProgram, todayKey)} this week.</p>}
 
-        {!isLoggingPast && onSaveProgram && baseProgram && (
+        {!splitTimeline && !isLoggingPast && onSaveProgram && baseProgram && (
           <SessionSchedule program={baseProgram} entries={allData} todayKey={todayKey} onSaveProgram={onSaveProgram}
-            week={[{ dateKey: todayKey, split: sessionAwareProgram, sessions: programSessions }]}
-            initialId={sessionAwareProgram && pendingCardio && pendingCardio.id !== "main" && !pendingCardio.id.startsWith("moved-") ? pendingCardio.id : null}
-            buttonLabel={sessionAwareProgram && pendingCardio && pendingCardio.id !== "main" && !pendingCardio.id.startsWith("moved-")
-              ? `Move or skip ${pendingCardio.label} ${isRunCardio(pendingCardio.cardio) ? "run" : "cardio"}` : "Manage today’s sessions"} />
+            week={[{ dateKey: todayKey, split: sessionAwareProgram, sessions: programSessions }]} buttonLabel="Manage today’s sessions" />
         )}
 
         <div className="rows">
@@ -780,7 +789,7 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
                 <div className="row">
                   <Icon name="train" />
                   <span className="kv grow"><span className="t-bs clip">{session.label} · {session.title}</span><span className="t-s c2">{endedEarly(session) ? "Ended early" : "Lifting"} · {sessionDoneCount} of {lifts.length}{"\u00a0"}exercises done</span></span>
-                  {!isLoggingPast && liftingSessionCount > 1 && !endedEarly(session) && sessionDoneCount < lifts.length && (
+                  {!splitTimeline && !isLoggingPast && liftingSessionCount > 1 && !endedEarly(session) && sessionDoneCount < lifts.length && (
                     <button type="button" className="btn btn-s btn-sm" onClick={() => { setActiveLiftingSessionId(session.id); setSessionModeOpen(true); }}>{sessionStarted ? "Resume" : "Start"}</button>
                   )}
                   <button type="button" className="btn btn-s btn-sm" aria-expanded={open} onClick={() => setQuickEditOpen((current) => ({ ...current, [session.id]: !open }))}>{open ? "Hide" : "Quick edit"}</button>
@@ -792,7 +801,7 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
                 cardio: session.cardio,
                 logged: logFor(session) || {},
                 path: cardioPath(session),
-                onStart: () => { setActiveCardioSessionId(session.id); setCardioSessionOpen(true); },
+                onStart: splitTimeline ? null : () => launchCardio(session.id),
                 startLabel: isRunCardio(session.cardio) ? "Start run" : "Start cardio",
               })}
             </div>

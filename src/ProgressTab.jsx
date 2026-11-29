@@ -26,10 +26,9 @@ import { LoadingShell } from "./ui/primitives";
 import { getSkeletonPlan } from "./uiStability";
 import { buildProgressLimiters, buildProgressEvidence, buildBlockProgressPreview } from "./progressSummary";
 import { buildWearableTrendNotes } from "./recovery/wearableProgressContext";
-import { epley1RM } from "./TodayTab";
 import { DayZeroSpecimen } from "./DayZeroSpecimen";
 import { formatWeight, weightText, weightUnit } from "./weightUnits";
-import { ProgressHistory } from "./ProgressHistory";
+import { DayDetail, ProgressHistory } from "./ProgressHistory";
 import { RaceWeekLine } from "./RaceWeekLine";
 import { PhysiqueSection } from "./sections/PhysiqueSection";
 import { ProgressPhotos } from "./sections/ProgressPhotos";
@@ -73,6 +72,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
   const [subView, setSubView] = useState("home");
   const previewTrends = progressInfo?.isZero === true;
   const [selectedDay, setSelectedDay] = useState(null);
+  const [sourceLift, setSourceLift] = useState(null);
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
   // The saved block settings, read once for the weekly review's block row.
   // They are edited in Train, under Block (BlockScreen.jsx).
@@ -82,7 +82,8 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
   // A screen under Progress: its name in the top bar, and Back to where it
   // came from. A day opened from History on a phone goes back to History.
   const dayOpen = Boolean(selectedDay) && !isBroadsheet && subView === "history";
-  useTopBar(subView === "home" ? null : dayOpen
+  useTopBar(subView === "liftDay" ? { title: dayDate(selectedDay), back: "Strength", onBack: () => { setSelectedDay(null); setSubView("strength"); } }
+    : subView === "home" ? null : dayOpen
     ? { title: dayDate(selectedDay), back: "History", onBack: () => setSelectedDay(null) }
     : { title: SCREEN_TITLES[subView] || "Progress", back: "Progress", onBack: () => { setSelectedDay(null); setSubView("home"); } });
   // Each screen starts at its top.
@@ -123,6 +124,10 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
   if (!loaded) return <LoadingShell plan={getSkeletonPlan("Progress")} />;
   const unit = weightUnit(settings);
   const goals = settings?.goals || { protein:200, calories:3600, water:128 };
+  if (subView === "liftDay") {
+    return <div className="shell"><div className="main"><DayDetail unit={unit} owner={owner} onRaceClimb={onRaceClimb}
+      data={data} dateKey={selectedDay} sourceLift={sourceLift} program={baseProgram} goals={goals} onOpenDay={onOpenDay} /></div></div>;
+  }
   if (subView === "history") {
     return (
       <ProgressHistory unit={unit}
@@ -191,18 +196,20 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
   const saveToday = (path, message) => (value) => { updateEntryAtDate?.(todayKey, path, String(value)); showToast?.(message); };
 
   // ── Strength ──
-  const topLifts = review.topLifts.length > 0 && (
+  const topLifts = review.bestSets.length > 0 && (
     <section aria-labelledby="top-lifts" style={column(4)}>
       <h2 id="top-lifts" className="t-h">Heaviest in the last 7 days</h2>
       <ul className="rows">
-        {review.topLifts.map(([name, weight]) => {
-          const orm = epley1RM(weight, 5); // at 5 reps, as a conservative benchmark
-          return (
-            <li key={name} className="row" style={{ minHeight: 52 }}>
-              <span className="kv grow"><span className="t-bs">{name}</span>{orm && <span className="t-s c2">About {formatWeight(orm, unit)} for one rep, if that was a set of five</span>}</span>
-              <span className="n">{formatWeight(weight, unit)}</span>
-            </li>
-          );
+        {review.bestSets.map(lift => {
+          const { name, weight, reps, date, previous } = lift;
+          const delta = previous ? reps - previous.reps : null;
+          const comparison = previous && (delta === 0 ? "Same reps" :
+            `${delta > 0 ? "+" : "−"}${Math.abs(delta)} ${Math.abs(delta) === 1 ? "rep" : "reps"}`) + " at this weight vs " + dayDate(previous.date);
+          return <li key={name}><button type="button" className="row" onClick={() => { setSourceLift(lift); setSelectedDay(date); setSubView("liftDay"); }}>
+            <span className="kv grow"><span className="t-bs">{name}</span><span className="t-s c2">{dayDate(date)}</span>
+              {comparison && <span className="t-s c2">{comparison}</span>}</span>
+            <span className="n">{formatWeight(weight, unit)} × {reps}</span><Icon name="next" size="s" className="c2" />
+          </button></li>;
         })}
       </ul>
     </section>
@@ -435,7 +442,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
     ? `Logging streak: ${streak.count} day${streak.count === 1 ? "" : "s"}.`
     : "No logging streak right now. It starts again with the next thing you log.";
   const trends = [
-    ["strength", "Strength", review.topLifts.length ? `Heaviest in the last 7 days: ${review.topLifts[0][0]}, ${formatWeight(review.topLifts[0][1], unit)}` : "Lifts, sets by muscle, and what is fresh"],
+    ["strength", "Strength", review.topLifts.length ? `Heaviest in the last 7 days: ${review.topLifts[0][0]}, ${formatWeight(review.topLifts[0][1], unit)} × ${review.bestSets[0].reps}` : "Lifts, sets by muscle, and what is fresh"],
     ["running", "Running", `${Math.round(review.totalMiles * 10) / 10}${NBSP}mi in the last 7 days`],
     ["body", "Body", review.avgWeight ? `Averaging ${formatWeight(review.avgWeight, unit)} over the last 7 days` : "Bodyweight, measurements and protein"],
     ["recovery", "Recovery", parseFloat(review.avgSleep) > 0 ? `Sleep averaging ${review.avgSleep}${NBSP}h a night over the last 7 days` : "Recovery against load, and your patterns"],

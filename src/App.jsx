@@ -1344,6 +1344,7 @@ function AppInner({ onThemeChange }) {
           {tab === "Train" && (
             <TrainTab
               key={(accountOwner || "demo") + (trainLanding || "home")} initialView={trainLanding} initialHealthRun={trainLanding === "climb" && climbHistoryRequest?.owner === accountOwner ? climbHistoryRequest?.run : null}
+              watchQueueOwner={localAccountReady ? accountOwner : null}
               owner={demoMode ? "demo" : integrationAccountReady ? accountOwner : null} onSaveClimbAttempt={saveClimbAttempt} onSaveRehearsalAttempt={saveRehearsalAttempt}
               program={program} liveProgram={recoveryProgram} entries={data} settings={settings}
               onSaveProgram={handleSaveProgram} onApplyGeneratedProgram={handleApplyGeneratedProgram}

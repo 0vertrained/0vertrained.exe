@@ -14,6 +14,7 @@ public class WatchPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "climbCue", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "climbClose", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sendPlan", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "freeLiftQueue", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pending", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "eraseAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "ack", returnType: CAPPluginReturnPromise),
@@ -24,6 +25,7 @@ public class WatchPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private var observer: NSObjectProtocol?
 
+    private var queueObserver: NSObjectProtocol?
     private var mirrorObserver: NSObjectProtocol?
 
     override public func load() {
@@ -32,12 +34,16 @@ public class WatchPlugin: CAPPlugin, CAPBridgedPlugin {
                 self?.notifyListeners("liftMirrorChanged", data: [:])
             }
         }
+        queueObserver = NotificationCenter.default.addObserver(forName: WatchLink.freeQueueChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.notifyListeners("freeLiftQueueChanged", data: [:])
+        }
         observer = NotificationCenter.default.addObserver(forName: WatchLink.inboxChanged, object: nil, queue: .main) { [weak self] _ in
             self?.notifyListeners("watchEvent", data: [:])
         }
     }
 
     deinit {
+        if let queueObserver { NotificationCenter.default.removeObserver(queueObserver) }
         if let mirrorObserver { NotificationCenter.default.removeObserver(mirrorObserver) }
         if let observer = observer {
             NotificationCenter.default.removeObserver(observer)
@@ -79,6 +85,19 @@ public class WatchPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         WatchLink.shared.eraseAccount(owner)
         call.resolve()
+    }
+
+    @objc func freeLiftQueue(_ call: CAPPluginCall) {
+        guard WCSession.isSupported(), let owner = call.getString("owner"), UUID(uuidString: owner) != nil else {
+            call.reject("Open the signed-in iPhone app to queue a workout.")
+            return
+        }
+        let templateID = call.getString("templateID")
+        let removeID = call.getString("removeID")
+        guard templateID.map({ $0.range(of: "^[a-z0-9-]{1,100}$", options: .regularExpression) != nil }) != false,
+              removeID.map({ UUID(uuidString: $0) != nil }) != false else { call.reject("Invalid workout."); return }
+        do { call.resolve(try WatchLink.shared.queuePayload(owner: owner, add: templateID, remove: removeID.flatMap(UUID.init(uuidString:)))) }
+        catch { call.reject("Couldn't save the Watch queue. Try again.") }
     }
 
     @objc func pending(_ call: CAPPluginCall) {

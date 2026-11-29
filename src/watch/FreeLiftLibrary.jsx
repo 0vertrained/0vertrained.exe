@@ -1,7 +1,10 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { APP_FOREGROUND_EVENT } from "../integrations/appForeground";
+import { nativePlugin } from "../native";
 import { FoldRow, Seg } from "../ui/ledger";
 import { freeLiftMovement, freeLiftMovements, freeLiftWorkouts, searchFreeLiftMovements } from "./freeLiftCatalog";
 
+const workoutNames = new Map(freeLiftWorkouts.map(workout => [workout.id, workout.name]));
 const sections = [{ value: "workouts", label: "Workouts" }, { value: "movements", label: "Movements" }];
 const equipmentOptions = [...new Set(freeLiftMovements.map(move => move.equipment))].sort();
 const trackingLabels = {
@@ -9,7 +12,46 @@ const trackingLabels = {
   timed_hold: "Hold duration", carry: "Load and distance",
 };
 
-function WorkoutLibrary() {
+function useWorkoutQueue(owner) {
+  const watch = nativePlugin("OTWatch");
+  const [queue, setQueue] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const accept = useCallback(next => {
+    if (Array.isArray(next?.items) && Number.isSafeInteger(next.revision)) {
+      setQueue(prior => prior && prior.revision > next.revision ? prior : next);
+    }
+  }, []);
+  useEffect(() => {
+    if (!owner || !watch?.freeLiftQueue) return undefined;
+    let live = true;
+    const refresh = async () => {
+      try {
+        const state = await watch.freeLiftQueue({ owner });
+        if (live) accept(state);
+      } catch { /* Older native builds keep the catalog available for browsing. */ }
+    };
+    const listener = watch.addListener?.("freeLiftQueueChanged", refresh);
+    void refresh();
+    window.addEventListener(APP_FOREGROUND_EVENT, refresh);
+    return () => {
+      live = false;
+      window.removeEventListener(APP_FOREGROUND_EVENT, refresh);
+      Promise.resolve(listener).then(handle => handle?.remove?.()).catch(() => {});
+    };
+  }, [owner, watch, accept]);
+  const change = async options => {
+    if (!watch || busy || !queue) return;
+    setBusy(true);
+    setError("");
+    try { accept(await watch.freeLiftQueue({ owner, ...options })); }
+    catch { setError("Couldn’t update the Watch queue. Try again."); }
+    finally { setBusy(false); }
+  };
+  return { queue, change, busy, error };
+}
+
+function WorkoutLibrary({ queue, change, busy, error }) {
   const [query, setQuery] = useState("");
   const results = useMemo(() => {
     const words = query.trim().toLowerCase().split(/\s+/);
@@ -21,6 +63,16 @@ function WorkoutLibrary() {
     });
   }, [query]);
   return <>
+    {queue?.items.length > 0 && <section aria-label="Watch queue">
+      <h2 className="t-h">Watch queue</h2>
+      <ol className="rows">{queue.items.map(item => <li key={item.id} className="row">
+        <span className="kv grow"><span className="t-bs">{workoutNames.get(item.templateID) || "Workout"}</span>
+          <span className="t-s c2">{item.ready ? "Ready on Watch" : "Queued on iPhone · waiting for Watch"}</span></span>
+        <button type="button" className="btn btn-g btn-sm" aria-label={"Remove " + (workoutNames.get(item.templateID) || "workout") + " from queue"}
+          disabled={busy} onClick={() => change({ removeID: item.id })}>Remove</button>
+      </li>)}</ol>
+    </section>}
+    {error && <p className="t-s" role="alert">{error}</p>}
     <label className="field"><span className="lbl">Search workouts</span>
       <input className="input" type="search" value={query} placeholder="Workout, movement or equipment" onChange={event => setQuery(event.target.value)} />
     </label>
@@ -33,6 +85,8 @@ function WorkoutLibrary() {
               <span className="kv grow"><span className="t-bs">{freeLiftMovement(step.movementID).name}</span>
                 <span className="t-s c2">{step.sets} sets · {step.target}</span></span>
             </li>)}</ol>
+          {queue && <button type="button" className="btn btn-s" disabled={busy || queue.items.some(item => item.templateID === workout.id)}
+            onClick={() => change({ templateID: workout.id })}>{queue.items.some(item => item.templateID === workout.id) ? "In Watch queue" : "Queue on Watch"}</button>}
         </FoldRow>)}</ul>}
   </>;
 }
@@ -66,11 +120,14 @@ function MovementLibrary() {
   </>;
 }
 
-export default function FreeLiftLibrary() {
+export default function FreeLiftLibrary({ owner }) {
+  const watch = useWorkoutQueue(owner);
   const [section, setSection] = useState("workouts");
   return <div className="shell"><div className="main" style={{ gap: 16 }}>
-    <p className="t-b">On your Apple Watch, open <strong>Free lifting</strong> and choose a workout by name, or tap <strong>Start empty</strong> to log your own.</p>
+    <p className="t-b">{watch.queue
+      ? <>Queue a workout here, then open <strong>Free lifting</strong> on your Apple Watch to start it.</>
+      : <>On your Apple Watch, open <strong>Free lifting</strong> and choose a workout by name, or tap <strong>Start empty</strong> to log your own.</>}</p>
     <Seg label="Browse the free lifting library" options={sections} value={section} onChange={setSection} />
-    {section === "workouts" ? <WorkoutLibrary /> : <MovementLibrary />}
+    {section === "workouts" ? <WorkoutLibrary {...watch} /> : <MovementLibrary />}
   </div></div>;
 }

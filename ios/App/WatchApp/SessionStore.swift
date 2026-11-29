@@ -111,17 +111,61 @@ final class SessionStore: NSObject, ObservableObject {
             ?? week?.days.first(where: { $0.weightUnit != nil })?.liftingUnit ?? .lb
     }
 
+    var queuedFreeWorkouts: [FreeLiftQueueItem] { journal.freeQueue?.items ?? [] }
+    var lastFreeWorkout: FreeLiftWorkout? {
+        if let id = journal.lastFreeTemplateID { return FreeLiftCatalog.bundled.workouts.first { $0.id == id } }
+        return journal.lastUnstructuredWorkout
+    }
+
+    func freeTemplate(for session: LiftJournal.Session) -> FreeLiftWorkout? {
+        session.repeatedWorkout ?? FreeLiftCatalog.bundled.workouts.first { $0.id == session.free?.templateID }
+    }
+
+    private func acceptFreeQueue(_ data: Data) -> FreeLiftQueueReceipt? {
+        guard let owner = athleteOwner, let packet = try? JSONDecoder().decode(FreeLiftQueuePacket.self, from: data) else { return nil }
+        let previous = journal.freeQueue
+        var next = previous ?? WristFreeLiftQueue()
+        guard next.receive(packet, owner: owner, known: Set(FreeLiftCatalog.bundled.workouts.map(\.id))) else { return nil }
+        if previous != next {
+            journal.freeQueue = next
+            guard persist() else { journal.freeQueue = previous; return nil }
+        }
+        return next.receipt(owner: owner)
+    }
+
+    private func transferQueueReceipt() {
+        guard let owner = athleteOwner, let receipt = journal.freeQueue?.receipt(owner: owner),
+              !receipt.ready.isEmpty || !receipt.started.isEmpty, WCSession.isSupported(),
+              WCSession.default.activationState == .activated,
+              let data = try? JSONEncoder().encode(receipt) else { return }
+        let wc = WCSession.default
+        guard !wc.outstandingUserInfoTransfers.contains(where: { transfer in
+            guard let sent = transfer.userInfo["freeLiftQueueReceipt"] as? Data else { return false }
+            return (try? JSONDecoder().decode(FreeLiftQueueReceipt.self, from: sent)) == receipt
+        }) else { return }
+        wc.transferUserInfo(["freeLiftQueueReceipt": data])
+    }
+
     @discardableResult
-    func beginFreeLift(_ template: FreeLiftWorkout?) -> Bool {
+    func beginFreeLift(_ template: FreeLiftWorkout?, queuedID: UUID? = nil) -> Bool {
         guard let owner = athleteOwner, journal.active == nil, journal.rehearsal == nil,
               !CardioWorkoutManager.shared.isActive, !WorkoutManager.shared.blocksCardioStart,
               !FreeLiftCatalog.bundled.movements.isEmpty else { return false }
         let now = Date()
+        let before = journal
+        let request = queuedID ?? journal.freeQueue?.items.first { $0.templateID == template?.id }?.id
+        if let request {
+            guard journal.freeQueue?.items.first(where: { $0.id == request })?.templateID == template?.id,
+                  journal.freeQueue?.start(request) == true else { return false }
+        }
+        let repeatingFree = template?.id == "repeat-free-lift"
         let plan = WatchPlan(v: 1, owner: owner, date: Self.dateKey(now), title: template?.name ?? "Free lifting",
                              sessions: [], weightUnit: freeUnit.rawValue)
         journal.begin(plan, at: now)
-        journal.active?.free = FreeLiftSession(templateID: template?.id)
-        persist()
+        journal.active?.free = FreeLiftSession(templateID: repeatingFree ? nil : template?.id)
+        if repeatingFree { journal.active?.repeatedWorkout = template }
+        guard persist() else { journal = before; return false }
+        if request != nil { transferQueueReceipt() }
         listenForFreeSet()
         WorkoutManager.shared.start()
         return true
@@ -395,8 +439,11 @@ final class SessionStore: NSObject, ObservableObject {
         return try? JSONDecoder().decode(LiftJournal.self, from: data)
     }
 
-    private func persist() {
-        if let data = try? JSONEncoder().encode(journal) { defaults.set(data, forKey: journalKey(for: athleteOwner)) }
+    @discardableResult
+    private func persist() -> Bool {
+        guard let data = try? JSONEncoder().encode(journal) else { return false }
+        defaults.set(data, forKey: journalKey(for: athleteOwner))
+        return true
     }
 
     private func flush() {
@@ -521,6 +568,15 @@ final class SessionStore: NSObject, ObservableObject {
     }
 
     private func receive(_ context: [String: Any]) {
+        receiveWeek(context)
+        // A large week arrives by file after its application context. Re-read
+        // the queue once the file has established the correct athlete.
+        let data = context["freeLiftQueue"] as? Data ?? WCSession.default.receivedApplicationContext["freeLiftQueue"] as? Data
+        if let data { _ = acceptFreeQueue(data) }
+        transferQueueReceipt()
+    }
+
+    private func receiveWeek(_ context: [String: Any]) {
         let incoming: WatchWeek
         if let packed = context["week"] as? Data,
            let json = Self.unpack(packed),
@@ -663,7 +719,12 @@ extension SessionStore: WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
-        DispatchQueue.main.async { replyHandler(["accepted": ClimbWrist.shared.receive(message)]) }
+        DispatchQueue.main.async {
+            if let data = message["freeLiftQueue"] as? Data {
+                guard let receipt = self.acceptFreeQueue(data), let ack = try? JSONEncoder().encode(receipt) else { replyHandler([:]); return }
+                replyHandler(["freeLiftQueueReceipt": ack])
+            } else { replyHandler(["accepted": ClimbWrist.shared.receive(message)]) }
+        }
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {

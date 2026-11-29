@@ -16,6 +16,10 @@ const run = (label, command, args, options = {}) => {
 };
 
 run("tests passed", "npm", ["run", "test"]);
+if (process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_OS === "Linux") {
+  run("WebKit test browser installed", "npx", ["playwright", "install", "--with-deps", "webkit"]);
+}
+run("mobile WebKit end-to-end tests passed", "npm", ["run", "test:e2e"]);
 if (spawnSync("swiftc", ["--version"], { stdio: "ignore" }).status === 0) {
   run("WHOOP Bluetooth protocol fixtures passed", "npm", ["run", "test:whoop-bluetooth"]);
   run("Apple Watch workout fixtures passed", "npm", ["run", "test:watch-workouts"]);

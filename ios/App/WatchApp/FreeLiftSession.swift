@@ -43,6 +43,18 @@ struct FreeLiftSession: Codable {
         }
     }
 
+    /// Reuse only a prior confirmed performance in the same tracking mode.
+    /// Motion supplies the estimate; the strap cannot measure the external load.
+    static func quickLogValues(for suggestion: FreeLiftMotionSuggestion, mode: String,
+                               lastValues: [String: Double]) -> [String: Double]? {
+        guard suggestion.confident, suggestion.personalized,
+              ["loaded_reps", "assisted_reps", "bodyweight_reps"].contains(mode),
+              valid(lastValues, mode: mode) else { return nil }
+        var values = lastValues
+        values["reps"] = Double(suggestion.reps)
+        return valid(values, mode: mode) ? values : nil
+    }
+
     mutating func confirm(_ set: FreeLiftSet, mode: String, candidateID: UUID?) -> Bool {
         guard sets.count < Self.limit, pending?.id == candidateID,
               candidateID.map({ $0.uuidString == set.id }) != false,

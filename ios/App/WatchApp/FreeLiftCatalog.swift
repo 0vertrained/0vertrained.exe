@@ -12,13 +12,13 @@ struct FreeLiftMovement: Decodable, Identifiable, Equatable {
     let motionFamily: String?
 }
 
-struct FreeLiftWorkoutStep: Decodable, Equatable {
+struct FreeLiftWorkoutStep: Codable, Equatable {
     let movementID: String
     let sets: Int
     let target: String
 }
 
-struct FreeLiftWorkout: Decodable, Identifiable, Equatable {
+struct FreeLiftWorkout: Codable, Identifiable, Equatable {
     let id: String
     let name: String
     let description: String

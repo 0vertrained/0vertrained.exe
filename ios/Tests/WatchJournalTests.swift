@@ -80,9 +80,47 @@ struct WatchJournalTests {
         let receipts = racePhone.receive(raceJournal.outbox)
         raceJournal.acknowledge(Set(receipts))
         precondition(raceJournal.rehearsal == nil && raceJournal.outbox.isEmpty)
+        try checkQuickLogging()
         try checkFreeLifting(plan: plan, rest: tomorrow, start: start, previous: restored)
         print("Watch offline rollover, restore, free-lifting snapshots, undo and receipt fixtures passed")
     }
+    static func checkQuickLogging() throws {
+        let owner = "quick-lift-fixture"
+        let defaults = UserDefaults(suiteName: "0vt.quick-lift." + UUID().uuidString)!
+        defer { FreeLiftMotionMemory.erase(owner: owner, defaults: defaults) }
+        let choices = [FreeLiftMotionChoice(id: "dumbbell-curl", family: "curl")]
+        var candidate = FreeLiftMotionCandidate(sourceOwner: owner, reps: 9, durationSeconds: 24, rhythm: 0.93,
+            signature: .init(arc: 0.73, rotation: 0.48, verticalShare: 0.5, period: 2.5, orientation: 0.5))
+        let last = ["weight": 27.557783, "reps": 7]
+        func ranked() -> FreeLiftMotionSuggestion {
+            FreeLiftMotionMemory.rank(candidate, choices: choices, owner: owner, defaults: defaults).first!
+        }
+        precondition(FreeLiftSession.quickLogValues(for: ranked(), mode: "loaded_reps", lastValues: last) == nil)
+        for _ in 0..<2 {
+            candidate.id = UUID()
+            FreeLiftMotionMemory.learn(candidate, movementID: choices[0].id, confirmedReps: 10, owner: owner, defaults: defaults)
+        }
+        candidate.id = UUID()
+        let guess = ranked()
+        let proposal = FreeLiftSession.quickLogValues(for: guess, mode: "loaded_reps", lastValues: last)!
+        precondition(proposal == ["reps": 10, "weight": 27.557783])
+        precondition(LiftingUnit.kg.display(proposal["weight"]!) == 12.5)
+        precondition(FreeLiftSession.quickLogValues(for: guess, mode: "loaded_reps", lastValues: ["reps": 7]) == nil)
+        precondition(FreeLiftSession.quickLogValues(for: guess, mode: "bodyweight_reps", lastValues: [:]) == nil)
+        precondition(FreeLiftSession.quickLogValues(for: guess, mode: "bodyweight_reps", lastValues: ["reps": 8]) == ["reps": 10])
+        precondition(FreeLiftSession.quickLogValues(for: guess, mode: "assisted_reps", lastValues: ["assistance": 0, "reps": 7]) == ["assistance": 0, "reps": 10])
+        precondition(FreeLiftSession.quickLogValues(for: guess, mode: "assisted_reps", lastValues: last) == nil)
+        precondition(FreeLiftSession.quickLogValues(for: guess, mode: "timed_hold", lastValues: ["duration": 30]) == nil)
+        let at = "2026-11-28T12:00:00Z"
+        var session = FreeLiftSession(pending: candidate, pendingAt: at)
+        let set = FreeLiftSet(id: candidate.id.uuidString, movementID: guess.id, values: proposal, at: at)
+        precondition(session.confirm(set, mode: "loaded_reps", candidateID: candidate.id))
+        precondition(!session.confirm(set, mode: "loaded_reps", candidateID: candidate.id))
+        let restored = try JSONDecoder().decode(FreeLiftSession.self, from: JSONEncoder().encode(session))
+        precondition(restored.sets == [set] && restored.pending == nil && restored.revision == 1)
+        precondition(session.undo(id: set.id) && session.sets.isEmpty && session.revision == 2)
+    }
+
     static func checkFreeLifting(plan: WatchPlan, rest: WatchPlan, start: Date, previous: LiftJournal) throws {
         var journal = previous
         let finishedPlanID = journal.lastFinish?.id
@@ -140,6 +178,27 @@ struct WatchJournalTests {
         journal.close(at: start.addingTimeInterval(400))
         precondition(journal.lastFreeValues(set.movementID, hints: nil) == set.values)
         precondition(journal.day(rest.date, week: WatchWeek(days: [plan, rest]))?.date == rest.date)
+        // Repeat an unstructured workout offline. An empty subsequent workout
+        // must leave the most recent usable prescription available.
+        journal.begin(rest, at: start)
+        let second = FreeLiftSet(id: UUID().uuidString, movementID: set.movementID,
+                                 values: ["weight": 135, "reps": 9], at: set.at)
+        let hold = FreeLiftSet(id: UUID().uuidString, movementID: "plank", values: ["duration": 45], at: set.at)
+        journal.active?.free = FreeLiftSession(sets: [set, hold, second])
+        journal.close(at: start)
+        journal = try JSONDecoder().decode(LiftJournal.self, from: JSONEncoder().encode(journal))
+        precondition(journal.lastUnstructuredWorkout?.steps.map(\.movementID) == [set.movementID, "plank"])
+        precondition(journal.lastUnstructuredWorkout?.steps.first?.sets == 2)
+        precondition(journal.lastUnstructuredWorkout?.steps.first?.target == "7–9 reps")
+        precondition(journal.lastUnstructuredWorkout?.steps.last?.target == "45 s")
+        journal.begin(rest, at: start)
+        journal.active?.free = FreeLiftSession(templateID: "empty-template")
+        journal.close(at: start)
+        precondition(journal.lastUnstructuredWorkout != nil && journal.lastFreeTemplateID == nil)
+        journal.begin(rest, at: start)
+        journal.active?.free = FreeLiftSession(templateID: "upper", sets: [set])
+        journal.close(at: start)
+        precondition(journal.lastFreeTemplateID == "upper" && journal.lastUnstructuredWorkout == nil)
         precondition(!FreeLiftSession.valid(["reps": 8], mode: "loaded_reps"))
         precondition(!FreeLiftSession.valid(["reps": 8.5], mode: "bodyweight_reps"))
         precondition(FreeLiftSession.valid(["reps": 8, "assistance": 0], mode: "assisted_reps"))

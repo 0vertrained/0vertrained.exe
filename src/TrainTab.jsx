@@ -94,7 +94,7 @@ export function buildTrainWeek({ program, entries, todayKey }) {
   });
 }
 
-export function TrainTab({ owner, initialHealthRun, onSaveClimbAttempt, onSaveRehearsalAttempt, program, liveProgram, entries, settings, onSaveProgram, onApplyGeneratedProgram, onStartToday, onOpenDay, initialView = null }) {
+export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onSaveClimbAttempt, onSaveRehearsalAttempt, program, liveProgram, entries, settings, onSaveProgram, onApplyGeneratedProgram, onStartToday, onOpenDay, initialView = null }) {
   // "home", or one of its screens: program, edit, build, race, block, history.
   const [historyRun, setHistoryRun] = useState(initialHealthRun || null);
   const [view, setView] = useState(initialView === "climb" ? "climb" : initialView === "block" ? "block" : "home");
@@ -147,7 +147,7 @@ export function TrainTab({ owner, initialHealthRun, onSaveClimbAttempt, onSaveRe
   }
 
   if (view === "freeLift") {
-    return <Suspense fallback={loading("the free lifting library")}><FreeLiftLibrary /></Suspense>;
+    return <Suspense fallback={loading("the free lifting library")}><FreeLiftLibrary key={watchQueueOwner || "guest"} owner={watchQueueOwner} /></Suspense>;
   }
   if (view === "program") {
     return <ProgramHome owner={owner} program={program} liveProgram={liveProgram} todayKey={todayKey} onOpenBlock={() => setView("block")} onSaveProgram={onSaveProgram} onBuild={() => setView("build")} onEdit={(day = null) => { setEditDay(day); setView("edit"); }} />;

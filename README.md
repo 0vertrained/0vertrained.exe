@@ -35,6 +35,7 @@ and event logging). The client never holds a provider token or a service key.
 ```
 src/                  the app: tabs, the recovery engine (src/wearables, src/recovery), programs, fuel, coach
 src/__tests__/        unit and mounted tests (vitest)
+e2e/                  mobile WebKit browser tests (Playwright)
 netlify/functions/    serverless endpoints and scheduled jobs; netlify/tests/ covers them
 supabase/             schema.sql and the migrations, in the order the migration_* names suggest
 public/               the PWA shell, service worker, icons and legal pages
@@ -63,7 +64,9 @@ Node 22 (`.nvmrc`).
 npm ci
 npm run dev            # Vite dev server
 npm test               # the whole vitest suite
-npm run quality:gate   # tests, lint, production and demo builds, secret scan: what CI runs
+npx playwright install webkit  # install once before browser tests or the full gate
+npm run test:e2e       # starts a local demo server and runs the mobile WebKit suite
+npm run quality:gate   # unit, native and browser tests, replay, lint, builds and secret scan
 ```
 
 The client reads `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_VAPID_PUBLIC_KEY` and

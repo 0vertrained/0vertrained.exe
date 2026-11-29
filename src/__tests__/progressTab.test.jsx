@@ -159,6 +159,22 @@ describe("Progress screens", () => {
     expect(showToast).toHaveBeenCalledWith("Waist measurement saved");
   });
 
+  it("opens the dated history behind a confirmed Watch strength result and returns to Strength", async () => {
+    const day = keyDaysAgo(1);
+    const data = logged();
+    data[day].workout.freeLifts = { lift: { id: "lift", title: "Free lifting", startedAt: day + "T12:00:00Z",
+      sets: [{ name: "Test press", movementID: "press", trackingMode: "loaded_reps", values: { weight: 440.924524, reps: 8 } }] } };
+    const { ui, container } = mount({ data, settings: { goals: GOALS, weightUnit: "kg" } });
+    fireEvent.click(container.querySelector('[data-section="ov-trends"] li:first-child button'));
+    const weekly = within(await ui.findByRole("region", { name: "Heaviest in the last 7 days" }));
+    const set = weekly.getByRole("button", { name: /Test press.*200\s*kg × 8/ });
+    fireEvent.click(set);
+    expect(ui.getByRole("region", { name: "Free lifting" })).toBeTruthy();
+    expect(ui.getByText("200 kg × 8")).toBeTruthy();
+    fireEvent.click(ui.getByRole("button", { name: "Back to Strength" }));
+    expect(await ui.findByRole("region", { name: "Heaviest in the last 7 days" })).toBeTruthy();
+  });
+
   it("shows one lift at a time on Strength, as a chart and as a table", async () => {
     const { ui, container } = mount();
     fireEvent.click(container.querySelector('[data-section="ov-trends"] li:nth-child(1) button'));

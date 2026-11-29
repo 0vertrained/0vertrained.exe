@@ -9,7 +9,9 @@
 
 import { RECOVERY_BANDS, RECOVERY_COLOR, PERSONALIZATION } from "./intelligenceConfig";
 import { manualMilesForDay } from "./runningVolume";
-import { hasLoggedWorkout } from "./loadModel";
+import { getLoggedCardioBlocks } from "./loadModel";
+import { loggedLiftEntries } from "./freeLiftHistory";
+import { weeklyStrength } from "./weeklyStrength";
 import { calcRecoveryModifiers } from "./manualRecovery";
 
 export function calcRecoveryScore(yesterdayData, allData, refDateKey = null) {
@@ -205,7 +207,9 @@ export function calcWeeklyReview(data, goals) {
   const daysLogged = weekData.length;
 
   // Workouts — count days with any exercises or cardio logged
-  const workoutsDone = weekData.filter(hasLoggedWorkout).length;
+  const workoutsDone = weekData.filter(day => getLoggedCardioBlocks(day.workout).length > 0 ||
+    loggedLiftEntries(day.workout).some(([, entry]) => entry?.sets?.some(set => set?.done === true)) ||
+    day.workout?.watchWorkouts?.some(workout => workout?.seconds > 0)).length;
 
   // Miles
   const totalMiles = weekData.reduce((acc, d) =>
@@ -237,31 +241,8 @@ export function calcWeeklyReview(data, goals) {
     (parseFloat(d.nutrition?.protein) || 0) >= (goals?.protein || 200)
   ).length;
 
-  // Total volume
-  let totalVolume = 0;
-  for (const d of weekData) {
-    for (const ex of Object.values(d.workout?.exercises || {})) {
-      for (const set of ex.sets || []) {
-        const w = parseFloat(set.weight) || 0;
-        const r = parseFloat(set.reps)   || 0;
-        if (w > 0 && r > 0) totalVolume += w * r;
-      }
-    }
-  }
-
-  // Best lifts this week
-  const prs = {};
-  for (const d of weekData) {
-    for (const [exName, ex] of Object.entries(d.workout?.exercises || {})) {
-      for (const set of ex.sets || []) {
-        const w = parseFloat(set.weight) || 0;
-        if (w > 0 && (!prs[exName] || w > prs[exName])) prs[exName] = w;
-      }
-    }
-  }
-  const topLifts = Object.entries(prs)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3);
+  const { totalVolume, bestSets } = weeklyStrength(data, weekKeys);
+  const topLifts = bestSets.map(({ name, weight }) => [name, weight]);
 
   // Weekly score: proportional to how close each target was hit, using user's actual goals
   const workoutTarget  = goals?.workouts || 5;
@@ -342,7 +323,7 @@ export function calcWeeklyReview(data, goals) {
     proteinDays,
     waterDays,
     totalVolume: Math.round(totalVolume),
-    topLifts,
+    topLifts, bestSets,
     weekScore,
     targetChecks,
     targetLabels,

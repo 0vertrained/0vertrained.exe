@@ -3,8 +3,10 @@ set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-swiftc ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/FreeLiftMotion.swift ios/App/WatchApp/FreeLiftSession.swift ios/App/WatchApp/LiftJournal.swift ios/App/App/WatchInbox.swift ios/Tests/WatchJournalTests.swift -o "$out/journal"
+swiftc ios/App/Shared/FreeLiftQueue.swift ios/App/WatchApp/FreeLiftCatalog.swift ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/FreeLiftMotion.swift ios/App/WatchApp/FreeLiftSession.swift ios/App/WatchApp/LiftJournal.swift ios/App/App/WatchInbox.swift ios/Tests/WatchJournalTests.swift -o "$out/journal"
 "$out/journal"
+swiftc ios/App/Shared/FreeLiftQueue.swift ios/Tests/FreeLiftQueueTests.swift -o "$out/free-queue"
+"$out/free-queue"
 swiftc ios/App/WatchApp/FreeLiftMotion.swift ios/Tests/FreeLiftMotionTests.swift -o "$out/free-motion"
 "$out/free-motion"
 catalog=ios/App/WatchApp/RepExerciseCatalog.swift

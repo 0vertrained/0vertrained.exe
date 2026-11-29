@@ -55,9 +55,11 @@
 		16FFFE7ACEC35D4489987AC0 /* ClimbProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76B5629CAF4954DBA1553FA9 /* ClimbProtocol.swift */; };
 		28750D975F84203C6125340E /* RunWorkout.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2D3F73048DD88DC8DCDB75 /* RunWorkout.swift */; };
 		AE8AF8E92F7C5980B2D9C55F /* LiftMirrorProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF2C513FD1ED54D98BD00078 /* LiftMirrorProtocol.swift */; };
+		ECA4B5804230544CA2FE4D8D /* FreeLiftQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 390CAF121D975BDCB4BD9CFB /* FreeLiftQueue.swift */; };
 		D683DD74C45E98DE4F01DB66 /* RunWorkout.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2D3F73048DD88DC8DCDB75 /* RunWorkout.swift */; };
 		C181038B53C35167AAB1BF07 /* RehearsalCourse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CA2C6E855A85B0C8AB46C04 /* RehearsalCourse.swift */; };
 		D21636DA6C6E5DB194E0ED01 /* LiftMirrorProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF2C513FD1ED54D98BD00078 /* LiftMirrorProtocol.swift */; };
+		475DF62D2A8E504E8C2F45AD /* FreeLiftQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 390CAF121D975BDCB4BD9CFB /* FreeLiftQueue.swift */; };
 		47E1448CC805B21301C50317 /* RemindersPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D29241F9B5F62D439F87F16 /* RemindersPlugin.swift */; };
 		3FD49D64B4380268CA2337C8 /* RestActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 928997AD756BEB39DCD549AC /* RestActivityController.swift */; };
 		FD79FEAE77134C454FA1A913 /* RestActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 190EAC8F00D0886AC873CB93 /* RestActivity.swift */; };
@@ -201,6 +203,7 @@
 		FD2D3F73048DD88DC8DCDB75 /* RunWorkout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunWorkout.swift; sourceTree = "<group>"; };
 		5CA2C6E855A85B0C8AB46C04 /* RehearsalCourse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RehearsalCourse.swift; sourceTree = "<group>"; };
 		EF2C513FD1ED54D98BD00078 /* LiftMirrorProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiftMirrorProtocol.swift; sourceTree = "<group>"; };
+		390CAF121D975BDCB4BD9CFB /* FreeLiftQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeLiftQueue.swift; sourceTree = "<group>"; };
 		79A65BABD675768D7B7FDC32 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		0D29241F9B5F62D439F87F16 /* RemindersPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemindersPlugin.swift; sourceTree = "<group>"; };
 		928997AD756BEB39DCD549AC /* RestActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestActivityController.swift; sourceTree = "<group>"; };
@@ -369,6 +372,7 @@
 				FD2D3F73048DD88DC8DCDB75 /* RunWorkout.swift */,
 				5CA2C6E855A85B0C8AB46C04 /* RehearsalCourse.swift */,
 				EF2C513FD1ED54D98BD00078 /* LiftMirrorProtocol.swift */,
+				390CAF121D975BDCB4BD9CFB /* FreeLiftQueue.swift */,
 				190EAC8F00D0886AC873CB93 /* RestActivity.swift */,
 				64B325A3E3869E212D1EA303 /* DayCards.swift */,
 				F5BD495E632C8DBCDE10DB77 /* TodayTimeline.swift */,
@@ -584,6 +588,7 @@
 				16FFFE7ACEC35D4489987AC0 /* ClimbProtocol.swift in Sources */,
 				28750D975F84203C6125340E /* RunWorkout.swift in Sources */,
 				AE8AF8E92F7C5980B2D9C55F /* LiftMirrorProtocol.swift in Sources */,
+				ECA4B5804230544CA2FE4D8D /* FreeLiftQueue.swift in Sources */,
 				47E1448CC805B21301C50317 /* RemindersPlugin.swift in Sources */,
 				3FD49D64B4380268CA2337C8 /* RestActivityController.swift in Sources */,
 				FD79FEAE77134C454FA1A913 /* RestActivity.swift in Sources */,
@@ -634,6 +639,7 @@
 				D683DD74C45E98DE4F01DB66 /* RunWorkout.swift in Sources */,
 				C181038B53C35167AAB1BF07 /* RehearsalCourse.swift in Sources */,
 				D21636DA6C6E5DB194E0ED01 /* LiftMirrorProtocol.swift in Sources */,
+				475DF62D2A8E504E8C2F45AD /* FreeLiftQueue.swift in Sources */,
 				CF97977C9688BF7FD2F91E91 /* DayCards.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

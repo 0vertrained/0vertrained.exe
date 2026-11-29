@@ -10,6 +10,7 @@ struct LiftJournal: Codable {
         var mirrorRevision: String?
         var healthStartedAt: Date?
         var free: FreeLiftSession?
+        var repeatedWorkout: FreeLiftWorkout?
 
         func matchesHealth(start: Date?, owner: String?, taggedOwner: String?, workoutID: String?) -> Bool {
             guard plan.owner == nil || plan.owner == owner, taggedOwner == nil || taggedOwner == owner else { return false }
@@ -34,6 +35,9 @@ struct LiftJournal: Codable {
     var rest: Rest?
     var pending: [PendingSet] = []
     var outbox: [String] = []
+    var freeQueue: WristFreeLiftQueue?
+    var lastFreeTemplateID: String?
+    var lastUnstructuredWorkout: FreeLiftWorkout?
     var freeLastSets: [String: FreeLiftSet]?
     /// Phone plans may echo a set while the newer undo is still in flight.
     var freeUndoneDates: [String: [String]]?
@@ -71,6 +75,10 @@ struct LiftJournal: Codable {
 
     mutating func close(at now: Date) {
         if let free = active?.free {
+            if !free.sets.isEmpty {
+                lastFreeTemplateID = free.templateID
+                lastUnstructuredWorkout = free.templateID == nil ? Self.replayWorkout(free.sets) : nil
+            }
             for set in free.sets {
                 if freeLastSets == nil { freeLastSets = [:] }
                 if let previous = freeLastSets?[set.movementID], previous.at > set.at { continue }
@@ -82,6 +90,24 @@ struct LiftJournal: Codable {
         }
         active = nil
         rest = nil
+    }
+
+    private static func replayWorkout(_ sets: [FreeLiftSet]) -> FreeLiftWorkout {
+        let grouped = Dictionary(grouping: sets, by: \.movementID)
+        var seen = Set<String>()
+        let steps = sets.compactMap { set -> FreeLiftWorkoutStep? in
+            guard seen.insert(set.movementID).inserted, let same = grouped[set.movementID] else { return nil }
+            let metric = [("reps", "reps"), ("distance", "m"), ("duration", "s")].first { set.values[$0.0] != nil }
+            let target: String
+            if let (field, unit) = metric {
+                let values = same.compactMap { $0.values[field] }
+                let low = values.min() ?? 0, high = values.max() ?? low
+                let amount = low == high ? low.formatted() : low.formatted() + "–" + high.formatted()
+                target = amount + " " + unit
+            } else { target = "As last logged" }
+            return FreeLiftWorkoutStep(movementID: set.movementID, sets: same.count, target: target)
+        }
+        return FreeLiftWorkout(id: "repeat-free-lift", name: "Free lifting", description: "Your last completed session.", steps: steps)
     }
 
     /// Each free-lifting message supersedes earlier snapshots of this workout.

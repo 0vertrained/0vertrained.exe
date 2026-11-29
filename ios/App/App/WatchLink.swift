@@ -13,6 +13,10 @@ final class WatchLink: NSObject {
     static let shared = WatchLink()
     static let inboxChanged = Notification.Name("ovt.watchInboxChanged")
 
+    static let freeQueueChanged = Notification.Name("ovt.freeLiftQueueChanged")
+    private let freeQueuePrefix = "ovt.freeLiftQueue.v1."
+    private let planOwnerKey = "ovt.watch.latestPlanOwner"
+
     private let journalKey = "ovt.watch.inbox.v2"
     private let queue = DispatchQueue(label: "ovt.watch.link")
     /// The newest week of plans, until the watch can take it.
@@ -27,6 +31,7 @@ final class WatchLink: NSObject {
     func sendPlan(_ json: String) {
         queue.async {
             if self.wasErased(WatchInbox.owner(json)) { return }
+            UserDefaults.standard.set(WatchInbox.owner(json), forKey: self.planOwnerKey)
             self.unsentPlan = json
             self.flushPlan()
         }
@@ -75,6 +80,8 @@ final class WatchLink: NSObject {
             var pending = Set(defaults.stringArray(forKey: pendingEraseKey) ?? [])
             pending.insert(owner)
             defaults.set(Array(pending), forKey: pendingEraseKey)
+            defaults.removeObject(forKey: freeQueuePrefix + owner)
+            if defaults.string(forKey: planOwnerKey) == owner { defaults.removeObject(forKey: planOwnerKey) }
             defaults.removeObject(forKey: inboxKey(owner))
             if defaults.string(forKey: journalKey + ".legacyOwner") == owner {
                 defaults.removeObject(forKey: inboxKey(nil))
@@ -114,6 +121,94 @@ final class WatchLink: NSObject {
         ]
     }
 
+    private func freeQueue(_ owner: String) -> PhoneFreeLiftQueue {
+        guard let data = UserDefaults.standard.data(forKey: freeQueuePrefix + owner),
+              let saved = try? JSONDecoder().decode(PhoneFreeLiftQueue.self, from: data) else { return PhoneFreeLiftQueue() }
+        return saved
+    }
+
+    private func saveQueue(_ state: PhoneFreeLiftQueue, owner: String) throws {
+        let data = try JSONEncoder().encode(state)
+        UserDefaults.standard.set(data, forKey: freeQueuePrefix + owner)
+        DispatchQueue.main.async { NotificationCenter.default.post(name: Self.freeQueueChanged, object: nil) }
+    }
+
+    func queuePayload(owner: String, add templateID: String? = nil, remove id: UUID? = nil) throws -> [String: Any] {
+        try queue.sync {
+            guard !wasErased(owner) else { throw CocoaError(.userCancelled) }
+            var state = freeQueue(owner)
+            let old = state
+            if let templateID {
+                // Earlier native builds did not remember the last plan owner.
+                // An explicitly queued workout from the trusted local profile
+                // can reach its already-paired Watch on the first offline open.
+                if UserDefaults.standard.string(forKey: planOwnerKey) == nil {
+                    UserDefaults.standard.set(owner, forKey: planOwnerKey)
+                }
+                state.enqueue(templateID)
+                guard state.items.contains(where: { $0.templateID == templateID }) else { throw CocoaError(.fileWriteOutOfSpace) }
+            }
+            if let id { state.remove(id) }
+            if state != old { try saveQueue(state, owner: owner) }
+            if state != old || !state.items.isEmpty { flushQueue(owner: owner) }
+            return ["revision": state.revision, "items": state.items.map { item in
+                ["id": item.id.uuidString, "templateID": item.templateID, "ready": state.ready.contains(item.id)] as [String: Any]
+            }]
+        }
+    }
+
+    private func acceptQueueReceipt(_ data: Data) {
+        guard let receipt = try? JSONDecoder().decode(FreeLiftQueueReceipt.self, from: data),
+              !wasErased(receipt.owner) else { return }
+        var state = freeQueue(receipt.owner)
+        let old = state
+        state.receive(receipt, owner: receipt.owner)
+        if state != old, (try? saveQueue(state, owner: receipt.owner)) != nil {
+            flushQueue(owner: receipt.owner)
+        }
+    }
+
+    private func queueData(owner: String?) -> Data? {
+        guard let owner, !wasErased(owner) else { return nil }
+        let state = freeQueue(owner)
+        guard state.revision > 0 else { return nil }
+        return try? JSONEncoder().encode(state.packet(owner: owner))
+    }
+
+    private func flushQueue(owner: String?) {
+        let wc = WCSession.default
+        guard let owner, owner == UserDefaults.standard.string(forKey: planOwnerKey),
+              wc.activationState == .activated, wc.isPaired, wc.isWatchAppInstalled, let data = queueData(owner: owner) else { return }
+        var context = wc.applicationContext
+        context["freeLiftQueue"] = data
+        try? wc.updateApplicationContext(context)
+        if wc.isReachable {
+            wc.sendMessage(["freeLiftQueue": data], replyHandler: { reply in
+                if let ack = reply["freeLiftQueueReceipt"] as? Data { self.queue.async { self.acceptQueueReceipt(ack) } }
+            }, errorHandler: { _ in /* The latest application context still delivers offline. */ })
+        }
+    }
+
+    private func invalidateReadyQueues(all: Bool) {
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(freeQueuePrefix) {
+            let owner = String(key.dropFirst(freeQueuePrefix.count))
+            var state = freeQueue(owner)
+            guard !state.items.isEmpty, all || !state.ready.isEmpty else { continue }
+            state.changeWatch()
+            try? saveQueue(state, owner: owner)
+        }
+    }
+
+    private func resumeTransfers() {
+        let wc = WCSession.default
+        guard wc.activationState == .activated else { return }
+        if !wc.isPaired || !wc.isWatchAppInstalled { invalidateReadyQueues(all: false) }
+        flushErases()
+        flushPlan()
+        flushQueue(owner: UserDefaults.standard.string(forKey: planOwnerKey))
+    }
+
     private func flushPlan() {
         guard let json = unsentPlan, WCSession.isSupported() else { return }
         let session = WCSession.default
@@ -123,14 +218,16 @@ final class WatchLink: NSObject {
             return
         }
         do {
+            var context: [String: Any] = ["journalVersion": 1]
+            context["freeLiftQueue"] = queueData(owner: WatchInbox.owner(json))
             if week.count > 50_000 {
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("week-" + UUID().uuidString)
                 try week.write(to: url, options: .atomic)
                 session.transferFile(url, metadata: ["week": true])
-                try session.updateApplicationContext(["journalVersion": 1])
             } else {
-                try session.updateApplicationContext(["week": week, "journalVersion": 1])
+                context["week"] = week
             }
+            try session.updateApplicationContext(context)
             unsentPlan = nil
         } catch {
             // Kept, and tried again when the watch's state changes or the
@@ -169,21 +266,29 @@ final class WatchLink: NSObject {
 
 extension WatchLink: WCSessionDelegate {
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-        queue.async { self.flushErases(); self.flushPlan() }
+        queue.async { self.resumeTransfers() }
     }
 
     func sessionDidBecomeInactive(_ session: WCSession) {}
 
     func sessionDidDeactivate(_ session: WCSession) {
-        // Another watch was paired: start again with it.
-        WCSession.default.activate()
+        // New request IDs keep receipts from the previous Watch from marking
+        // a workout ready on the new device before it has received a copy.
+        queue.async {
+            self.invalidateReadyQueues(all: true)
+            WCSession.default.activate()
+        }
     }
 
     func sessionWatchStateDidChange(_ session: WCSession) {
-        queue.async { self.flushErases(); self.flushPlan() }
+        queue.async { self.resumeTransfers() }
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        if let data = userInfo["freeLiftQueueReceipt"] as? Data {
+            queue.async { self.acceptQueueReceipt(data) }
+            return
+        }
         if let owner = userInfo["erasedOwner"] as? String {
             queue.async {
                 let pending = UserDefaults.standard.stringArray(forKey: self.pendingEraseKey) ?? []

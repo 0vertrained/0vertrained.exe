@@ -8,6 +8,22 @@ struct FreeLiftStartView: View {
 
     var body: some View {
         List {
+            if !store.queuedFreeWorkouts.isEmpty {
+                Section("Queued from iPhone") {
+                    ForEach(store.queuedFreeWorkouts) { item in
+                        if let workout = catalog.workouts.first(where: { $0.id == item.templateID }) {
+                            Button { begin(workout, queuedID: item.id) } label: {
+                                Label(workout.name, systemImage: "play.fill")
+                            }.accessibilityLabel("Start " + workout.name)
+                        }
+                    }
+                }
+            }
+            if let last = store.lastFreeWorkout {
+                Section("Repeat last workout") {
+                    Button { begin(last) } label: { Label(last.name, systemImage: "arrow.counterclockwise") }
+                }
+            }
             Button { begin(nil) } label: { Label("Start empty", systemImage: "plus") }
                 .buttonStyle(PrimaryButtonStyle())
             if let problem { Text(problem).foregroundStyle(Ledger.ink2) }
@@ -40,8 +56,8 @@ struct FreeLiftStartView: View {
         .navigationTitle("Free lifting")
     }
 
-    private func begin(_ template: FreeLiftWorkout?) {
-        if store.beginFreeLift(template) { onStart() }
+    private func begin(_ template: FreeLiftWorkout?, queuedID: UUID? = nil) {
+        if store.beginFreeLift(template, queuedID: queuedID) { onStart() }
         else { problem = "Can't start free lifting. Check that your movement library is available and other workouts are closed." }
     }
 }
@@ -51,6 +67,8 @@ private struct FreeLiftDraft: Identifiable {
     var candidate: FreeLiftMotionCandidate?
     var choices: [FreeLiftMotionSuggestion]
     var initial: FreeLiftMovement?
+    var focusedField: String?
+    var chooseMovement = false
     var workoutID: String
 }
 
@@ -62,65 +80,79 @@ struct FreeLiftLiveView: View {
     @EnvironmentObject private var workout: WorkoutManager
     @State private var draft: FreeLiftDraft?
     @State private var confirmingEnd = false
+    @State private var rankedCandidateID: UUID?
+    @State private var suggestions: [FreeLiftMotionSuggestion] = []
+    @State private var saveProblem: String?
     private let catalog = FreeLiftCatalog.bundled
 
-    private var template: FreeLiftWorkout? { catalog.workouts.first { $0.id == free.templateID } }
+    private var template: FreeLiftWorkout? { store.freeTemplate(for: session) }
     private var nextStep: FreeLiftWorkoutStep? {
         template?.steps.first { step in free.sets.filter { $0.movementID == step.movementID }.count < step.sets }
     }
 
     var body: some View {
-        List {
-            HStack {
-                Text(session.startedAt, style: .timer).monospacedDigit()
-                Spacer()
-                if let hr = workout.heartRate {
-                    Label("\(Int(hr.rounded()))", systemImage: "heart.fill").foregroundStyle(Ledger.stop)
-                        .accessibilityLabel("\(Int(hr.rounded())) beats per minute")
+        ScrollViewReader { scroll in
+            List {
+                if let pending = free.pending {
+                    detectedSet(pending)
                 }
-            }
-            if let pending = free.pending {
-                Section("Detected · about \(pending.reps) reps") {
-                    Button { edit(candidate: pending) } label: { Label("Review set", systemImage: "checklist") }
-                        .buttonStyle(PrimaryButtonStyle())
-                    Button("Discard detection") { store.discardCandidate(pending.id, workoutID: session.id) }
+                if let last = free.sets.last {
+                    Section("Saved on Watch · set \(free.sets.count)") {
+                        if let movement = catalog.movement(id: last.movementID) {
+                            Text(movement.name)
+                            Text(Format.summary(last.values, fields: FreeLiftSession.fields(for: movement.trackingMode), unit: store.freeUnit))
+                        }
+                        Button("Undo last set") { store.undoFreeSet(last.id, workoutID: session.id) }
+                    }
                 }
-            } else if free.sets.count < FreeLiftSession.limit {
-                Section {
-                    Button { edit(candidate: nil) } label: { Label("Log a set", systemImage: "plus") }
-                    if motion.isListening {
-                        Button("Check for completed set") { motion.finishCurrentSet() }
+                if free.pending == nil {
+                    HStack {
+                        Text(session.startedAt, style: .timer).monospacedDigit()
+                        Spacer()
+                        if let hr = workout.heartRate {
+                            Label("\(Int(hr.rounded()))", systemImage: "heart.fill").foregroundStyle(Ledger.stop)
+                                .accessibilityLabel("\(Int(hr.rounded())) beats per minute")
+                        }
+                    }
+                    if free.sets.count < FreeLiftSession.limit {
+                        Section {
+                            Button { edit(candidate: nil) } label: { Label("Log a set", systemImage: "plus") }
+                            if motion.isListening {
+                                Button("Check for completed set") { motion.finishCurrentSet() }
+                            } else {
+                                Button("Retry detection") { store.listenForFreeSet() }
+                            }
+                        } footer: { Text(motion.status) }
                     } else {
-                        Button("Retry detection") { store.listenForFreeSet() }
-                    }
-                } footer: { Text(motion.status) }
-            } else {
-                Text("120 sets logged. Finish this workout to start another.").font(.footnote)
-            }
-            if let step = nextStep, let movement = catalog.movement(id: step.movementID) {
-                Section("Next in template") {
-                    VStack(alignment: .leading) {
-                        Text(movement.name)
-                        let remaining = step.sets - free.sets.filter { $0.movementID == step.movementID }.count
-                        Text("\(remaining) of \(step.sets) sets left · \(step.target)").font(.footnote).foregroundStyle(Ledger.ink2)
+                        Text("120 sets logged. Finish this workout to start another.").font(.footnote)
                     }
                 }
-            }
-            if let last = free.sets.last {
-                Section("\(free.sets.count) confirmed · last set") {
-                    if let movement = catalog.movement(id: last.movementID) {
-                        Text(movement.name)
-                        Text(Format.summary(last.values, fields: FreeLiftSession.fields(for: movement.trackingMode), unit: store.freeUnit))
+                if let step = nextStep, let movement = catalog.movement(id: step.movementID) {
+                    Section("Next in template") {
+                        VStack(alignment: .leading) {
+                            Text(movement.name)
+                            let remaining = step.sets - free.sets.filter { $0.movementID == step.movementID }.count
+                            Text("\(remaining) of \(step.sets) sets left · \(step.target)").font(.footnote).foregroundStyle(Ledger.ink2)
+                        }
                     }
-                    Button("Undo last set") { store.undoFreeSet(last.id, workoutID: session.id) }
                 }
+                if workout.phase == .idle {
+                    if let problem = workout.problem { Text(problem).font(.footnote).foregroundStyle(Ledger.ink2) }
+                    Button("Start Health tracking") { workout.start() }
+                }
+                Button("Finish workout", role: .destructive) { confirmingEnd = true }
+                    .disabled(workout.phase == .starting || workout.phase == .ending)
             }
-            if workout.phase == .idle {
-                if let problem = workout.problem { Text(problem).font(.footnote).foregroundStyle(Ledger.ink2) }
-                Button("Start Health tracking") { workout.start() }
+            .onChange(of: free.revision) { _, _ in
+                if let candidate = free.pending { suggestions = rankedSuggestions(for: candidate) }
             }
-            Button("Finish workout", role: .destructive) { confirmingEnd = true }
-                .disabled(workout.phase == .starting || workout.phase == .ending)
+            .onChange(of: free.pending?.id, initial: true) { _, id in
+                saveProblem = nil
+                guard let pending = free.pending, let id else { return }
+                suggestions = rankedSuggestions(for: pending)
+                rankedCandidateID = id
+                scroll.scrollTo(id, anchor: .top)
+            }
         }
         .onAppear { if draft == nil { store.listenForFreeSet() } }
         .sheet(item: $draft, onDismiss: { store.listenForFreeSet() }) { item in
@@ -136,27 +168,89 @@ struct FreeLiftLiveView: View {
         }
     }
 
-    private func edit(candidate: FreeLiftMotionCandidate?) {
+    @ViewBuilder
+    private func detectedSet(_ candidate: FreeLiftMotionCandidate) -> some View {
+        let choices = rankedCandidateID == candidate.id ? suggestions : []
+        if let best = choices.first, let movement = catalog.movement(id: best.id),
+           let values = FreeLiftSession.quickLogValues(for: best, mode: movement.trackingMode,
+                                                        lastValues: store.lastFreeValues(for: movement.id)) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(movement.name).font(.headline)
+                HStack(spacing: 4) {
+                    quickField(Format.number(Double(best.reps)), label: movement.perSide ? "Est. / side" : "Est. reps",
+                               accessibility: "Edit estimated repetitions", prop: "reps", candidate: candidate)
+                    let assistance = movement.trackingMode == "assisted_reps"
+                    let prop = assistance ? "assistance" : "weight"
+                    let pounds = values[prop] ?? 0
+                    let weight = !assistance && pounds == 0 ? "BW" : "\(Format.number(store.freeUnit.display(pounds))) \(store.freeUnit.rawValue)"
+                    quickField(weight, label: assistance ? "Last assist" : "Last load",
+                               accessibility: assistance ? "Edit last assistance" : "Edit last weight", prop: prop, candidate: candidate)
+                }
+                Button(movement.perSide ? "Log both sides" : "Log set") {
+                    guard store.confirmFreeSet(movement, workoutID: session.id, setID: candidate.id, values: values,
+                                               candidateID: candidate.id) else {
+                        saveProblem = "Set changed. Review the current set."
+                        return
+                    }
+                    store.listenForFreeSet()
+                }.buttonStyle(PrimaryButtonStyle())
+            }
+            .listRowInsets(EdgeInsets(top: 2, leading: 2, bottom: 2, trailing: 2))
+            .id(candidate.id)
+            if let saveProblem { Text(saveProblem).font(.footnote) }
+            Button("Change movement") { edit(candidate: candidate, chooseMovement: true) }
+        } else {
+            Button { edit(candidate: candidate) } label: {
+                VStack {
+                    Text("Review set")
+                    Text("About \(candidate.reps) reps").font(.footnote)
+                }
+            }.buttonStyle(PrimaryButtonStyle()).id(candidate.id)
+        }
+        Button("Discard detection") { store.discardCandidate(candidate.id, workoutID: session.id) }
+    }
+
+    private func quickField(_ value: String, label: String, accessibility: String,
+                            prop: String, candidate: FreeLiftMotionCandidate) -> some View {
+        Button { edit(candidate: candidate, focusedField: prop) } label: {
+            VStack(spacing: 0) {
+                Text(value).font(.headline.monospacedDigit())
+                Text(label).font(.caption2).foregroundStyle(Ledger.ink2)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(Ledger.surface, in: RoundedRectangle(cornerRadius: Ledger.corner))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibility)
+        .accessibilityValue(value == "BW" ? "Bodyweight" : value)
+        .accessibilityHint("Adjust with the Digital Crown")
+    }
+
+    private func rankedSuggestions(for candidate: FreeLiftMotionCandidate) -> [FreeLiftMotionSuggestion] {
+        guard let owner = store.athleteOwner, owner == session.plan.owner, candidate.sourceOwner == owner else { return [] }
         let last = free.sets.last?.movementID
         let next = nextStep?.movementID
         let recent = Set(store.recentFreeMovementIDs.prefix(8))
-        let choices: [FreeLiftMotionSuggestion]
-        if let candidate, let owner = store.athleteOwner {
-            let context = catalog.movements.compactMap { movement -> FreeLiftMotionChoice? in
-                guard let family = movement.motionFamily else { return nil }
-                let priority: Int
-                if movement.id == next { priority = 3 }
-                else if movement.id == last { priority = 2 }
-                else if recent.contains(movement.id) || template?.movementIDs.contains(movement.id) == true { priority = 1 }
-                else { priority = 0 }
-                return FreeLiftMotionChoice(id: movement.id, family: family, priority: priority)
-            }
-            choices = motion.rank(candidate, choices: context, owner: owner)
-        } else { choices = [] }
+        let context = catalog.movements.compactMap { movement -> FreeLiftMotionChoice? in
+            guard let family = movement.motionFamily else { return nil }
+            let priority: Int
+            if movement.id == next { priority = 3 }
+            else if movement.id == last { priority = 2 }
+            else if recent.contains(movement.id) || template?.movementIDs.contains(movement.id) == true { priority = 1 }
+            else { priority = 0 }
+            return FreeLiftMotionChoice(id: movement.id, family: family, priority: priority)
+        }
+        return motion.rank(candidate, choices: context, owner: owner)
+    }
+
+    private func edit(candidate: FreeLiftMotionCandidate?, focusedField: String? = nil, chooseMovement: Bool = false) {
+        let choices = candidate.map { $0.id == rankedCandidateID ? suggestions : rankedSuggestions(for: $0) } ?? []
         motion.stop()
-        let initialID = candidate == nil ? (next ?? last) : choices.first.flatMap { $0.confident ? $0.id : nil }
-        let initial = initialID.flatMap(catalog.movement(id:))
-        draft = FreeLiftDraft(id: candidate?.id ?? UUID(), candidate: candidate, choices: choices, initial: initial, workoutID: session.id)
+        let initialID = candidate == nil ? (nextStep?.movementID ?? free.sets.last?.movementID) :
+            choices.first.flatMap { $0.confident ? $0.id : nil }
+        draft = FreeLiftDraft(id: candidate?.id ?? UUID(), candidate: candidate, choices: choices,
+                              initial: initialID.flatMap(catalog.movement(id:)), focusedField: focusedField,
+                              chooseMovement: chooseMovement, workoutID: session.id)
     }
 }
 
@@ -177,33 +271,21 @@ private struct FreeLiftReview: View {
     var body: some View {
         List {
             if let selected {
-                Section {
-                    Text(selected.name).font(.headline)
-                    if let guess = draft.choices.first(where: { $0.id == selected.id }) {
-                        Text(guess.personalized ? "Based on your confirmed sets" : "Movement estimate")
-                            .font(.footnote).foregroundStyle(Ledger.ink2)
-                    }
-                    if selected.perSide {
-                        Text("Confirm once after both sides. Enter the reps, time or distance and load for one side. The Watch counts its own side.")
-                            .font(.footnote).foregroundStyle(Ledger.ink2)
-                    }
-                    if FreeLiftSession.valid(stored, mode: selected.trackingMode) {
-                        Button { confirm(selected) } label: {
-                            VStack {
-                                Text("Confirm set")
-                                Text(Format.summary(stored, fields: FreeLiftSession.fields(for: selected.trackingMode), unit: store.freeUnit))
-                                    .font(.footnote)
-                            }
-                        }.buttonStyle(PrimaryButtonStyle())
-                    }
-                    Button("Change movement") { showingLibrary = true }
-                }
                 let fields = FreeLiftSession.fields(for: selected.trackingMode).map(store.freeUnit.field)
                 Section {
-                    ForEach(fields, id: \.prop) { field in
+                    if let prop = draft.focusedField, let chosen = fields.first(where: { $0.prop == prop }) {
+                        tile(chosen)
+                            .onAppear { focus = chosen.prop }
+                    }
+                    ForEach(fields.filter { $0.prop != draft.focusedField }, id: \.prop) { field in
                         tile(field)
                     }
-                } footer: { Text("Tap a value and turn the Crown. Enter the load you used.") }
+                } header: { Text(selected.name) }
+                  footer: { Text("Tap a value and turn the Crown.") }
+                if selected.perSide {
+                    Text("Confirm after both sides. Enter the reps, time or distance and load for one side.")
+                        .font(.footnote).foregroundStyle(Ledger.ink2)
+                }
                 if let load = fields.first(where: \.isLoad) {
                     HStack {
                         Button("−10") { adjust(load, by: -10) }
@@ -215,11 +297,13 @@ private struct FreeLiftReview: View {
                     }
                 }
                 if let problem { Text(problem).font(.footnote) }
+                Button("Confirm set") { confirm(selected) }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!FreeLiftSession.valid(stored, mode: selected.trackingMode))
                 if !FreeLiftSession.valid(stored, mode: selected.trackingMode) {
                     Text("Enter the required values to confirm.").font(.footnote).foregroundStyle(Ledger.ink2)
-                } else {
-                    Button("Save edited set") { confirm(selected) }.buttonStyle(PrimaryButtonStyle())
                 }
+                Button("Change movement") { showingLibrary = true }
             } else {
                 Button("Choose movement") { showingLibrary = true }
             }
@@ -234,7 +318,8 @@ private struct FreeLiftReview: View {
         .onAppear {
             guard !initialized else { return }
             initialized = true
-            if let initial = draft.initial { select(initial) } else { showingLibrary = true }
+            if let initial = draft.initial { select(initial) }
+            showingLibrary = draft.chooseMovement || draft.initial == nil
         }
     }
 

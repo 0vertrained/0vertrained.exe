@@ -21,12 +21,29 @@ export function SessionSchedule({ program, entries, week, todayKey, onSaveProgra
   </>;
 }
 
-function SessionSheet({ program, entries, days, edits, todayKey, onSaveProgram, onClose, initialId }) {
-  const [pick, setPick] = useState(initialId ? { from: todayKey, id: initialId } : null);
-  const [action, setAction] = useState("move");
-  const [dateChoice, chooseDate] = useState("");
+export function useScheduleSave(program, entries, todayKey, onSaveProgram, onSaved) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  async function save(request, message) {
+    if (saving) return;
+    const change = changeDatedSession(program, entries, { ...request, todayKey });
+    if (change.error) { setError(change.error); return; }
+    setSaving(true);
+    setError("");
+    try {
+      if (await onSaveProgram(change.program, { savedMessage: message }) !== false) { setSaving(false); onSaved?.(); return; }
+    } catch { /* The change is only applied after persistence succeeds. */ }
+    setError("Couldn’t save this schedule change. Try again.");
+    setSaving(false);
+  }
+  return { save, saving, error, setError };
+}
+
+export function SessionSheet({ program, entries, days, edits, todayKey, onSaveProgram, onClose, initialId, fixedAction = null }) {
+  const [pick, setPick] = useState(initialId ? { from: todayKey, id: initialId } : null);
+  const [action, setAction] = useState(fixedAction || "move");
+  const [dateChoice, chooseDate] = useState("");
+  const { save, saving, error, setError } = useScheduleSave(program, entries, todayKey, onSaveProgram, onClose);
   const check = (request) => changeDatedSession(program, entries, { ...request, todayKey });
   const selectedDay = days.find(day => day.dateKey === pick?.from);
   const session = selectedDay?.sessions.find(s => s.id === pick?.id);
@@ -45,20 +62,8 @@ function SessionSheet({ program, entries, days, edits, todayKey, onSaveProgram, 
   const plannedTime = plannedSessionTime({ timeOfDay: dates.find(date => date.key === to)?.timeOfDay });
   const blocked = session ? check({ ...pick, to: null }).error : null;
   const remaining = selectedDay?.sessions.filter(s => s.id !== pick?.id) || [];
-  async function save(request, message) {
-    if (saving) return;
-    const change = check(request);
-    if (change.error) { setError(change.error); return; }
-    setSaving(true);
-    setError("");
-    try {
-      if (await onSaveProgram(change.program, { savedMessage: message }) !== false) { onClose(); return; }
-    } catch { /* The change is only applied after persistence succeeds. */ }
-    setError("Couldn’t save this schedule change. Try again.");
-    setSaving(false);
-  }
   return <Sheet open title={session ? name(session) : "Move or skip a session"} onClose={() => { if (!saving) onClose(); }}>
-    {!session ? <>
+    {fixedAction && !session ? <p className="t-s" role="status">This session’s schedule has changed.</p> : !session ? <>
       {edits.length > 0 && <div><h3 className="t-bs">Schedule changes</h3><ul className="rows">
         {edits.map(edit => {
           const reason = check({ ...edit, undo: true }).error;
@@ -82,10 +87,10 @@ function SessionSheet({ program, entries, days, edits, todayKey, onSaveProgram, 
         </button></li>;
       }))}</ul>
     </> : <>
-      <div className="row" aria-label="Schedule action">
+      {!fixedAction && <div className="row" aria-label="Schedule action">
         {["move", "skip"].map(value => <button key={value} type="button" className={"btn btn-sm " + (action === value ? "btn-p" : "btn-s")}
           disabled={saving} aria-pressed={action === value} onClick={() => { setAction(value); setError(""); }}>{value === "move" ? "Move" : "Skip"}</button>)}
-      </div>
+      </div>}
       {action === "move" && <label className="field"><span className="lbl">Destination date</span>
         <select className="input" disabled={saving} value={to || ""} onChange={event => { chooseDate(event.target.value); setError(""); }}>
           {!to && <option value="">No available date</option>}
@@ -98,7 +103,7 @@ function SessionSheet({ program, entries, days, edits, todayKey, onSaveProgram, 
         onClick={() => save({ ...pick, to }, action === "skip" ? "Session skipped" : "Session moved")}>
         {saving ? "Saving…" : action === "skip" ? "Skip this session" : "Move this session"}
       </button>
-      <button type="button" className="btn btn-g btn-b" disabled={saving} onClick={() => { setPick(null); setError(""); }}>Choose another session</button>
+      {!fixedAction && <button type="button" className="btn btn-g btn-b" disabled={saving} onClick={() => { setPick(null); setError(""); }}>Choose another session</button>}
     </>}
     {error && <p role="alert" className="t-s">{error}</p>}
   </Sheet>;

@@ -115,7 +115,7 @@ export function useDayOps({
 // The call: a five-bar effort meter, one word, the recovery score, one
 // sentence. Until the check-in is answered it sits in pencil; answering inks
 // it in. Below the rule, what today holds and its one primary action.
-export function CallCard({ ops, decision, recommendation, call: sharedCall = null, sessionTitle, exerciseCount = 0, primary = null, isRest = false, upcomingHybridStart = null, onChangeStartDate = null, finished = null, onOpenRecovery }) {
+export function CallCard({ ops, decision, recommendation, call: sharedCall = null, sessionTitle, exerciseCount = 0, primary = null, isRest = false, upcomingHybridStart = null, onChangeStartDate = null, finished = null, onOpenRecovery, children }) {
   // The app's one call (sharedCall.js), the same as Recovery's, with the
   // recovery score Recovery shows. A past day keeps its own engine's call.
   const call = sharedCall || describeTodayCall(decision?.call);
@@ -143,7 +143,7 @@ export function CallCard({ ops, decision, recommendation, call: sharedCall = nul
         {!inked && <p className="t-ss">Before check-in</p>}
       </div>
       <hr className="hr" />
-      {isRest ? (
+      {children || (isRest ? (
         <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
           <Icon name={startMessage ? "train" : "done"} className={startMessage ? "c2" : "good"} />
           <div className="kv grow">
@@ -161,7 +161,7 @@ export function CallCard({ ops, decision, recommendation, call: sharedCall = nul
           <h3 className="t-h grow">{sessionTitle}</h3>
           {exerciseCount > 0 && <span className="t-s c2">{exerciseCount}{NBSP}exercises</span>}
         </div>
-      )}
+      ))}
       {!isRest && startMessage && <p className="t-s c2">{startMessage}</p>}
       {startMessage && onChangeStartDate && (
         <button type="button" className="btn btn-s btn-sm" style={{ alignSelf: "flex-start" }} onClick={onChangeStartDate}>Change start date</button>
@@ -169,7 +169,7 @@ export function CallCard({ ops, decision, recommendation, call: sharedCall = nul
       {primary && (
         <button type="button" className={`btn ${isRest || primary.quiet ? "btn-s" : "btn-p"} btn-b`} onClick={primary.onGo}>{primary.label}</button>
       )}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
         <button type="button" className="btn btn-s btn-sm" aria-haspopup="dialog" onClick={() => ops.setSheet("mode")} style={{ padding: "0 10px 0 12px" }}>Day mode: {ops.targets.modeLabel}<Icon name="down" size="s" /></button>
         <button type="button" className="btn btn-g btn-sm" aria-haspopup="dialog" onClick={() => ops.setSheet("detail")}>Why this plan</button>
       </div>

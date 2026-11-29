@@ -78,7 +78,7 @@ create policy "profiles_update_own"
 
 -- 3. SIGNUP LOCK
 -- A single-row table that tracks whether signup is still open.
--- After the first account is created, the app flips this to locked.
+-- Administrators can pause admissions independently of the profile cap.
 create table if not exists public.app_state (
   id            int primary key default 1,
   signup_locked boolean not null default false,
