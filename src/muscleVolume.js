@@ -1,3 +1,4 @@
+import { loggedLiftEntries } from "./freeLiftHistory";
 import { performedExerciseName } from "./workoutLogging";
 
 // src/muscleVolume.js
@@ -128,12 +129,12 @@ export function buildWeeklyMuscleVolume(data, { weeks = 5 } = {}) {
   if (!data) return [];
   const byWeek = new Map();
   for (const dateKey of Object.keys(data)) {
-    const exercises = data[dateKey]?.workout?.exercises;
-    if (!exercises) continue;
+    const exercises = loggedLiftEntries(data[dateKey]?.workout);
+    if (!exercises.length && !data[dateKey]?.workout?.exercises) continue;
     const wk = weekStartKey(dateKey);
     if (!byWeek.has(wk)) byWeek.set(wk, emptyWeek());
     const bucket = byWeek.get(wk);
-    for (const [slot, ex] of Object.entries(exercises)) {
+    for (const [slot, ex] of exercises) {
       const name = performedExerciseName(slot, ex);
       const doneSets = (ex?.sets || []).filter(isHardSet).length;
       if (!doneSets) continue;
@@ -169,9 +170,9 @@ export function buildMuscleRecency(data, todayKey, { windowDays = 21 } = {}) {
   const lastSecondary = {};
   const keys = Object.keys(data).filter(k => k <= todayKey).sort().slice(-windowDays);
   for (const dateKey of keys) {
-    const exercises = data[dateKey]?.workout?.exercises;
-    if (!exercises) continue;
-    for (const [slot, ex] of Object.entries(exercises)) {
+    const exercises = loggedLiftEntries(data[dateKey]?.workout);
+    if (!exercises.length && !data[dateKey]?.workout?.exercises) continue;
+    for (const [slot, ex] of exercises) {
       const name = performedExerciseName(slot, ex);
       if (!(ex?.sets || []).some(s => s.done)) continue;
       const mapped = mapExerciseToMuscles(name);

@@ -1,3 +1,4 @@
+import { loggedLiftEntries, matchesLiftName } from "./freeLiftHistory";
 import { toDisplayWeight } from "./weightUnits.js";
 // src/setGhosts.js
 // Ghost taps — the highest-frequency interaction in the product,
@@ -31,10 +32,10 @@ export function lastSessionSets(data, exerciseName, todayKey, lookbackDays = 60)
   if (!data || !exerciseName || !todayKey) return null;
   const keys = Object.keys(data).filter((k) => k < todayKey).sort().reverse().slice(0, lookbackDays);
   for (const key of keys) {
-    const exercises = data[key]?.workout?.exercises || {};
-    for (const [plannedName, entry] of Object.entries(exercises)) {
+    const exercises = loggedLiftEntries(data[key]?.workout);
+    for (const [plannedName, entry] of exercises) {
       const performedName = String(entry?.performedName || plannedName);
-      if (performedName.toLowerCase() !== exerciseName.toLowerCase()) continue;
+      if (!matchesLiftName(performedName, entry, exerciseName)) continue;
       const sets = (entry?.sets || []).filter((s) => s.done && numOr(s.weight) > 0);
       if (sets.length > 0) {
         return { date: key, sets: sets.map((s) => ({ weight: String(s.weight), reps: String(s.reps ?? "") })) };

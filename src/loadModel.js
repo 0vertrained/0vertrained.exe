@@ -7,6 +7,7 @@
 //     responsive to spikes and free of the window-exit artifacts of rolling means.
 //   • Monotony & strain (Foster) as additional overtraining signals.
 
+import { freeLiftSessions, loggedLiftEntries } from "./freeLiftHistory";
 import { cardioModality, hasCardioResult } from "./cardioLog";
 import { formatDuration, parseRunTime } from "./runPaces";
 import { reconcileActivities, sportKind } from "./workout/activityMatching";
@@ -72,7 +73,7 @@ export function getLoggedCardioBlocks(wo) {
 }
 
 export function hasLoggedWorkout(day) {
-  return Object.keys(day?.workout?.exercises || {}).length > 0 || getLoggedCardioBlocks(day?.workout).length > 0;
+  return freeLiftSessions(day?.workout).length > 0 || Object.keys(day?.workout?.exercises || {}).length > 0 || getLoggedCardioBlocks(day?.workout).length > 0;
 }
 
 export function cardioActivityRefs(block) {
@@ -104,7 +105,7 @@ export function computeSessionLoad(dayData) {
   const wo = dayData.workout;
 
   let volume = 0, exerciseCount = 0, doneSets = 0;
-  for (const exData of Object.values(wo.exercises || {})) {
+  for (const [, exData] of loggedLiftEntries(wo)) {
     if (!exData || !exData.sets) continue;
     let exVolume = 0, setCount = 0;
     for (const set of exData.sets) {
@@ -119,11 +120,18 @@ export function computeSessionLoad(dayData) {
 
   const watchLift = watchLiftSummary(dayData);
   const hasLift = exerciseCount > 0 || watchLift != null;
-  const liftingMin = watchLift ? watchLift.seconds / 60 : doneSets * MIN_PER_SET;
+  const freeSessions = freeLiftSessions(wo);
+  const plannedSets = doneSets - freeSessions.reduce((total, session) => total + session.sets.length, 0);
+  const durationSources = new Set();
+  let liftingMin = watchLift ? watchLift.seconds / 60 : plannedSets * MIN_PER_SET;
+  if (liftingMin > 0) durationSources.add(watchLift ? "recorded" : "estimated");
+  for (const session of freeSessions) {
+    const recorded = Number(session.durationSeconds) > 0;
+    liftingMin += recorded ? session.durationSeconds / 60 : session.sets.length * MIN_PER_SET;
+    durationSources.add(recorded ? "recorded" : "estimated");
+  }
   const { rpe: dayRpe, estimated } = resolveSessionRpe(wo, hasLift);
   let rawLoad = dayRpe * liftingMin;
-  const durationSources = new Set();
-  if (hasLift) durationSources.add(watchLift ? "recorded" : "estimated");
   let cardioMin = 0;
   let cardioMiles = 0;
   let cardioSessionCount = 0;

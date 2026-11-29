@@ -80,6 +80,74 @@ struct WatchJournalTests {
         let receipts = racePhone.receive(raceJournal.outbox)
         raceJournal.acknowledge(Set(receipts))
         precondition(raceJournal.rehearsal == nil && raceJournal.outbox.isEmpty)
-        print("Watch offline rollover, restore, ordered retry and receipt fixtures passed")
+        try checkFreeLifting(plan: plan, rest: tomorrow, start: start, previous: restored)
+        print("Watch offline rollover, restore, free-lifting snapshots, undo and receipt fixtures passed")
     }
+    static func checkFreeLifting(plan: WatchPlan, rest: WatchPlan, start: Date, previous: LiftJournal) throws {
+        var journal = previous
+        let finishedPlanID = journal.lastFinish?.id
+        journal.begin(rest, at: start)
+        let id = journal.active!.id
+        let owner = UUID().uuidString
+        journal.active!.plan.owner = owner
+        let candidate = FreeLiftMotionCandidate(reps: 8, durationSeconds: 20, rhythm: 0.9,
+            signature: .init(arc: 0.4, rotation: 0.5, verticalShare: 0.3, period: 2.5, orientation: 0.5))
+        journal.active!.free = FreeLiftSession(templateID: "upper", pending: candidate)
+        journal = try JSONDecoder().decode(LiftJournal.self, from: JSONEncoder().encode(journal))
+        precondition(journal.active?.free?.pending == candidate && journal.outbox.isEmpty)
+        var free = journal.active!.free!
+        let at = "2026-11-28T12:10:00.000Z"
+        let set = FreeLiftSet(id: candidate.id.uuidString, movementID: "bench-press", values: ["weight": 135, "reps": 7], at: at)
+        precondition(!free.confirm(set, mode: "loaded_reps", candidateID: UUID()))
+        precondition(free.confirm(set, mode: "loaded_reps", candidateID: candidate.id))
+        precondition(!free.confirm(set, mode: "loaded_reps", candidateID: nil))
+        precondition(free.pending == nil && free.revision == 1)
+        journal.active?.free = free
+        var hints = plan
+        hints.freeLiftLastValues = [set.movementID: ["weight": 115, "reps": 5]]
+        hints.freeLiftLastAt = [set.movementID: "2026-11-27T12:00:00.000Z"]
+        precondition(journal.lastFreeValues(set.movementID, hints: hints) == set.values)
+        func snapshot(_ free: FreeLiftSession, finished: Bool = false) -> FreeLiftSnapshot {
+            FreeLiftSnapshot(id: UUID().uuidString, owner: owner, date: rest.date, workoutID: id,
+                revision: free.revision + (finished ? 1 : 0), startedAt: at, at: at, finished: finished, title: "Free lifting",
+                templateID: free.templateID, sets: free.sets, endedAt: finished ? at : nil)
+        }
+        let first = snapshot(free)
+        journal.queueFree(first, inFlight: [])
+        precondition(!free.undo(id: UUID().uuidString) && free.undo(id: set.id))
+        journal.active?.free = free
+        journal.markFreeUndone(set)
+        precondition(journal.lastFreeValues(set.movementID, hints: hints)["weight"] == 115)
+        hints.freeLiftLastAt = [set.movementID: at]
+        hints.freeLiftLastValues = [set.movementID: set.values]
+        precondition(journal.lastFreeValues(set.movementID, hints: hints).isEmpty)
+        journal.queueFree(snapshot(free), inFlight: [first.id])
+        let terminal = snapshot(free, finished: true)
+        journal.queueFree(terminal, inFlight: [first.id])
+        journal.close(at: start.addingTimeInterval(300))
+        precondition(journal.lastFinish?.id == finishedPlanID && journal.freeLastSets?.isEmpty != false)
+        journal.acknowledge([first.id])
+        let event = try JSONSerialization.jsonObject(with: Data(journal.outbox[0].utf8)) as! [String: Any]
+        precondition(journal.outbox.count == 1 && event["id"] as? String == terminal.id)
+        precondition(event["finished"] as? Bool == true && event["endedAt"] as? String == at &&
+                     event["revision"] as? Int == 3 && (event["sets"] as? [[String: Any]])?.isEmpty == true)
+        precondition(event["pending"] == nil && event["offlinePlan"] == nil)
+        journal.acknowledge([terminal.id])
+        precondition(journal.outbox.isEmpty)
+
+        journal.begin(rest, at: start)
+        journal.active?.free = FreeLiftSession(sets: [set], revision: 1)
+        journal.close(at: start.addingTimeInterval(400))
+        precondition(journal.lastFreeValues(set.movementID, hints: nil) == set.values)
+        precondition(journal.day(rest.date, week: WatchWeek(days: [plan, rest]))?.date == rest.date)
+        precondition(!FreeLiftSession.valid(["reps": 8], mode: "loaded_reps"))
+        precondition(!FreeLiftSession.valid(["reps": 8.5], mode: "bodyweight_reps"))
+        precondition(FreeLiftSession.valid(["reps": 8, "assistance": 0], mode: "assisted_reps"))
+        precondition(!FreeLiftSession.valid(["reps": 8], mode: "assisted_reps"))
+        precondition(FreeLiftSession.valid(["duration": 30], mode: "timed_hold"))
+        precondition(FreeLiftSession.valid(["distance": 12.5, "weight": 40], mode: "carry"))
+        precondition(!FreeLiftSession.valid(["distance": .infinity], mode: "carry"))
+        precondition(!FreeLiftSession.valid(["duration": 10, "reps": 3], mode: "timed_hold"))
+    }
+
 }

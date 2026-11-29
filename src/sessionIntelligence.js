@@ -5,6 +5,7 @@
 // hint, and (3) plate math for a target weight. No side effects, no writes,
 // no changes to the decision engine — purely presentational, so unit-testable.
 
+import { loggedLiftEntries, matchesLiftName } from "./freeLiftHistory";
 import { performedExerciseName } from "./workoutLogging";
 
 // Estimated 1RM (canonical home; TodayTab re-exports for compat)
@@ -41,10 +42,10 @@ export function getLastPerformance(data, exerciseName, todayKey, lookbackDays = 
     .reverse()
     .slice(0, lookbackDays);
   for (const key of keys) {
-    const exercises = data[key]?.workout?.exercises || {};
-    for (const [plannedName, ex] of Object.entries(exercises)) {
+    const exercises = loggedLiftEntries(data[key]?.workout);
+    for (const [plannedName, ex] of exercises) {
       const performedName = performedExerciseName(plannedName, ex);
-      if (performedName.toLowerCase() !== exerciseName.toLowerCase()) continue;
+      if (!matchesLiftName(performedName, ex, exerciseName)) continue;
       const sets = (ex?.sets || []).filter(s => s.done && (parseFloat(s.weight) || 0) > 0);
       if (sets.length > 0) {
         const weight = Math.max(...sets.map(s => parseFloat(s.weight) || 0));
@@ -81,8 +82,8 @@ export function priorBestWeight(data, exerciseName, todayKey) {
   let best = 0;
   for (const [dateKey, day] of Object.entries(data || {})) {
     if (dateKey >= todayKey) continue;
-    for (const [plannedName, entry] of Object.entries(day?.workout?.exercises || {})) {
-      if (performedExerciseName(plannedName, entry).toLowerCase() !== exerciseName.toLowerCase()) continue;
+    for (const [plannedName, entry] of loggedLiftEntries(day?.workout)) {
+      if (!matchesLiftName(performedExerciseName(plannedName, entry), entry, exerciseName)) continue;
       for (const set of entry?.sets || []) {
         if (set?.done) best = Math.max(best, parseFloat(set.weight) || 0);
       }

@@ -6,6 +6,16 @@ const isRecord = value => value !== null && typeof value === "object" && !Array.
 const optionalRecord = value => value == null || isRecord(value);
 const optionalRows = value => value == null || (Array.isArray(value) && value.every(isRecord));
 
+function validFreeLifts(sessions) {
+  if (sessions == null) return true;
+  return isRecord(sessions) && Object.values(sessions).every(session => isRecord(session) &&
+    typeof session.id === "string" && typeof session.title === "string" && typeof session.startedAt === "string" &&
+    Array.isArray(session.sets) && session.sets.every(set => isRecord(set) && typeof set.name === "string" &&
+      typeof set.movementID === "string" && isRecord(set.values) && Object.values(set.values).every(Number.isFinite)) &&
+    (session.aliases == null || (isRecord(session.aliases) && Object.values(session.aliases).every(list =>
+      Array.isArray(list) && list.every(alias => typeof alias === "string")))));
+}
+
 export function entryBackupError(value, { allowEmpty = false, maxDays = 3000 } = {}) {
   if (!isRecord(value)) return "Expected a backup keyed by date.";
   const days = Object.entries(value);
@@ -15,7 +25,7 @@ export function entryBackupError(value, { allowEmpty = false, maxDays = 3000 } =
     if (!validDateKey(date) || !isRecord(day)) return "Each backup entry must be a day object with a valid date.";
     const { workout, body, nutrition } = day;
     if (![workout, body, nutrition, day.activity, day.intelligence, day.supplements].every(optionalRecord) ||
-        !optionalRecord(workout?.cardio) || !optionalRecord(workout?.exercises) ||
+        !validFreeLifts(workout?.freeLifts) || !optionalRecord(workout?.cardio) || !optionalRecord(workout?.exercises) ||
         !Object.values(workout?.exercises || {}).every(ex => isRecord(ex) && (ex.sets == null ||
           (Array.isArray(ex.sets) && ex.sets.every(optionalRecord)))) ||
         !optionalRows(nutrition?.meals)) return `Invalid daily log on ${date}. Check the backup before importing.`;

@@ -1,5 +1,6 @@
 // Resolve an authored custom week into one dated training prescription.
 // The caller can freeze this JSON on the workout when logging begins.
+import { loggedLiftEntries, matchesLiftName } from "./freeLiftHistory";
 import { shiftDate } from "./coachWindows";
 import { buildDecisionContext, getDailyRecommendation } from "./decisionEngine";
 import { buildDeloadRecommendation } from "./fatigueManagement";
@@ -52,8 +53,8 @@ function comparableHistory(data, exercise, dateKey) {
   for (const [date, entry] of Object.entries(data)) {
     if (date < from || date >= dateKey || entry?.workout?.customPlanSnapshot?.day?.adaptation?.status === "reduce") continue;
     const matching = {};
-    for (const [name, log] of Object.entries(entry?.workout?.exercises || {})) {
-      if (performedExerciseName(name, log).toLowerCase() !== exercise.name.toLowerCase()) continue;
+    for (const [name, log] of loggedLiftEntries(entry?.workout)) {
+      if (!matchesLiftName(performedExerciseName(name, log), log, exercise.name)) continue;
       const sets = Array.isArray(log?.sets) ? log.sets : [];
       const done = sets.filter(set => set?.done);
       if (!done.length || done.some(set => {
@@ -64,7 +65,7 @@ function comparableHistory(data, exercise, dateKey) {
       })) continue;
       const amounts = done.map(set => Number(mode === TRACKING_MODES.TIMED_HOLD ? set.duration : mode === TRACKING_MODES.CARRY ? set.distance : set.reps)).filter(n => n > 0);
       if (!amounts.some(amount => amount >= minimum * 0.7 && amount <= repRange.max * 1.5)) continue;
-      matching[name] = log;
+      if (!Object.hasOwn(matching, name)) matching[name] = log;
     }
     if (Object.keys(matching).length) history[date] = { workout: { exercises: matching } };
   }

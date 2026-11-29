@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import WatchConnectivity
 import WatchKit
 import WidgetKit
@@ -26,6 +27,8 @@ final class SessionStore: NSObject, ObservableObject {
         owner == athleteOwner || (owner == nil && athleteOwner == defaults.string(forKey: Key.legacyOwner))
     }
     var activeLift: LiftJournal.Session? { journal.active }
+    let freeMotion = FreeLiftMotionSession()
+    private var motionObservation: AnyCancellable?
     var rehearsalAttempt: RehearsalAttempt? { journal.rehearsal }
 
     func startRehearsal(_ course: RehearsalCourse, owner: String, at now: Date) {
@@ -71,6 +74,15 @@ final class SessionStore: NSObject, ObservableObject {
 
     private override init() {
         super.init()
+        motionObservation = freeMotion.$candidate.compactMap { $0 }.sink { [weak self] candidate in
+            guard let self, let owner = self.athleteOwner, candidate.sourceOwner == owner,
+                  self.journal.active?.plan.owner == owner, self.journal.active?.free != nil,
+                  self.journal.active?.free?.pending == nil else { return }
+            self.journal.active?.free?.pending = candidate
+            self.journal.active?.free?.pendingAt = self.timestamp.string(from: Date())
+            self.persist()
+            WKInterfaceDevice.current().play(.click)
+        }
         restore()
         if WCSession.isSupported() {
             WCSession.default.delegate = self
@@ -94,8 +106,104 @@ final class SessionStore: NSObject, ObservableObject {
 
     var today: WatchPlan? { journal.day(Self.dateKey(Date()), week: week) }
 
+    var freeUnit: LiftingUnit {
+        today?.weightUnit.flatMap(LiftingUnit.init(rawValue:))
+            ?? week?.days.first(where: { $0.weightUnit != nil })?.liftingUnit ?? .lb
+    }
+
+    @discardableResult
+    func beginFreeLift(_ template: FreeLiftWorkout?) -> Bool {
+        guard let owner = athleteOwner, journal.active == nil, journal.rehearsal == nil,
+              !CardioWorkoutManager.shared.isActive, !WorkoutManager.shared.blocksCardioStart,
+              !FreeLiftCatalog.bundled.movements.isEmpty else { return false }
+        let now = Date()
+        let plan = WatchPlan(v: 1, owner: owner, date: Self.dateKey(now), title: template?.name ?? "Free lifting",
+                             sessions: [], weightUnit: freeUnit.rawValue)
+        journal.begin(plan, at: now)
+        journal.active?.free = FreeLiftSession(templateID: template?.id)
+        persist()
+        listenForFreeSet()
+        WorkoutManager.shared.start()
+        return true
+    }
+
+    func listenForFreeSet() {
+        guard let owner = athleteOwner, let session = journal.active, session.plan.owner == owner,
+              let free = session.free, free.pending == nil, free.sets.count < FreeLiftSession.limit,
+              !freeMotion.isListening, WorkoutManager.shared.phase != .ending else { return }
+        freeMotion.start(owner: owner)
+    }
+
+    private var freeHints: WatchPlan? { week?.days.first { $0.freeLiftLastValues != nil } }
+
+    var recentFreeMovementIDs: [String] {
+        var dates = freeHints?.freeLiftLastAt ?? [:]
+        for (id, at) in dates where journal.freeUndoneDates?[id]?.contains(at) == true { dates.removeValue(forKey: id) }
+        for set in Array(journal.freeLastSets?.values ?? [:].values) + (journal.active?.free?.sets ?? []) {
+            dates[set.movementID] = max(dates[set.movementID] ?? "", set.at)
+        }
+        return dates.sorted { $0.value > $1.value }.map(\.key)
+    }
+
+    func lastFreeValues(for movementID: String) -> [String: Double] {
+        journal.lastFreeValues(movementID, hints: freeHints)
+    }
+
+    func discardCandidate(_ id: UUID, workoutID: String) {
+        guard journal.active?.id == workoutID, journal.active?.free?.pending?.id == id else { return }
+        journal.active?.free?.pending = nil
+        journal.active?.free?.pendingAt = nil
+        persist()
+        listenForFreeSet()
+    }
+
+    func confirmFreeSet(_ movement: FreeLiftMovement, workoutID: String, setID: UUID,
+                        values: [String: Double], candidateID: UUID?) -> Bool {
+        guard let session = journal.active, session.id == workoutID, let owner = athleteOwner,
+              owner == session.plan.owner, var free = session.free else { return false }
+        let now = Date()
+        let candidate = free.pending
+        let performedAt = candidateID.flatMap { _ in free.pendingAt } ?? timestamp.string(from: now)
+        let set = FreeLiftSet(id: setID.uuidString, movementID: movement.id, values: values, at: performedAt)
+        guard free.confirm(set, mode: movement.trackingMode, candidateID: candidateID) else { return false }
+        journal.active?.free = free
+        queueFreeSnapshot(at: now)
+        persist()
+        if let candidate, let reps = values["reps"], movement.motionFamily != nil {
+            freeMotion.learn(candidate, movementID: movement.id, confirmedReps: Int(reps), owner: owner)
+        }
+        flush()
+        return true
+    }
+
+    func undoFreeSet(_ id: String, workoutID: String) {
+        guard journal.active?.id == workoutID, let owner = athleteOwner, var free = journal.active?.free,
+              let last = free.sets.last, free.undo(id: id) else { return }
+        journal.markFreeUndone(last)
+        journal.active?.free = free
+        queueFreeSnapshot(at: Date())
+        persist()
+        if let uuid = UUID(uuidString: id) { FreeLiftMotionMemory.forget(candidateID: uuid, owner: owner) }
+        flush()
+        listenForFreeSet()
+    }
+
+    private func queueFreeSnapshot(at now: Date, summary: WorkoutSummary? = nil) {
+        guard let session = journal.active, let free = session.free, let owner = session.plan.owner,
+              free.revision > 0 else { return }
+        let event = FreeLiftSnapshot(id: UUID().uuidString, owner: owner, date: session.plan.date, workoutID: session.id,
+            revision: free.revision + (summary == nil ? 0 : 1), startedAt: timestamp.string(from: session.startedAt),
+            at: timestamp.string(from: now), finished: summary != nil, title: session.plan.title, templateID: free.templateID,
+            sets: free.sets, endedAt: summary.map { timestamp.string(from: $0.endedAt) },
+            durationSeconds: summary.map { max(0, Int($0.endedAt.timeIntervalSince(session.startedAt))) },
+            averageHeartRate: summary?.averageHeartRate.flatMap { $0.isFinite ? $0 : nil },
+            activeEnergy: summary?.activeEnergy.flatMap { $0.isFinite ? $0 : nil })
+        journal.queueFree(event, inFlight: inFlight)
+    }
+
     func beginLift(at now: Date = Date()) {
-        guard journal.rehearsal == nil, journal.active == nil, let plan = today, !plan.sessions.isEmpty else { return }
+        guard journal.rehearsal == nil, journal.active == nil, WorkoutManager.shared.phase != .ending,
+              let plan = today, !plan.sessions.isEmpty else { return }
         journal.begin(plan, at: now)
         persist()
     }
@@ -111,7 +219,7 @@ final class SessionStore: NSObject, ObservableObject {
 
     func commitGymEdit<Event: Encodable>(_ event: Event, undoing id: String? = nil, _ mutate: (inout WatchPlan) -> Void) {
         beginLift()
-        guard var session = journal.active else { return }
+        guard var session = journal.active, session.free == nil else { return }
         mutate(&session.plan)
         session.mirrorRevision = UUID().uuidString
         journal.active = session
@@ -228,6 +336,14 @@ final class SessionStore: NSObject, ObservableObject {
 
     func finish(_ summary: WorkoutSummary) {
         guard let session = journal.active else { return }
+        if session.free != nil {
+            freeMotion.stop()
+            queueFreeSnapshot(at: summary.endedAt, summary: summary)
+            journal.close(at: summary.endedAt)
+            persist()
+            flush()
+            return
+        }
         let finish = FinishEvent(id: session.id, date: session.plan.date, at: timestamp.string(from: summary.endedAt),
             startedAt: timestamp.string(from: session.startedAt),
             durationSeconds: max(0, Int(summary.endedAt.timeIntervalSince(session.startedAt))),
@@ -386,6 +502,7 @@ final class SessionStore: NSObject, ObservableObject {
             defaults.removeObject(forKey: Key.week)
             if DayCards.save([]) { WidgetCenter.shared.reloadAllTimelines() }
         }
+        FreeLiftMotionMemory.erase(owner: owner)
         let repPrefix = "repCalibration.v1." + String(owner.utf8.count) + "." + owner + "."
         let legacyRepPrefix = "repMotion.v1." + owner + "."
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(repPrefix) || key.hasPrefix(legacyRepPrefix) {

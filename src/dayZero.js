@@ -1,3 +1,4 @@
+import { freeLiftSessions } from "./freeLiftHistory";
 // src/dayZero.js
 // Day Zero Edition — the zero-state detector.
 //
@@ -32,7 +33,7 @@ const num = (v) => {
 export function dayHasContent(day) {
   if (!day || typeof day !== "object") return false;
   const w = day.workout || {};
-  if (w.exercises && Object.keys(w.exercises).length > 0) return true;
+  if (freeLiftSessions(w).length || (w.exercises && Object.keys(w.exercises).length > 0)) return true;
   if (w.cardio && (num(w.cardio.miles) || num(w.cardio.time))) return true;
   const n = day.nutrition || {};
   if (Array.isArray(n.meals) && n.meals.length > 0) return true;
@@ -49,7 +50,7 @@ export function countLoggedDays(data) {
 function hasWorkoutContent(data) {
   return Object.values(data || {}).some((day) => {
     const w = day?.workout || {};
-    if (w.exercises && Object.keys(w.exercises).length > 0) return true;
+    if (freeLiftSessions(w).length || (w.exercises && Object.keys(w.exercises).length > 0)) return true;
     if (w.cardio && (num(w.cardio.miles) || num(w.cardio.time))) return true;
     return false;
   });

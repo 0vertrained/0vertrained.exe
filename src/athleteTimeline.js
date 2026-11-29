@@ -1,6 +1,7 @@
 // src/athleteTimeline.js
 // Athlete OS Timeline: read-only event synthesis from local entries. No network, no writes.
 
+import { freeLiftSessions, freeLiftExercises } from "./freeLiftHistory";
 import { cardioLabel, cardioResultText } from "./cardioLog";
 import { getLoggedCardioBlocks } from "./loadModel";
 import { manualMilesForDay } from "./runningVolume";
@@ -45,6 +46,13 @@ export function buildAthleteTimeline(entries = {}, { limit = 60 } = {}) {
       if (ex.names.length > 0) parts.push(`${ex.names.length} lifts`, `${ex.sets} sets`);
       for (const block of cardio) parts.push(`${cardioLabel(block)}, ${cardioResultText(block)}`);
       events.push(event(date, "training", "Training", parts.join(" · "), { lifts: ex.names.length, sets: ex.sets, miles, volume: ex.volume }, "positive"));
+    }
+
+    for (const session of freeLiftSessions(workout)) {
+      const lift = exerciseSummary(Object.fromEntries(freeLiftExercises(session)));
+      const details = [lift.names.join(", "), lift.sets + (lift.sets === 1 ? " set" : " sets")];
+      events.push({ ...event(date, "training", session.title, details.join(" · "),
+        { lifts: lift.names.length, sets: lift.sets, volume: lift.volume }, "positive"), id: session.id });
     }
 
     if (n(nutrition.calories) > 0 || n(nutrition.protein) > 0) {
@@ -112,10 +120,12 @@ export function groupTimelineByDate(events = []) {
 
 export function summarizeTimeline(events = []) {
   const counts = events.reduce((acc, e) => ({ ...acc, [e.type]: (acc[e.type] || 0) + 1 }), {});
-  const recentTraining = events.filter(e => e.type === "training").slice(0, 7);
+  const training = events.filter(e => e.type === "training");
+  const recentDays = new Set([...new Set(training.map(e => e.date))].slice(0, 7));
+  const recentTraining = training.filter(e => recentDays.has(e.date));
   const miles = recentTraining.reduce((acc, e) => acc + n(e.metrics?.miles), 0);
   const volume = recentTraining.reduce((acc, e) => acc + n(e.metrics?.volume), 0);
-  return { total: events.length, counts, recentTrainingDays: recentTraining.length, recentMiles: Number(miles.toFixed(1)), recentVolume: Math.round(volume) };
+  return { total: events.length, counts, recentTrainingDays: recentDays.size, recentMiles: Number(miles.toFixed(1)), recentVolume: Math.round(volume) };
 }
 
 export default { buildAthleteTimeline, filterTimelineEvents, groupTimelineByDate, summarizeTimeline };

@@ -9,6 +9,7 @@ struct TodayView: View {
     @ObservedObject private var cardioWorkout = CardioWorkoutManager.shared
     @ObservedObject private var climb = ClimbWrist.shared
     @State private var confirmingEnd = false
+    @State private var startingFreeLift = false
 
     var body: some View {
         Group {
@@ -16,17 +17,17 @@ struct TodayView: View {
                 RehearsalWorkoutView(attempt: attempt)
             } else if cardioWorkout.isActive {
                 CardioWorkoutView()
+            } else if let active = store.activeLift, let free = active.free {
+                FreeLiftLiveView(session: active, free: free, motion: store.freeMotion)
+                    .id(active.id)
             } else if let invite = climb.invite, invite.owner == store.athleteOwner {
                 ClimbWristInvite(invite: invite)
             } else if let plan = store.today {
-                if plan.sessions.isEmpty && plan.cardioWorkouts.isEmpty && plan.rehearsal?.valid != true {
-                    EmptyStateView(
-                        symbol: "moon.zzz",
-                        title: "Nothing planned today",
-                        detail: plan.adaptationReason ?? "Today's plan on your iPhone has no scheduled workout."
-                    )
-                } else {
-                    list(plan)
+                list(plan)
+            } else if store.athleteOwner != nil {
+                List {
+                    Text("No scheduled workout on this Watch today.").foregroundStyle(Ledger.ink2)
+                    freeLiftEntry
                 }
             } else {
                 EmptyStateView(
@@ -37,6 +38,9 @@ struct TodayView: View {
             }
         }
         .navigationTitle(navigationTitle)
+        .sheet(isPresented: $startingFreeLift) {
+            NavigationStack { FreeLiftStartView { startingFreeLift = false } }
+        }
         .safeAreaInset(edge: .bottom) {
             if store.unsyncedCount > 0 && !cardioWorkout.isActive {
                 Text("Saved on Watch · \(store.unsyncedCount) awaiting iPhone")
@@ -60,8 +64,20 @@ struct TodayView: View {
         return plan.sessions.count == 1 ? plan.sessions[0].title : (plan.title ?? "Today")
     }
 
+    @ViewBuilder
+    private var freeLiftEntry: some View {
+        if store.athleteOwner != nil, store.activeLift == nil, workout.phase == .idle {
+            Button { startingFreeLift = true } label: {
+                Label("Free lifting", systemImage: "dumbbell")
+            }
+        }
+    }
+
     private func list(_ plan: WatchPlan) -> some View {
         List {
+            if plan.sessions.isEmpty && plan.cardioWorkouts.isEmpty && plan.rehearsal?.valid != true {
+                Label("Nothing planned today", systemImage: "moon.zzz").foregroundStyle(Ledger.ink2)
+            }
             if let reason = plan.adaptationReason, !reason.isEmpty {
                 Text(reason).font(.footnote).foregroundStyle(Ledger.ink2)
             }
@@ -94,6 +110,7 @@ struct TodayView: View {
                     }
                 }
             }
+            freeLiftEntry
             ForEach(plan.sessions) { session in
                 Section {
                     ForEach(session.exercises, id: \.name) { exercise in

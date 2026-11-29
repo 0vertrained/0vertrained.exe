@@ -10,6 +10,7 @@
 
 import { DEFAULT_PROGRAM, defaultDay, getDayName, getTodayKey } from "../constants";
 import { buildCourse, validCourseDate } from "../rehearsal/course";
+import { freeLiftHints, freeLiftRecord } from "./freeLiftSync";
 import { rehearsalAttempt } from "../rehearsal/attempts";
 import { applyRaceBuild } from "../raceBuild";
 import { getProgramSessions } from "../programSessions";
@@ -248,7 +249,7 @@ export function buildWatchWeek({ owner = null, weightUnit = "lb", builderPrefere
       : buildWatchPlan({ owner, weightUnit, builderPreferences, data, program, dateKey: addDays(todayKey, offset), currentDateKey: todayKey, sentAt });
     void omitSentAt;
     void omitSeen;
-    plans.push(plan);
+    plans.push(offset === 0 ? { ...plan, ...freeLiftHints(data, todayKey) } : plan);
   }
   return { ...today, week: WATCH_WEEK_VERSION, days: plans };
 }
@@ -260,9 +261,9 @@ export function parseWatchEvent(raw) {
   }
   if (!event || typeof event !== "object") return null;
   if (typeof event.id !== "string" || !event.id) return null;
-  if (!["set", "finish", "swap", "undo", "pair", "warmup", "rehearsal"].includes(event.type)) return null;
+  if (!["set", "finish", "swap", "undo", "pair", "warmup", "rehearsal", "freeLift"].includes(event.type)) return null;
   if (typeof event.date !== "string" || !DATE_KEY.test(event.date)) return null;
-  if (event.type === "rehearsal" && (!event.owner || !validCourseDate(event.date))) return null;
+  if (["rehearsal", "freeLift"].includes(event.type) && (!event.owner || !validCourseDate(event.date))) return null;
   return event;
 }
 
@@ -455,6 +456,17 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {},
   for (const raw of events) {
     const event = parseWatchEvent(raw);
     if (!event || (event.owner == null ? !acceptLegacy : event.owner !== owner)) continue;
+    if (event.type === "freeLift") {
+      const record = freeLiftRecord(event);
+      if (!record) continue;
+      const prior = working[event.date]?.workout?.freeLifts?.[record.id];
+      if (!prior || (record.revision > prior.revision && !prior.finished)) {
+        write(event.date, ["workout", "freeLifts", record.id], record);
+        applied += 1;
+      }
+      processed.push(event.id);
+      continue;
+    }
     processed.push(event.id);
     let done;
     if (event.type === "set") done = applySet(event);

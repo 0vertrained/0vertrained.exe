@@ -6,6 +6,7 @@
 // intensity-technique sets (drop/myo/rest-pause/partial) are excluded from
 // e1RM because they intentionally distort the load-rep relationship.
 
+import { loggedLiftEntries, matchesLiftName } from "./freeLiftHistory";
 import { performedExerciseName } from "./workoutLogging";
 import { effectiveE1RM } from "./sessionIntelligence";
 
@@ -27,8 +28,8 @@ export function buildE1RMSeries(data, exerciseName, { windowDays = 180, through 
     .slice(-windowDays)
     .map(date => {
       let best = 0;
-      for (const [slotName, entry] of Object.entries(data[date]?.workout?.exercises || {})) {
-        if (performedExerciseName(slotName, entry).toLowerCase() !== exerciseName.toLowerCase()) continue;
+      for (const [slotName, entry] of loggedLiftEntries(data[date]?.workout)) {
+        if (!matchesLiftName(performedExerciseName(slotName, entry), entry, exerciseName)) continue;
         for (const s of entry?.sets || []) {
           if (!s.done || !isStraightSet(s)) continue;
           best = Math.max(best, effectiveE1RM(s.weight, s.reps, s.rir) || 0);
@@ -67,7 +68,7 @@ export function buildLiftIntelligence(data, { topN = 6, minSessions = MIN_SESSIO
   if (!data) return { ready: false, lifts: [] };
   const names = new Set();
   for (const day of Object.values(data)) {
-    for (const [slot, entry] of Object.entries(day?.workout?.exercises || {})) names.add(performedExerciseName(slot, entry));
+    for (const [slot, entry] of loggedLiftEntries(day?.workout)) names.add(performedExerciseName(slot, entry));
   }
   const lifts = [...names]
     .map(name => {

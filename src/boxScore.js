@@ -13,6 +13,7 @@
 // Honesty rules: no prior same-name session → no fake deltas ("first Pull
 // day on record — the baseline is set"); every comparison names its basis.
 
+import { loggedLiftEntries } from "./freeLiftHistory";
 import { performedExerciseName } from "./workoutLogging";
 import { effectiveE1RM } from "./sessionIntelligence";
 import { buildE1RMSeries } from "./e1rmTrend";
@@ -23,7 +24,7 @@ const numOr = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 
 
 function dayTonnage(day) {
   let t = 0;
-  for (const ex of Object.values(day?.workout?.exercises || {})) {
+  for (const [, ex] of loggedLiftEntries(day?.workout)) {
     for (const s of ex?.sets || []) if (s.done) t += numOr(s.weight) * numOr(s.reps);
   }
   return Math.round(t);
@@ -35,7 +36,7 @@ function doneStraightSets(exData) {
 
 export function buildBoxScore({ data = {}, todayKey, todayName = null } = {}) {
   const today = data?.[todayKey];
-  const exercises = Object.entries(today?.workout?.exercises || {}).map(([slot, entry]) => [performedExerciseName(slot, entry), entry]);
+  const exercises = loggedLiftEntries(today?.workout).map(([slot, entry]) => [performedExerciseName(slot, entry), entry]);
   const tonnage = dayTonnage(today);
 
   // ── Comparison basis: the most recent prior day with the SAME program-day

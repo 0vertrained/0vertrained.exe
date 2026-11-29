@@ -4,6 +4,7 @@
 // totals. A day opens read-only; "Edit this day" hands it to Today, which is
 // where a past day is changed. On a wide screen the day docks beside the list.
 
+import { freeLiftSessions, freeLiftExercises } from "./freeLiftHistory";
 import { HistoryClimbs } from "./climb/HistoryClimbs";
 import { applyRaceBuild } from "./raceBuild";
 import { useEffect, useMemo, useState } from "react";
@@ -32,8 +33,9 @@ const EVENT_TYPES = [["all", "All"], ["training", "Training"], ["nutrition", "Fu
 const TYPE_LABEL = { training: "Training", nutrition: "Fuel", recovery: "Recovery", intelligence: "Insight", note: "Note" };
 
 const doneSets = (exercise) => (exercise?.sets || []).filter((set) => set.done);
-const liftedSets = (day) => Object.values(day?.workout?.exercises || {}).reduce((total, exercise) => total + doneSets(exercise).length, 0);
-const hasLift = (day) => Object.keys(day?.workout?.exercises || {}).length > 0;
+const plannedSets = (day) => Object.values(day?.workout?.exercises || {}).reduce((total, exercise) => total + doneSets(exercise).length, 0);
+const liftedSets = day => plannedSets(day) + freeLiftSessions(day?.workout).reduce((sum, session) => sum + session.sets.length, 0);
+const hasLift = (day) => freeLiftSessions(day?.workout).length > 0 || Object.keys(day?.workout?.exercises || {}).length > 0;
 const dayCardio = (day) => getLoggedCardioBlocks(day?.workout);
 
 // One line for a day: what was trained, run, eaten and weighed.
@@ -52,9 +54,15 @@ function matches(dateKey, day, query) {
   const q = query.toLowerCase();
   if (dateKey.includes(q) || dayDate(dateKey).toLowerCase().includes(q)) return true;
   if (Object.keys(day.workout?.exercises || {}).some((name) => name.toLowerCase().includes(q))) return true;
+  if (freeLiftSessions(day.workout).some(session => [session.title, ...session.sets.map(set => set?.name)].some(label => label?.toLowerCase().includes(q)))) return true;
   if ((day.workout?.notes || "").toLowerCase().includes(q)) return true;
   if (dayCardio(day).some(block => [cardioLabel(block), cardioModality(block), cardioResultText(block)].some(value => value.toLowerCase().includes(q)))) return true;
   return [day.nutrition?.calories, day.nutrition?.protein].some((value) => String(value || "").includes(q));
+}
+
+function freeSetText(set, exercise, unit) {
+  if (exercise.trackingMode !== "carry") return displaySet(set, exercise, unit);
+  return [set.distanceMeters + NBSP + "m", set.weight > 0 && formatWeight(set.weight, unit)].filter(Boolean).join(" · ");
 }
 
 const sessionClock = timestamp => new Date(timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -85,6 +93,7 @@ export function DayDetail({ unit = "lb", owner, onRaceClimb, data, dateKey, prog
   const dayName = getDayName(new Date(`${dateKey}T12:00:00`));
   const planned = applyRaceBuild(program, dateKey)?.[dayName] || DEFAULT_PROGRAM[dayName];
   const exercises = Object.entries(day.workout?.exercises || {});
+  const freeSessions = freeLiftSessions(day.workout);
   const shown = allLifts ? exercises : exercises.slice(0, 3);
   const watchLine = watchLiftLine(watchLiftSummary(day));
   const pulse = Object.entries(day.workout?.whoopHeartRate || {}).filter(([, summary]) =>
@@ -99,7 +108,7 @@ export function DayDetail({ unit = "lb", owner, onRaceClimb, data, dateKey, prog
   const figure = (label, value, unit) => (
     <div key={label} className="kv"><span className="t-c c2">{label}</span><span><span className="n">{value}</span> <span className="t-s c2">{unit}</span></span></div>
   );
-  const empty = exercises.length === 0 && !pulse.length && !cardioBlocks.length && !fuelLogged && bodyRows.length === 0 && !day.workout?.notes;
+  const empty = exercises.length === 0 && !freeSessions.length && !pulse.length && !cardioBlocks.length && !fuelLogged && bodyRows.length === 0 && !day.workout?.notes;
 
   return (
     <div style={column(16)} data-section="day-detail">
@@ -120,7 +129,7 @@ export function DayDetail({ unit = "lb", owner, onRaceClimb, data, dateKey, prog
       {strap?.readHistory && day.workout?.sessionState && <StoredWorkoutWindows key={strap.owner + dateKey} bridge={strap} workout={day.workout} />}
       {exercises.length > 0 && (
         <section aria-label="Lifting" style={column(8)}>
-          <div className="sec"><h3 className="t-h">{planned?.type || "Lifting"}</h3><span className="t-s c2">{liftedSets(day)} sets</span></div>
+          <div className="sec"><h3 className="t-h">{planned?.type || "Lifting"}</h3><span className="t-s c2">{plannedSets(day)} sets</span></div>
           {watchLine && <p className="t-s c2">On your watch: {watchLine}.</p>}
           <dl style={column(10)}>
             {shown.map(([name, exercise]) => (
@@ -138,6 +147,22 @@ export function DayDetail({ unit = "lb", owner, onRaceClimb, data, dateKey, prog
         </section>
       )}
 
+      {freeSessions.map(session => (
+        <section key={session.id} aria-label={session.title} style={column(8)}>
+          <div className="sec"><h3 className="t-h">{session.title}</h3><span className="t-s c2">{session.sets.length} {session.sets.length === 1 ? "set" : "sets"}</span></div>
+          <p className="t-s c2">{["Apple Watch", sessionClock(session.startedAt), session.finished ? "Finished" : "In progress",
+            session.durationSeconds > 0 && Math.round(session.durationSeconds / 60) + " min",
+            session.averageHeartRate > 0 && Math.round(session.averageHeartRate) + " bpm avg",
+            session.activeEnergy > 0 && Math.round(session.activeEnergy) + " kcal"].filter(Boolean).join(" · ")}</p>
+          <dl style={column(10)}>
+            {freeLiftExercises(session).map(([name, exercise]) => (
+              <div key={name} className="kv"><dt className="t-bs">{name}</dt>
+                <dd className="n-s c2">{exercise.sets.map(set => freeSetText(set, exercise, unit)).join(" · ")}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ))}
       {cardioBlocks.map((cardio, index) => {
         const running = cardioModality(cardio) === "run";
         const label = cardioLabel(cardio);

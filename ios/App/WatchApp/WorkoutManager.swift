@@ -84,8 +84,21 @@ final class WorkoutManager: NSObject, ObservableObject {
         session.end()
     }
 
+    /// Commit the athlete's Finish tap before waiting for HealthKit to close.
+    /// A restart between the local save and Health teardown recovers the
+    /// orphaned Health session without reopening the completed set journal.
+    func finishFreeLift(id: String) {
+        let store = SessionStore.shared
+        guard let lift = store.activeLift, lift.id == id, lift.free != nil,
+              phase == .running || phase == .idle else { return }
+        let summary = WorkoutSummary(startedAt: lift.startedAt, endedAt: Date(),
+                                     averageHeartRate: averageHeartRate, activeEnergy: activeEnergy)
+        if phase == .running { end { _ in } }
+        store.finish(summary)
+    }
+
     private func begin() {
-        guard SessionStore.shared.today?.sessions.isEmpty == false, SessionStore.shared.rehearsalAttempt == nil,
+        guard SessionStore.shared.activeLift?.free != nil || SessionStore.shared.today?.sessions.isEmpty == false, SessionStore.shared.rehearsalAttempt == nil,
               !CardioWorkoutManager.shared.isActive else { phase = .idle; return }
         let configuration = HKWorkoutConfiguration()
         configuration.activityType = .traditionalStrengthTraining
@@ -113,7 +126,7 @@ final class WorkoutManager: NSObject, ObservableObject {
             builder.addMetadata(metadata) { _, _ in }
             startDate = start
             phase = .running
-            WatchLiftMirror.shared.start(session)
+            if SessionStore.shared.activeLift?.free == nil { WatchLiftMirror.shared.start(session) }
         } catch {
             phase = .idle
             problem = "The workout couldn't start. Try again."
@@ -169,7 +182,7 @@ final class WorkoutManager: NSObject, ObservableObject {
                 self.builder?.delegate = self
                 self.startDate = recovered.startDate ?? SessionStore.shared.activeLift?.startedAt
                 self.phase = .running
-                WatchLiftMirror.shared.start(recovered)
+                if store.activeLift?.free == nil { WatchLiftMirror.shared.start(recovered) }
             }
         }
     }

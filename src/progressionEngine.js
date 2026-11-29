@@ -1,3 +1,4 @@
+import { loggedLiftEntries, matchesLiftName } from "./freeLiftHistory";
 import { toDisplayWeight } from "./weightUnits.js";
 // src/progressionEngine.js
 // Deterministic exercise progression.
@@ -89,13 +90,12 @@ export function getExerciseSessions(data, exerciseName, todayKey, { lookbackDays
   const keys = Object.keys(data).filter((key) => key < todayKey).sort().reverse();
   for (const date of keys) {
     if (dateDiff(todayKey, date) > lookbackDays) continue;
-    const entries = data[date]?.workout?.exercises || {};
-    for (const [plannedName, entry] of Object.entries(entries)) {
+    for (const [plannedName, entry] of loggedLiftEntries(data[date]?.workout)) {
       const performedName = performedExerciseName(plannedName, entry);
       // A substituted exercise owns its own history. The planned movement does
       // not receive credit for a different movement performed in its slot.
-      if (performedName.toLowerCase() !== exerciseName.toLowerCase()) continue;
-      const exerciseShape = exercise || { name: performedName, sets: entry?.sets?.length || 1, reps: 8 };
+      if (!matchesLiftName(performedName, entry, exerciseName)) continue;
+      const exerciseShape = { name: performedName, sets: entry?.sets?.length || 1, reps: 8, trackingMode: entry?.trackingMode, ...exercise };
       const session = summarizeSession({ date, exercise: { ...exerciseShape, name: performedName }, sets: entry?.sets || [], plannedName, performedName });
       if (session) {
         sessions.push(session);
@@ -482,7 +482,7 @@ export function buildProgressionDecision(prescription, actualSet, { setIndex = 0
 function allExerciseNames(data) {
   const names = new Set();
   for (const entry of Object.values(data || {})) {
-    for (const [plannedName, exercise] of Object.entries(entry?.workout?.exercises || {})) {
+    for (const [plannedName, exercise] of loggedLiftEntries(entry?.workout)) {
       names.add(performedExerciseName(plannedName, exercise));
     }
   }

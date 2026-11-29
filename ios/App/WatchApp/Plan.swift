@@ -21,6 +21,8 @@ struct WatchPlan: Codable, Equatable {
     var rehearsal: RehearsalCourse?
     var barbellRules: BarbellRules?
     var weightUnit: String?
+    var freeLiftLastValues: [String: [String: Double]]?
+    var freeLiftLastAt: [String: String]?
     var metricBarbellRules: BarbellRules?
     var liftingUnit: LiftingUnit { weightUnit == "kg" ? .kg : .lb }
     var loadingRules: BarbellRules? { liftingUnit == .kg ? metricBarbellRules : barbellRules }

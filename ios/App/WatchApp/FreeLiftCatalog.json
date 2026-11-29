@@ -1,0 +1,595 @@
+{
+  "version": 1,
+  "movements": [
+    {"id": "45-degree-back-extension", "name": "45-Degree Back Extension", "group": "Hip hinge & glutes", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Roman chair extension", "Hyperextension"], "perSide": false},
+    {"id": "ab-wheel-rollout", "name": "Ab Wheel Rollout", "group": "Core", "equipment": "Ab wheel", "trackingMode": "bodyweight_reps", "aliases": ["Ab roller"], "perSide": false},
+    {"id": "alternating-dumbbell-curl", "name": "Alternating Dumbbell Curl", "group": "Biceps", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Alternating DB biceps curl"], "perSide": true, "motionFamily": "curl"},
+    {"id": "arnold-press", "name": "Arnold Press", "group": "Shoulders", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Rotating dumbbell press"], "perSide": false, "motionFamily": "press"},
+    {"id": "assisted-dip", "name": "Assisted Dip", "group": "Triceps", "equipment": "Machine", "trackingMode": "assisted_reps", "aliases": ["Assisted dip machine"], "perSide": false},
+    {"id": "assisted-pistol-squat", "name": "Assisted Pistol Squat", "group": "Squat & lunge", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Supported single leg squat"], "perSide": true},
+    {"id": "assisted-pull-up", "name": "Assisted Pull-Up", "group": "Back", "equipment": "Machine", "trackingMode": "assisted_reps", "aliases": ["Assisted pullup machine"], "perSide": false},
+    {"id": "back-squat", "name": "Back Squat", "group": "Squat & lunge", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Barbell back squat", "High bar squat"], "perSide": false, "motionFamily": "squat"},
+    {"id": "backward-sled-drag", "name": "Backward Sled Drag", "group": "Carries & sled", "equipment": "Sled", "trackingMode": "carry", "aliases": ["Reverse sled drag"], "perSide": false},
+    {"id": "band-pull-apart", "name": "Band Pull-Apart", "group": "Shoulders", "equipment": "Resistance band", "trackingMode": "bodyweight_reps", "aliases": ["Band reverse fly"], "perSide": false},
+    {"id": "band-row", "name": "Band Row", "group": "Back", "equipment": "Resistance band", "trackingMode": "bodyweight_reps", "aliases": ["Resistance band row"], "perSide": false},
+    {"id": "band-assisted-pull-up", "name": "Band-Assisted Pull-Up", "group": "Back", "equipment": "Resistance band", "trackingMode": "bodyweight_reps", "aliases": ["Banded pullup"], "perSide": false},
+    {"id": "barbell-bench-press", "name": "Barbell Bench Press", "group": "Chest", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Bench press", "Flat bench", "BB bench"], "perSide": false, "motionFamily": "press"},
+    {"id": "barbell-curl", "name": "Barbell Curl", "group": "Biceps", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Straight bar curl"], "perSide": false, "motionFamily": "curl"},
+    {"id": "barbell-floor-press", "name": "Barbell Floor Press", "group": "Chest", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "press"},
+    {"id": "barbell-glute-bridge", "name": "Barbell Glute Bridge", "group": "Hip hinge & glutes", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "barbell-hip-thrust", "name": "Barbell Hip Thrust", "group": "Hip hinge & glutes", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Hip thrust"], "perSide": false},
+    {"id": "barbell-row", "name": "Barbell Row", "group": "Back", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Bent over row"], "perSide": false, "motionFamily": "row"},
+    {"id": "barbell-shrug", "name": "Barbell Shrug", "group": "Back", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Barbell shoulder shrug"], "perSide": false},
+    {"id": "barbell-split-squat", "name": "Barbell Split Squat", "group": "Squat & lunge", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Static split squat"], "perSide": true, "motionFamily": "squat"},
+    {"id": "barbell-static-hold", "name": "Barbell Static Hold", "group": "Isometrics", "equipment": "Barbell", "trackingMode": "timed_hold", "aliases": ["Barbell grip hold"], "perSide": false},
+    {"id": "barbell-upright-row", "name": "Barbell Upright Row", "group": "Shoulders", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Upright barbell row"], "perSide": false, "motionFamily": "row"},
+    {"id": "bayesian-cable-curl", "name": "Bayesian Cable Curl", "group": "Biceps", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Behind the body cable curl"], "perSide": true, "motionFamily": "curl"},
+    {"id": "belt-squat", "name": "Belt Squat", "group": "Squat & lunge", "equipment": "Plate-loaded machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "bench-dip", "name": "Bench Dip", "group": "Triceps", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": false},
+    {"id": "bicycle-crunch", "name": "Bicycle Crunch", "group": "Core", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Bicycle abs"], "perSide": true},
+    {"id": "bird-dog", "name": "Bird Dog", "group": "Core", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Quadruped opposite arm and leg"], "perSide": true},
+    {"id": "bodyweight-calf-raise", "name": "Bodyweight Calf Raise", "group": "Calves & ankles", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": false},
+    {"id": "bodyweight-split-squat", "name": "Bodyweight Split Squat", "group": "Squat & lunge", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Static lunge"], "perSide": true, "motionFamily": "squat"},
+    {"id": "bodyweight-squat", "name": "Bodyweight Squat", "group": "Squat & lunge", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Air squat"], "perSide": false, "motionFamily": "squat"},
+    {"id": "box-squat", "name": "Box Squat", "group": "Squat & lunge", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Barbell box squat"], "perSide": false, "motionFamily": "squat"},
+    {"id": "bulgarian-split-squat", "name": "Bulgarian Split Squat", "group": "Squat & lunge", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Rear foot elevated split squat", "RFESS"], "perSide": true, "motionFamily": "squat"},
+    {"id": "cable-crunch", "name": "Cable Crunch", "group": "Core", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "cable-curl", "name": "Cable Curl", "group": "Biceps", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "curl"},
+    {"id": "cable-fly", "name": "Cable Fly", "group": "Chest", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Cable crossover"], "perSide": false, "motionFamily": "raise"},
+    {"id": "cable-glute-kickback", "name": "Cable Glute Kickback", "group": "Hip hinge & glutes", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Ankle strap kickback"], "perSide": true},
+    {"id": "cable-hip-abduction", "name": "Cable Hip Abduction", "group": "Hip hinge & glutes", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Standing cable hip abduction"], "perSide": true},
+    {"id": "cable-hip-adduction", "name": "Cable Hip Adduction", "group": "Hip hinge & glutes", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Standing cable hip adduction"], "perSide": true},
+    {"id": "cable-lateral-raise", "name": "Cable Lateral Raise", "group": "Shoulders", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": [], "perSide": true, "motionFamily": "raise"},
+    {"id": "cable-lift", "name": "Cable Lift", "group": "Core", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Low to high cable chop"], "perSide": true},
+    {"id": "cable-pull-through", "name": "Cable Pull-Through", "group": "Hip hinge & glutes", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Low cable pull through"], "perSide": false, "motionFamily": "hinge"},
+    {"id": "cable-row", "name": "Cable Row", "group": "Back", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Seated cable row", "Low pulley row"], "perSide": false, "motionFamily": "row"},
+    {"id": "cable-wood-chop", "name": "Cable Wood Chop", "group": "Core", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["High to low cable chop"], "perSide": true},
+    {"id": "cable-y-raise", "name": "Cable Y-Raise", "group": "Shoulders", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Cable Y raise"], "perSide": true, "motionFamily": "raise"},
+    {"id": "captain-s-chair-knee-raise", "name": "Captain's Chair Knee Raise", "group": "Core", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Vertical knee raise"], "perSide": false},
+    {"id": "chest-supported-db-row", "name": "Chest-Supported DB Row", "group": "Back", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Incline bench dumbbell row", "Seal dumbbell row"], "perSide": false, "motionFamily": "row"},
+    {"id": "chest-supported-row", "name": "Chest-Supported Row", "group": "Back", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "row"},
+    {"id": "chin-up", "name": "Chin-Up", "group": "Back", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Chinup", "Underhand pullup"], "perSide": false},
+    {"id": "close-grip-bench-press", "name": "Close-Grip Bench Press", "group": "Chest", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Close grip bench", "CGBP"], "perSide": false, "motionFamily": "press"},
+    {"id": "concentration-curl", "name": "Concentration Curl", "group": "Biceps", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": [], "perSide": true, "motionFamily": "curl"},
+    {"id": "conventional-deadlift", "name": "Conventional Deadlift", "group": "Hip hinge & glutes", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Barbell deadlift", "Conventional DL"], "perSide": false, "motionFamily": "hinge"},
+    {"id": "copenhagen-plank", "name": "Copenhagen Plank", "group": "Isometrics", "equipment": "Bodyweight", "trackingMode": "timed_hold", "aliases": ["Adductor side plank"], "perSide": true},
+    {"id": "cossack-squat", "name": "Cossack Squat", "group": "Squat & lunge", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Side to side squat"], "perSide": true, "motionFamily": "squat"},
+    {"id": "cross-body-cable-extension", "name": "Cross-Body Cable Extension", "group": "Triceps", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Cross body triceps extension"], "perSide": true, "motionFamily": "triceps"},
+    {"id": "db-calf-raise", "name": "DB Calf Raise", "group": "Calves & ankles", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Dumbbell standing calf raise"], "perSide": false},
+    {"id": "db-floor-press", "name": "DB Floor Press", "group": "Chest", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Dumbbell floor bench"], "perSide": false, "motionFamily": "press"},
+    {"id": "db-fly", "name": "DB Fly", "group": "Chest", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Dumbbell chest fly", "Dumbbell flye"], "perSide": false, "motionFamily": "raise"},
+    {"id": "db-romanian-deadlift", "name": "DB Romanian Deadlift", "group": "Hip hinge & glutes", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Dumbbell RDL", "DB RDL"], "perSide": false, "motionFamily": "hinge"},
+    {"id": "db-skullcrusher", "name": "DB Skullcrusher", "group": "Triceps", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Dumbbell lying triceps extension"], "perSide": false, "motionFamily": "triceps"},
+    {"id": "dead-bug", "name": "Dead Bug", "group": "Core", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": true},
+    {"id": "dead-hang", "name": "Dead Hang", "group": "Isometrics", "equipment": "Pull-up bar", "trackingMode": "timed_hold", "aliases": ["Passive hang"], "perSide": false},
+    {"id": "decline-bench-press", "name": "Decline Bench Press", "group": "Chest", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Decline barbell bench"], "perSide": false, "motionFamily": "press"},
+    {"id": "decline-push-up", "name": "Decline Push-Up", "group": "Chest", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": false},
+    {"id": "deficit-push-up", "name": "Deficit Push-Up", "group": "Chest", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Deep pushup"], "perSide": false},
+    {"id": "diamond-push-up", "name": "Diamond Push-Up", "group": "Chest", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Close grip pushup"], "perSide": false},
+    {"id": "dip-machine", "name": "Dip Machine", "group": "Triceps", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Seated triceps press"], "perSide": false},
+    {"id": "double-kb-front-rack-carry", "name": "Double KB Front Rack Carry", "group": "Carries & sled", "equipment": "Kettlebell", "trackingMode": "carry", "aliases": ["Double kettlebell rack walk"], "perSide": false},
+    {"id": "double-kettlebell-front-squat", "name": "Double Kettlebell Front Squat", "group": "Squat & lunge", "equipment": "Kettlebell", "trackingMode": "loaded_reps", "aliases": ["Double KB rack squat"], "perSide": false, "motionFamily": "squat"},
+    {"id": "dumbbell-bench-press", "name": "Dumbbell Bench Press", "group": "Chest", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Flat DB bench"], "perSide": false, "motionFamily": "press"},
+    {"id": "dumbbell-curl", "name": "Dumbbell Curl", "group": "Biceps", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "curl"},
+    {"id": "dumbbell-forward-lunge", "name": "Dumbbell Forward Lunge", "group": "Squat & lunge", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["DB forward lunge"], "perSide": true, "motionFamily": "squat"},
+    {"id": "dumbbell-front-raise", "name": "Dumbbell Front Raise", "group": "Shoulders", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["DB front raise"], "perSide": false, "motionFamily": "raise"},
+    {"id": "dumbbell-hip-thrust", "name": "Dumbbell Hip Thrust", "group": "Hip hinge & glutes", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["DB hip thrust"], "perSide": false},
+    {"id": "dumbbell-kickback", "name": "Dumbbell Kickback", "group": "Triceps", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["DB triceps kickback"], "perSide": true, "motionFamily": "triceps"},
+    {"id": "dumbbell-lateral-lunge", "name": "Dumbbell Lateral Lunge", "group": "Squat & lunge", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Side lunge with dumbbell"], "perSide": true, "motionFamily": "squat"},
+    {"id": "dumbbell-pullover", "name": "Dumbbell Pullover", "group": "Back", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["DB pullover"], "perSide": false, "motionFamily": "pull"},
+    {"id": "dumbbell-reverse-lunge", "name": "Dumbbell Reverse Lunge", "group": "Squat & lunge", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["DB reverse lunge"], "perSide": true, "motionFamily": "squat"},
+    {"id": "ez-bar-curl", "name": "EZ Bar Curl", "group": "Biceps", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["EZ curl"], "perSide": false, "motionFamily": "curl"},
+    {"id": "ez-bar-skull-crushers", "name": "EZ Bar Skull Crushers", "group": "Triceps", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["EZ skullcrusher"], "perSide": false, "motionFamily": "triceps"},
+    {"id": "face-pull", "name": "Face Pull", "group": "Back", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "row"},
+    {"id": "farmer-carry", "name": "Farmer Carry", "group": "Carries & sled", "equipment": "Dumbbell", "trackingMode": "carry", "aliases": ["Farmer's walk", "Farmers walk", "Farmers carry"], "perSide": false},
+    {"id": "feet-elevated-inverted-row", "name": "Feet-Elevated Inverted Row", "group": "Back", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Elevated inverted row"], "perSide": false},
+    {"id": "flexed-arm-hang", "name": "Flexed-Arm Hang", "group": "Isometrics", "equipment": "Pull-up bar", "trackingMode": "timed_hold", "aliases": ["Chin over bar hold"], "perSide": false},
+    {"id": "frog-pump", "name": "Frog Pump", "group": "Hip hinge & glutes", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Frog bridge"], "perSide": false},
+    {"id": "front-squat", "name": "Front Squat", "group": "Squat & lunge", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Barbell front squat"], "perSide": false, "motionFamily": "squat"},
+    {"id": "front-foot-elevated-split-squat", "name": "Front-Foot Elevated Split Squat", "group": "Squat & lunge", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["FFESS"], "perSide": true, "motionFamily": "squat"},
+    {"id": "glute-bridge", "name": "Glute Bridge", "group": "Hip hinge & glutes", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Floor bridge"], "perSide": false},
+    {"id": "glute-ham-raise", "name": "Glute-Ham Raise", "group": "Leg accessories", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["GHR", "Glute ham developer"], "perSide": false},
+    {"id": "goblet-squat", "name": "Goblet Squat", "group": "Squat & lunge", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "squat"},
+    {"id": "good-morning", "name": "Good Morning", "group": "Hip hinge & glutes", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Barbell good morning"], "perSide": false, "motionFamily": "hinge"},
+    {"id": "hack-squat", "name": "Hack Squat", "group": "Squat & lunge", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "half-kneeling-db-press", "name": "Half-Kneeling DB Press", "group": "Shoulders", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Half kneeling dumbbell shoulder press"], "perSide": true, "motionFamily": "press"},
+    {"id": "half-kneeling-pallof-press", "name": "Half-Kneeling Pallof Press", "group": "Core", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Anti rotation press"], "perSide": true},
+    {"id": "hammer-curl", "name": "Hammer Curl", "group": "Biceps", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "curl"},
+    {"id": "hanging-knee-raise", "name": "Hanging Knee Raise", "group": "Core", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Hanging knee tuck"], "perSide": false},
+    {"id": "hanging-leg-raise", "name": "Hanging Leg Raise", "group": "Core", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Hanging straight leg raise"], "perSide": false},
+    {"id": "high-to-low-cable-fly", "name": "High-to-Low Cable Fly", "group": "Chest", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["High cable crossover"], "perSide": false, "motionFamily": "raise"},
+    {"id": "hip-abduction-machine", "name": "Hip Abduction Machine", "group": "Hip hinge & glutes", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Seated hip abduction", "Abductor machine"], "perSide": false},
+    {"id": "hip-adduction-machine", "name": "Hip Adduction Machine", "group": "Hip hinge & glutes", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Seated hip adduction", "Adductor machine"], "perSide": false},
+    {"id": "hollow-body-hold", "name": "Hollow Body Hold", "group": "Core", "equipment": "Bodyweight", "trackingMode": "timed_hold", "aliases": ["Hollow hold"], "perSide": false},
+    {"id": "incline-barbell-bench-press", "name": "Incline Barbell Bench Press", "group": "Chest", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Incline bench"], "perSide": false, "motionFamily": "press"},
+    {"id": "incline-db-curl", "name": "Incline DB Curl", "group": "Biceps", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Incline dumbbell biceps curl"], "perSide": false, "motionFamily": "curl"},
+    {"id": "incline-db-press", "name": "Incline DB Press", "group": "Chest", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Incline dumbbell bench press"], "perSide": false, "motionFamily": "press"},
+    {"id": "incline-push-up", "name": "Incline Push-Up", "group": "Chest", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": false},
+    {"id": "incline-smith-machine-press", "name": "Incline Smith Machine Press", "group": "Chest", "equipment": "Smith machine", "trackingMode": "loaded_reps", "aliases": ["Smith incline bench"], "perSide": false, "motionFamily": "press"},
+    {"id": "inverted-row", "name": "Inverted Row", "group": "Back", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": false},
+    {"id": "kettlebell-deadlift", "name": "Kettlebell Deadlift", "group": "Hip hinge & glutes", "equipment": "Kettlebell", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "hinge"},
+    {"id": "kettlebell-swing", "name": "Kettlebell Swing", "group": "Hip hinge & glutes", "equipment": "Kettlebell", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "kickstand-romanian-deadlift", "name": "Kickstand Romanian Deadlift", "group": "Hip hinge & glutes", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["B stance RDL"], "perSide": true, "motionFamily": "hinge"},
+    {"id": "knee-push-up", "name": "Knee Push-Up", "group": "Chest", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Kneeling pushup"], "perSide": false},
+    {"id": "l-sit-hold", "name": "L-Sit Hold", "group": "Isometrics", "equipment": "Parallettes", "trackingMode": "timed_hold", "aliases": ["L sit"], "perSide": false},
+    {"id": "landmine-press", "name": "Landmine Press", "group": "Shoulders", "equipment": "Landmine", "trackingMode": "loaded_reps", "aliases": [], "perSide": true, "motionFamily": "press"},
+    {"id": "landmine-squat", "name": "Landmine Squat", "group": "Squat & lunge", "equipment": "Landmine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "squat"},
+    {"id": "lat-pulldown", "name": "Lat Pulldown", "group": "Back", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "pull"},
+    {"id": "lateral-raise", "name": "Lateral Raise", "group": "Shoulders", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Side lateral raise", "Dumbbell lateral raise"], "perSide": false, "motionFamily": "raise"},
+    {"id": "lateral-step-up", "name": "Lateral Step-Up", "group": "Squat & lunge", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Side step-up"], "perSide": true, "motionFamily": "squat"},
+    {"id": "leaning-lateral-raise", "name": "Leaning Lateral Raise", "group": "Shoulders", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Lean away lateral raise"], "perSide": true, "motionFamily": "raise"},
+    {"id": "leg-extension", "name": "Leg Extension", "group": "Leg accessories", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "leg-press", "name": "Leg Press", "group": "Squat & lunge", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Leg press machine"], "perSide": false},
+    {"id": "leg-press-calf-raise", "name": "Leg Press Calf Raise", "group": "Calves & ankles", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Calf press"], "perSide": false},
+    {"id": "low-bar-back-squat", "name": "Low-Bar Back Squat", "group": "Squat & lunge", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Low bar squat"], "perSide": false, "motionFamily": "squat"},
+    {"id": "low-to-high-cable-fly", "name": "Low-to-High Cable Fly", "group": "Chest", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Low cable crossover"], "perSide": false, "motionFamily": "raise"},
+    {"id": "lying-leg-curl", "name": "Lying Leg Curl", "group": "Leg accessories", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "machine-chest-press", "name": "Machine Chest Press", "group": "Chest", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Selectorized chest press"], "perSide": false, "motionFamily": "press"},
+    {"id": "machine-crunch", "name": "Machine Crunch", "group": "Core", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Abdominal crunch machine"], "perSide": false},
+    {"id": "machine-hip-thrust", "name": "Machine Hip Thrust", "group": "Hip hinge & glutes", "equipment": "Plate-loaded machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "machine-lateral-raise", "name": "Machine Lateral Raise", "group": "Shoulders", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "machine-low-row", "name": "Machine Low Row", "group": "Back", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Seated machine row"], "perSide": false, "motionFamily": "row"},
+    {"id": "machine-preacher-curl", "name": "Machine Preacher Curl", "group": "Biceps", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Selectorized preacher curl"], "perSide": false, "motionFamily": "curl"},
+    {"id": "machine-pullover", "name": "Machine Pullover", "group": "Back", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Nautilus pullover"], "perSide": false},
+    {"id": "machine-shoulder-press", "name": "Machine Shoulder Press", "group": "Shoulders", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "press"},
+    {"id": "meadows-row", "name": "Meadows Row", "group": "Back", "equipment": "Landmine", "trackingMode": "loaded_reps", "aliases": ["One arm landmine row"], "perSide": true, "motionFamily": "row"},
+    {"id": "neutral-grip-db-bench-press", "name": "Neutral-Grip DB Bench Press", "group": "Chest", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Neutral grip dumbbell press"], "perSide": false, "motionFamily": "press"},
+    {"id": "neutral-grip-lat-pulldown", "name": "Neutral-Grip Lat Pulldown", "group": "Back", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["V handle pulldown"], "perSide": false, "motionFamily": "pull"},
+    {"id": "neutral-grip-pull-up", "name": "Neutral-Grip Pull-Up", "group": "Back", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Neutral grip pullup"], "perSide": false},
+    {"id": "nordic-hamstring-curl", "name": "Nordic Hamstring Curl", "group": "Leg accessories", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": false},
+    {"id": "one-arm-db-row", "name": "One-Arm DB Row", "group": "Back", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Single arm dumbbell row", "Bench row"], "perSide": true, "motionFamily": "row"},
+    {"id": "overhead-cable-triceps-extension", "name": "Overhead Cable Triceps Extension", "group": "Triceps", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "triceps"},
+    {"id": "overhead-press", "name": "Overhead Press", "group": "Shoulders", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["OHP", "Standing military press", "Barbell shoulder press"], "perSide": false, "motionFamily": "press"},
+    {"id": "overhead-triceps-extension", "name": "Overhead Triceps Extension", "group": "Triceps", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "triceps"},
+    {"id": "pallof-press", "name": "Pallof Press", "group": "Core", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": [], "perSide": true},
+    {"id": "parallel-bar-dip", "name": "Parallel Bar Dip", "group": "Chest", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Dips", "Parallel bar dips"], "perSide": false},
+    {"id": "pause-deadlift", "name": "Pause Deadlift", "group": "Hip hinge & glutes", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Paused deadlift"], "perSide": false, "motionFamily": "hinge"},
+    {"id": "pause-squat", "name": "Pause Squat", "group": "Squat & lunge", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Paused back squat"], "perSide": false, "motionFamily": "squat"},
+    {"id": "paused-bench-press", "name": "Paused Bench Press", "group": "Chest", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Pause bench press"], "perSide": false, "motionFamily": "press"},
+    {"id": "pec-deck", "name": "Pec Deck", "group": "Chest", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Butterfly machine", "Machine chest fly"], "perSide": false},
+    {"id": "pendlay-row", "name": "Pendlay Row", "group": "Back", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Dead stop barbell row"], "perSide": false, "motionFamily": "row"},
+    {"id": "pendulum-squat", "name": "Pendulum Squat", "group": "Squat & lunge", "equipment": "Plate-loaded machine", "trackingMode": "loaded_reps", "aliases": ["Pendulum squat machine"], "perSide": false},
+    {"id": "pike-push-up", "name": "Pike Push-Up", "group": "Shoulders", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": false},
+    {"id": "pistol-squat", "name": "Pistol Squat", "group": "Squat & lunge", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Single leg squat"], "perSide": true},
+    {"id": "plank", "name": "Plank", "group": "Core", "equipment": "Bodyweight", "trackingMode": "timed_hold", "aliases": [], "perSide": false},
+    {"id": "plate-front-raise", "name": "Plate Front Raise", "group": "Shoulders", "equipment": "Plate / vest", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "raise"},
+    {"id": "plate-squat", "name": "Plate Squat", "group": "Squat & lunge", "equipment": "Plate / vest", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "squat"},
+    {"id": "plate-loaded-chest-press", "name": "Plate-Loaded Chest Press", "group": "Chest", "equipment": "Plate-loaded machine", "trackingMode": "loaded_reps", "aliases": ["Hammer strength chest press"], "perSide": false, "motionFamily": "press"},
+    {"id": "plate-loaded-high-row", "name": "Plate-Loaded High Row", "group": "Back", "equipment": "Plate-loaded machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "row"},
+    {"id": "plate-loaded-incline-press", "name": "Plate-Loaded Incline Press", "group": "Chest", "equipment": "Plate-loaded machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "press"},
+    {"id": "preacher-curl", "name": "Preacher Curl", "group": "Biceps", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["EZ bar preacher curl"], "perSide": false, "motionFamily": "curl"},
+    {"id": "prone-w-raise", "name": "Prone W Raise", "group": "Back", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": false},
+    {"id": "pull-up", "name": "Pull-Up", "group": "Back", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Pullup", "Overhand pullup"], "perSide": false},
+    {"id": "push-press", "name": "Push Press", "group": "Shoulders", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Barbell push press"], "perSide": false, "motionFamily": "press"},
+    {"id": "push-up", "name": "Push-Up", "group": "Chest", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Pushup", "Press up"], "perSide": false},
+    {"id": "rack-pull", "name": "Rack Pull", "group": "Hip hinge & glutes", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Partial deadlift"], "perSide": false, "motionFamily": "hinge"},
+    {"id": "rear-delt-fly", "name": "Rear Delt Fly", "group": "Shoulders", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Bent-over dumbbell reverse fly"], "perSide": false, "motionFamily": "raise"},
+    {"id": "reverse-crunch", "name": "Reverse Crunch", "group": "Core", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Reverse abdominal crunch"], "perSide": false},
+    {"id": "reverse-ez-bar-curl", "name": "Reverse EZ Bar Curl", "group": "Biceps", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Overhand curl"], "perSide": false, "motionFamily": "curl"},
+    {"id": "reverse-hyperextension", "name": "Reverse Hyperextension", "group": "Hip hinge & glutes", "equipment": "Plate-loaded machine", "trackingMode": "loaded_reps", "aliases": ["Reverse hyper"], "perSide": false},
+    {"id": "reverse-lunge", "name": "Reverse Lunge", "group": "Squat & lunge", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": true, "motionFamily": "squat"},
+    {"id": "reverse-nordic-curl", "name": "Reverse Nordic Curl", "group": "Leg accessories", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Reverse Nordic"], "perSide": false},
+    {"id": "reverse-pec-deck", "name": "Reverse Pec Deck", "group": "Shoulders", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Machine reverse fly"], "perSide": false},
+    {"id": "ring-dip", "name": "Ring Dip", "group": "Chest", "equipment": "Rings", "trackingMode": "bodyweight_reps", "aliases": ["Gymnastics ring dip"], "perSide": false},
+    {"id": "ring-push-up", "name": "Ring Push-Up", "group": "Chest", "equipment": "Rings", "trackingMode": "bodyweight_reps", "aliases": ["Ring press up"], "perSide": false},
+    {"id": "ring-row", "name": "Ring Row", "group": "Back", "equipment": "Rings", "trackingMode": "bodyweight_reps", "aliases": ["Suspension row", "TRX row"], "perSide": false},
+    {"id": "ring-support-hold", "name": "Ring Support Hold", "group": "Isometrics", "equipment": "Rings", "trackingMode": "timed_hold", "aliases": ["Straight arm support"], "perSide": false},
+    {"id": "rkc-plank", "name": "RKC Plank", "group": "Isometrics", "equipment": "Bodyweight", "trackingMode": "timed_hold", "aliases": ["Hardstyle plank"], "perSide": false},
+    {"id": "romanian-deadlift", "name": "Romanian Deadlift", "group": "Hip hinge & glutes", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["RDL", "Barbell RDL"], "perSide": false, "motionFamily": "hinge"},
+    {"id": "rope-hammer-curl", "name": "Rope Hammer Curl", "group": "Biceps", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Cable hammer curl"], "perSide": false, "motionFamily": "curl"},
+    {"id": "rope-pushdown", "name": "Rope Pushdown", "group": "Triceps", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Rope triceps pressdown", "Rope triceps pushdown"], "perSide": false, "motionFamily": "triceps"},
+    {"id": "safety-bar-squat", "name": "Safety Bar Squat", "group": "Squat & lunge", "equipment": "Specialty bar", "trackingMode": "loaded_reps", "aliases": ["SSB squat", "Safety squat bar"], "perSide": false, "motionFamily": "squat"},
+    {"id": "sandbag-bear-hug-carry", "name": "Sandbag Bear-Hug Carry", "group": "Carries & sled", "equipment": "Sandbag", "trackingMode": "carry", "aliases": ["Bear hug carry"], "perSide": false},
+    {"id": "scapular-pull-up", "name": "Scapular Pull-Up", "group": "Back", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": false},
+    {"id": "seal-row", "name": "Seal Row", "group": "Back", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Prone bench barbell row"], "perSide": false, "motionFamily": "row"},
+    {"id": "seated-barbell-press", "name": "Seated Barbell Press", "group": "Shoulders", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Seated barbell shoulder press"], "perSide": false, "motionFamily": "press"},
+    {"id": "seated-calf-raise", "name": "Seated Calf Raise", "group": "Calves & ankles", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "seated-db-press", "name": "Seated DB Press", "group": "Shoulders", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Seated dumbbell shoulder press"], "perSide": false, "motionFamily": "press"},
+    {"id": "seated-leg-curl", "name": "Seated Leg Curl", "group": "Leg accessories", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Seated hamstring curl"], "perSide": false},
+    {"id": "shrugs", "name": "Shrugs", "group": "Back", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "side-plank", "name": "Side Plank", "group": "Core", "equipment": "Bodyweight", "trackingMode": "timed_hold", "aliases": [], "perSide": true},
+    {"id": "side-plank-hip-lift", "name": "Side Plank Hip Lift", "group": "Core", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Side plank dips"], "perSide": true},
+    {"id": "single-arm-cable-chest-press", "name": "Single-Arm Cable Chest Press", "group": "Chest", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Standing cable press"], "perSide": true, "motionFamily": "press"},
+    {"id": "single-arm-cable-curl", "name": "Single-Arm Cable Curl", "group": "Biceps", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Unilateral cable curl"], "perSide": true, "motionFamily": "curl"},
+    {"id": "single-arm-cable-pushdown", "name": "Single-Arm Cable Pushdown", "group": "Triceps", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Unilateral triceps pressdown"], "perSide": true, "motionFamily": "triceps"},
+    {"id": "single-arm-cable-row", "name": "Single-Arm Cable Row", "group": "Back", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Unilateral cable row"], "perSide": true, "motionFamily": "row"},
+    {"id": "single-arm-db-floor-press", "name": "Single-Arm DB Floor Press", "group": "Chest", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["One arm floor press"], "perSide": true, "motionFamily": "press"},
+    {"id": "single-arm-front-rack-carry", "name": "Single-Arm Front Rack Carry", "group": "Carries & sled", "equipment": "Kettlebell", "trackingMode": "carry", "aliases": ["Unilateral front rack walk"], "perSide": true},
+    {"id": "single-arm-kb-press", "name": "Single-Arm KB Press", "group": "Shoulders", "equipment": "Kettlebell", "trackingMode": "loaded_reps", "aliases": ["One-arm kettlebell overhead press"], "perSide": true, "motionFamily": "press"},
+    {"id": "single-arm-lat-pulldown", "name": "Single-Arm Lat Pulldown", "group": "Back", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": [], "perSide": true, "motionFamily": "pull"},
+    {"id": "single-arm-machine-row", "name": "Single-Arm Machine Row", "group": "Back", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Unilateral machine row"], "perSide": true, "motionFamily": "row"},
+    {"id": "single-arm-overhead-carry", "name": "Single-Arm Overhead Carry", "group": "Carries & sled", "equipment": "Kettlebell", "trackingMode": "carry", "aliases": ["Waiter carry", "Waiter's walk"], "perSide": true},
+    {"id": "single-leg-calf-raise", "name": "Single-Leg Calf Raise", "group": "Calves & ankles", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": true},
+    {"id": "single-leg-db-romanian-deadlift", "name": "Single-Leg DB Romanian Deadlift", "group": "Hip hinge & glutes", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Single leg RDL", "SL RDL"], "perSide": true, "motionFamily": "hinge"},
+    {"id": "single-leg-extension", "name": "Single-Leg Extension", "group": "Leg accessories", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Unilateral knee extension"], "perSide": true},
+    {"id": "single-leg-glute-bridge", "name": "Single-Leg Glute Bridge", "group": "Leg accessories", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": true},
+    {"id": "single-leg-press", "name": "Single-Leg Press", "group": "Squat & lunge", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Unilateral leg press"], "perSide": true},
+    {"id": "single-leg-seated-curl", "name": "Single-Leg Seated Curl", "group": "Leg accessories", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Single leg hamstring curl"], "perSide": true},
+    {"id": "single-leg-wall-sit", "name": "Single-Leg Wall Sit", "group": "Isometrics", "equipment": "Bodyweight", "trackingMode": "timed_hold", "aliases": ["Single leg wall squat hold"], "perSide": true},
+    {"id": "sissy-squat", "name": "Sissy Squat", "group": "Leg accessories", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": false},
+    {"id": "sit-up", "name": "Sit-Up", "group": "Core", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Situp"], "perSide": false},
+    {"id": "skull-crusher", "name": "Skull Crusher", "group": "Triceps", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Lying triceps extension", "Skullcrusher"], "perSide": false, "motionFamily": "triceps"},
+    {"id": "sled-push", "name": "Sled Push", "group": "Carries & sled", "equipment": "Sled", "trackingMode": "carry", "aliases": ["Prowler push"], "perSide": false},
+    {"id": "sliding-leg-curl", "name": "Sliding Leg Curl", "group": "Leg accessories", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": [], "perSide": false},
+    {"id": "smith-machine-bench-press", "name": "Smith Machine Bench Press", "group": "Chest", "equipment": "Smith machine", "trackingMode": "loaded_reps", "aliases": ["Smith bench"], "perSide": false, "motionFamily": "press"},
+    {"id": "smith-machine-hip-thrust", "name": "Smith Machine Hip Thrust", "group": "Hip hinge & glutes", "equipment": "Smith machine", "trackingMode": "loaded_reps", "aliases": ["Smith hip thrust"], "perSide": false},
+    {"id": "smith-machine-shoulder-press", "name": "Smith Machine Shoulder Press", "group": "Shoulders", "equipment": "Smith machine", "trackingMode": "loaded_reps", "aliases": ["Smith overhead press"], "perSide": false, "motionFamily": "press"},
+    {"id": "smith-machine-squat", "name": "Smith Machine Squat", "group": "Squat & lunge", "equipment": "Smith machine", "trackingMode": "loaded_reps", "aliases": ["Smith squat"], "perSide": false, "motionFamily": "squat"},
+    {"id": "spider-curl", "name": "Spider Curl", "group": "Biceps", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Prone incline curl"], "perSide": false, "motionFamily": "curl"},
+    {"id": "split-squat-hold", "name": "Split Squat Hold", "group": "Isometrics", "equipment": "Bodyweight", "trackingMode": "timed_hold", "aliases": ["Lunge isometric"], "perSide": true},
+    {"id": "standing-calf-raise", "name": "Standing Calf Raise", "group": "Calves & ankles", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "standing-db-press", "name": "Standing DB Press", "group": "Shoulders", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Standing dumbbell shoulder press"], "perSide": false, "motionFamily": "press"},
+    {"id": "standing-leg-curl", "name": "Standing Leg Curl", "group": "Leg accessories", "equipment": "Machine", "trackingMode": "loaded_reps", "aliases": ["Standing hamstring curl"], "perSide": true},
+    {"id": "step-down", "name": "Step-Down", "group": "Squat & lunge", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Heel tap", "Eccentric step down"], "perSide": true},
+    {"id": "step-up", "name": "Step-Up", "group": "Squat & lunge", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": ["Box step up"], "perSide": true, "motionFamily": "squat"},
+    {"id": "straight-arm-pulldown", "name": "Straight-Arm Pulldown", "group": "Back", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Straight arm lat pushdown", "Cable pullover"], "perSide": false, "motionFamily": "pull"},
+    {"id": "straight-bar-pushdown", "name": "Straight-Bar Pushdown", "group": "Triceps", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Straight bar pressdown"], "perSide": false, "motionFamily": "triceps"},
+    {"id": "suitcase-carry", "name": "Suitcase Carry", "group": "Carries & sled", "equipment": "Kettlebell", "trackingMode": "carry", "aliases": ["Single arm farmer walk"], "perSide": true},
+    {"id": "sumo-deadlift", "name": "Sumo Deadlift", "group": "Hip hinge & glutes", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Sumo DL"], "perSide": false, "motionFamily": "hinge"},
+    {"id": "t-bar-row", "name": "T-Bar Row", "group": "Back", "equipment": "Landmine", "trackingMode": "loaded_reps", "aliases": ["T bar row"], "perSide": false, "motionFamily": "row"},
+    {"id": "tibialis-bar-raise", "name": "Tibialis Bar Raise", "group": "Calves & ankles", "equipment": "Specialty bar", "trackingMode": "loaded_reps", "aliases": ["Tib bar raise"], "perSide": false},
+    {"id": "trap-bar-carry", "name": "Trap Bar Carry", "group": "Carries & sled", "equipment": "Specialty bar", "trackingMode": "carry", "aliases": ["Hex bar carry"], "perSide": false},
+    {"id": "trap-bar-deadlift", "name": "Trap Bar Deadlift", "group": "Hip hinge & glutes", "equipment": "Specialty bar", "trackingMode": "loaded_reps", "aliases": ["Hex bar deadlift"], "perSide": false, "motionFamily": "hinge"},
+    {"id": "triceps-pushdown", "name": "Triceps Pushdown", "group": "Triceps", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Triceps pressdown", "Cable pushdown"], "perSide": false, "motionFamily": "triceps"},
+    {"id": "underhand-lat-pulldown", "name": "Underhand Lat Pulldown", "group": "Back", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Reverse grip pulldown"], "perSide": false, "motionFamily": "pull"},
+    {"id": "v-squat", "name": "V-Squat", "group": "Squat & lunge", "equipment": "Plate-loaded machine", "trackingMode": "loaded_reps", "aliases": ["V squat machine"], "perSide": false},
+    {"id": "v-up", "name": "V-Up", "group": "Core", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["V sit up"], "perSide": false},
+    {"id": "walking-lunge", "name": "Walking Lunge", "group": "Squat & lunge", "equipment": "Dumbbell", "trackingMode": "loaded_reps", "aliases": [], "perSide": true, "motionFamily": "squat"},
+    {"id": "wall-handstand-push-up", "name": "Wall Handstand Push-Up", "group": "Shoulders", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Wall HSPU", "Handstand pushup"], "perSide": false},
+    {"id": "wall-sit", "name": "Wall Sit", "group": "Isometrics", "equipment": "Bodyweight", "trackingMode": "timed_hold", "aliases": ["Wall squat hold"], "perSide": false},
+    {"id": "wall-tibialis-raise", "name": "Wall Tibialis Raise", "group": "Calves & ankles", "equipment": "Bodyweight", "trackingMode": "bodyweight_reps", "aliases": ["Wall toe raise"], "perSide": false},
+    {"id": "weighted-chin-up", "name": "Weighted Chin-Up", "group": "Back", "equipment": "Plate / vest", "trackingMode": "loaded_reps", "aliases": ["Weighted chinup"], "perSide": false},
+    {"id": "weighted-decline-sit-up", "name": "Weighted Decline Sit-Up", "group": "Core", "equipment": "Plate / vest", "trackingMode": "loaded_reps", "aliases": ["Weighted situp"], "perSide": false},
+    {"id": "weighted-dip", "name": "Weighted Dip", "group": "Triceps", "equipment": "Plate / vest", "trackingMode": "loaded_reps", "aliases": ["Weighted parallel bar dip"], "perSide": false},
+    {"id": "weighted-pull-up", "name": "Weighted Pull-Up", "group": "Back", "equipment": "Plate / vest", "trackingMode": "loaded_reps", "aliases": ["Weighted pullup"], "perSide": false},
+    {"id": "weighted-push-up", "name": "Weighted Push-Up", "group": "Chest", "equipment": "Plate / vest", "trackingMode": "loaded_reps", "aliases": [], "perSide": false},
+    {"id": "wide-grip-cable-row", "name": "Wide-Grip Cable Row", "group": "Back", "equipment": "Cable", "trackingMode": "loaded_reps", "aliases": ["Wide seated row"], "perSide": false, "motionFamily": "row"},
+    {"id": "z-press", "name": "Z Press", "group": "Shoulders", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": ["Seated floor overhead press"], "perSide": false, "motionFamily": "press"},
+    {"id": "zercher-squat", "name": "Zercher Squat", "group": "Squat & lunge", "equipment": "Barbell", "trackingMode": "loaded_reps", "aliases": [], "perSide": false, "motionFamily": "squat"}
+  ],
+  "workouts": [
+    {
+      "id": "first-full-body-lift",
+      "name": "First full-body lift",
+      "description": "A first visit using dumbbells, cables and a bench.",
+      "steps": [
+        {"movementID": "goblet-squat", "sets": 2, "target": "8 reps"},
+        {"movementID": "dumbbell-bench-press", "sets": 2, "target": "8 reps"},
+        {"movementID": "cable-row", "sets": 2, "target": "10 reps"},
+        {"movementID": "dead-bug", "sets": 2, "target": "6 reps per side"}
+      ]
+    },
+    {
+      "id": "full-body-barbell-a",
+      "name": "Full-body barbell A",
+      "description": "Squat and bench, then finish with a row and a trunk hold.",
+      "steps": [
+        {"movementID": "back-squat", "sets": 3, "target": "5 reps"},
+        {"movementID": "barbell-bench-press", "sets": 3, "target": "5 reps"},
+        {"movementID": "barbell-row", "sets": 3, "target": "8 reps"},
+        {"movementID": "plank", "sets": 2, "target": "30 seconds"}
+      ]
+    },
+    {
+      "id": "full-body-barbell-b",
+      "name": "Full-body barbell B",
+      "description": "A deadlift-led session with overhead pressing and a single-leg accessory.",
+      "steps": [
+        {"movementID": "conventional-deadlift", "sets": 3, "target": "4 reps"},
+        {"movementID": "overhead-press", "sets": 3, "target": "6 reps"},
+        {"movementID": "barbell-split-squat", "sets": 2, "target": "8 reps per side"},
+        {"movementID": "chin-up", "sets": 2, "target": "5–8 reps"}
+      ]
+    },
+    {
+      "id": "full-body-machines",
+      "name": "Full-body machines",
+      "description": "A full session with supported movements and weight stacks.",
+      "steps": [
+        {"movementID": "leg-press", "sets": 3, "target": "10 reps"},
+        {"movementID": "machine-chest-press", "sets": 3, "target": "10 reps"},
+        {"movementID": "neutral-grip-lat-pulldown", "sets": 3, "target": "10 reps"},
+        {"movementID": "seated-leg-curl", "sets": 2, "target": "12 reps"},
+        {"movementID": "machine-crunch", "sets": 2, "target": "12 reps"}
+      ]
+    },
+    {
+      "id": "dumbbell-upper",
+      "name": "Dumbbell upper",
+      "description": "A bench and a pair of dumbbells cover presses, rows and arm work.",
+      "steps": [
+        {"movementID": "dumbbell-bench-press", "sets": 3, "target": "8–10 reps"},
+        {"movementID": "one-arm-db-row", "sets": 3, "target": "10 reps per side"},
+        {"movementID": "seated-db-press", "sets": 2, "target": "8–10 reps"},
+        {"movementID": "hammer-curl", "sets": 2, "target": "10–12 reps"},
+        {"movementID": "db-skullcrusher", "sets": 2, "target": "10–12 reps"}
+      ]
+    },
+    {
+      "id": "dumbbell-lower",
+      "name": "Dumbbell lower",
+      "description": "Hinge, squat and train each leg separately with dumbbells.",
+      "steps": [
+        {"movementID": "db-romanian-deadlift", "sets": 3, "target": "8 reps"},
+        {"movementID": "goblet-squat", "sets": 3, "target": "10 reps"},
+        {"movementID": "bulgarian-split-squat", "sets": 2, "target": "8 reps per side"},
+        {"movementID": "db-calf-raise", "sets": 3, "target": "12 reps"}
+      ]
+    },
+    {
+      "id": "push-day",
+      "name": "Push day",
+      "description": "Horizontal and overhead presses followed by chest, shoulder and triceps accessories.",
+      "steps": [
+        {"movementID": "barbell-bench-press", "sets": 3, "target": "6–8 reps"},
+        {"movementID": "incline-db-press", "sets": 3, "target": "8–10 reps"},
+        {"movementID": "machine-shoulder-press", "sets": 2, "target": "10 reps"},
+        {"movementID": "cable-fly", "sets": 2, "target": "12 reps"},
+        {"movementID": "cable-lateral-raise", "sets": 2, "target": "12 reps per side"},
+        {"movementID": "rope-pushdown", "sets": 2, "target": "12 reps"}
+      ]
+    },
+    {
+      "id": "pull-day",
+      "name": "Pull day",
+      "description": "Vertical pulls, horizontal rows and curls.",
+      "steps": [
+        {"movementID": "pull-up", "sets": 3, "target": "5–8 reps"},
+        {"movementID": "chest-supported-db-row", "sets": 3, "target": "8–10 reps"},
+        {"movementID": "cable-row", "sets": 2, "target": "10–12 reps"},
+        {"movementID": "face-pull", "sets": 2, "target": "12 reps"},
+        {"movementID": "incline-db-curl", "sets": 2, "target": "10–12 reps"}
+      ]
+    },
+    {
+      "id": "leg-day",
+      "name": "Leg day",
+      "description": "A squat anchor with hamstring, quadriceps and calf accessories.",
+      "steps": [
+        {"movementID": "back-squat", "sets": 3, "target": "6–8 reps"},
+        {"movementID": "romanian-deadlift", "sets": 3, "target": "8 reps"},
+        {"movementID": "leg-extension", "sets": 2, "target": "12 reps"},
+        {"movementID": "seated-leg-curl", "sets": 2, "target": "12 reps"},
+        {"movementID": "standing-calf-raise", "sets": 3, "target": "12 reps"}
+      ]
+    },
+    {
+      "id": "upper-strength",
+      "name": "Upper strength",
+      "description": "Pressing and pulling with a lower-rep bench anchor.",
+      "steps": [
+        {"movementID": "barbell-bench-press", "sets": 4, "target": "4 reps"},
+        {"movementID": "pendlay-row", "sets": 3, "target": "6 reps"},
+        {"movementID": "overhead-press", "sets": 3, "target": "5 reps"},
+        {"movementID": "chin-up", "sets": 3, "target": "5 reps"}
+      ]
+    },
+    {
+      "id": "lower-strength",
+      "name": "Lower strength",
+      "description": "Two barbell lifts, then supported single-joint work.",
+      "steps": [
+        {"movementID": "front-squat", "sets": 3, "target": "4 reps"},
+        {"movementID": "conventional-deadlift", "sets": 3, "target": "3 reps"},
+        {"movementID": "lying-leg-curl", "sets": 3, "target": "8 reps"},
+        {"movementID": "seated-calf-raise", "sets": 2, "target": "10 reps"}
+      ]
+    },
+    {
+      "id": "bench-practice",
+      "name": "Bench practice",
+      "description": "Pause on the chest with a repeatable setup. Finish with upper-back and triceps work.",
+      "steps": [
+        {"movementID": "paused-bench-press", "sets": 4, "target": "3 reps"},
+        {"movementID": "close-grip-bench-press", "sets": 2, "target": "6 reps"},
+        {"movementID": "chest-supported-row", "sets": 3, "target": "8 reps"},
+        {"movementID": "rope-pushdown", "sets": 2, "target": "10 reps"}
+      ]
+    },
+    {
+      "id": "squat-practice",
+      "name": "Squat practice",
+      "description": "Lower-rep squats followed by paused reps and a trunk hold.",
+      "steps": [
+        {"movementID": "back-squat", "sets": 3, "target": "4 reps"},
+        {"movementID": "pause-squat", "sets": 2, "target": "3 reps"},
+        {"movementID": "single-leg-seated-curl", "sets": 2, "target": "10 reps per side"},
+        {"movementID": "plank", "sets": 2, "target": "30 seconds"}
+      ]
+    },
+    {
+      "id": "deadlift-practice",
+      "name": "Deadlift practice",
+      "description": "Practice your start from the floor, then use lighter paused work.",
+      "steps": [
+        {"movementID": "conventional-deadlift", "sets": 3, "target": "3 reps"},
+        {"movementID": "pause-deadlift", "sets": 2, "target": "3 reps"},
+        {"movementID": "barbell-row", "sets": 2, "target": "8 reps"},
+        {"movementID": "dead-bug", "sets": 2, "target": "6 reps per side"}
+      ]
+    },
+    {
+      "id": "bodyweight-basics",
+      "name": "Bodyweight basics",
+      "description": "An equipment-free session using a controlled range you can repeat.",
+      "steps": [
+        {"movementID": "bodyweight-squat", "sets": 3, "target": "12 reps"},
+        {"movementID": "push-up", "sets": 3, "target": "8 reps"},
+        {"movementID": "reverse-lunge", "sets": 2, "target": "8 reps per side"},
+        {"movementID": "glute-bridge", "sets": 2, "target": "12 reps"},
+        {"movementID": "plank", "sets": 2, "target": "30 seconds"}
+      ]
+    },
+    {
+      "id": "calisthenics-pull-push",
+      "name": "Calisthenics pull & push",
+      "description": "Use a pull-up bar, parallel bars and a low bar for rows.",
+      "steps": [
+        {"movementID": "pull-up", "sets": 3, "target": "5 reps"},
+        {"movementID": "parallel-bar-dip", "sets": 3, "target": "6 reps"},
+        {"movementID": "inverted-row", "sets": 3, "target": "8 reps"},
+        {"movementID": "pike-push-up", "sets": 2, "target": "8 reps"},
+        {"movementID": "hanging-knee-raise", "sets": 2, "target": "8 reps"}
+      ]
+    },
+    {
+      "id": "rings-session",
+      "name": "Rings session",
+      "description": "Suspended rows and presses, followed by a timed support.",
+      "steps": [
+        {"movementID": "ring-row", "sets": 3, "target": "8 reps"},
+        {"movementID": "ring-push-up", "sets": 3, "target": "8 reps"},
+        {"movementID": "ring-support-hold", "sets": 3, "target": "15 seconds"},
+        {"movementID": "hollow-body-hold", "sets": 2, "target": "20 seconds"}
+      ]
+    },
+    {
+      "id": "assisted-calisthenics",
+      "name": "Assisted calisthenics",
+      "description": "Choose the counterweight that suits each pulling and pressing set.",
+      "steps": [
+        {"movementID": "assisted-pull-up", "sets": 3, "target": "6–8 reps"},
+        {"movementID": "assisted-dip", "sets": 3, "target": "6–8 reps"},
+        {"movementID": "incline-push-up", "sets": 2, "target": "10 reps"},
+        {"movementID": "dead-hang", "sets": 2, "target": "20 seconds"}
+      ]
+    },
+    {
+      "id": "cable-station-upper",
+      "name": "Cable station upper",
+      "description": "Stay at a cable station and change the pulley height between movements.",
+      "steps": [
+        {"movementID": "single-arm-cable-chest-press", "sets": 3, "target": "10 reps per side"},
+        {"movementID": "single-arm-cable-row", "sets": 3, "target": "10 reps per side"},
+        {"movementID": "cable-lateral-raise", "sets": 2, "target": "12 reps per side"},
+        {"movementID": "rope-hammer-curl", "sets": 2, "target": "10 reps"},
+        {"movementID": "rope-pushdown", "sets": 2, "target": "10 reps"}
+      ]
+    },
+    {
+      "id": "arms-delts",
+      "name": "Arms & delts",
+      "description": "Curl and extend at the elbow, then finish with lateral and rear-delt raises.",
+      "steps": [
+        {"movementID": "ez-bar-curl", "sets": 3, "target": "8–10 reps"},
+        {"movementID": "overhead-cable-triceps-extension", "sets": 3, "target": "10 reps"},
+        {"movementID": "hammer-curl", "sets": 2, "target": "12 reps"},
+        {"movementID": "straight-bar-pushdown", "sets": 2, "target": "12 reps"},
+        {"movementID": "lateral-raise", "sets": 2, "target": "12 reps"},
+        {"movementID": "rear-delt-fly", "sets": 2, "target": "12 reps"}
+      ]
+    },
+    {
+      "id": "posterior-chain",
+      "name": "Posterior chain",
+      "description": "Train hip extension and knee flexion with three different setups.",
+      "steps": [
+        {"movementID": "romanian-deadlift", "sets": 3, "target": "6–8 reps"},
+        {"movementID": "barbell-hip-thrust", "sets": 3, "target": "8–10 reps"},
+        {"movementID": "seated-leg-curl", "sets": 3, "target": "10–12 reps"},
+        {"movementID": "45-degree-back-extension", "sets": 2, "target": "10 reps"}
+      ]
+    },
+    {
+      "id": "quad-focused-lower",
+      "name": "Quad-focused lower",
+      "description": "Pair a supported squat with unilateral and knee-extension work.",
+      "steps": [
+        {"movementID": "hack-squat", "sets": 3, "target": "8 reps"},
+        {"movementID": "single-leg-press", "sets": 2, "target": "10 reps per side"},
+        {"movementID": "leg-extension", "sets": 2, "target": "12 reps"},
+        {"movementID": "leg-press-calf-raise", "sets": 2, "target": "12 reps"}
+      ]
+    },
+    {
+      "id": "runner-single-leg-strength",
+      "name": "Runner single-leg strength",
+      "description": "Step-ups, hinges and calf work complement road or trail running.",
+      "steps": [
+        {"movementID": "step-up", "sets": 3, "target": "8 reps per side"},
+        {"movementID": "single-leg-db-romanian-deadlift", "sets": 2, "target": "8 reps per side"},
+        {"movementID": "seated-calf-raise", "sets": 3, "target": "10 reps"},
+        {"movementID": "wall-tibialis-raise", "sets": 2, "target": "12 reps"},
+        {"movementID": "side-plank", "sets": 2, "target": "25 seconds per side"}
+      ]
+    },
+    {
+      "id": "trail-descent-accessories",
+      "name": "Trail descent accessories",
+      "description": "Emphasize controlled lowering on the step-down and split squat.",
+      "steps": [
+        {"movementID": "step-down", "sets": 2, "target": "8 reps per side"},
+        {"movementID": "front-foot-elevated-split-squat", "sets": 2, "target": "8 reps per side"},
+        {"movementID": "single-leg-glute-bridge", "sets": 2, "target": "10 reps per side"},
+        {"movementID": "single-leg-calf-raise", "sets": 2, "target": "10 reps per side"},
+        {"movementID": "bird-dog", "sets": 2, "target": "6 reps per side"}
+      ]
+    },
+    {
+      "id": "kettlebell-strength",
+      "name": "Kettlebell strength",
+      "description": "A deadlift, double-bell front squat, unilateral press and loaded walk.",
+      "steps": [
+        {"movementID": "kettlebell-deadlift", "sets": 3, "target": "8 reps"},
+        {"movementID": "double-kettlebell-front-squat", "sets": 3, "target": "6 reps"},
+        {"movementID": "single-arm-kb-press", "sets": 2, "target": "6 reps per side"},
+        {"movementID": "suitcase-carry", "sets": 3, "target": "25 m per side"}
+      ]
+    },
+    {
+      "id": "sled-carry",
+      "name": "Sled & carry",
+      "description": "Log the distance and load for each pass on a clear lane.",
+      "steps": [
+        {"movementID": "sled-push", "sets": 3, "target": "20 m"},
+        {"movementID": "backward-sled-drag", "sets": 3, "target": "20 m"},
+        {"movementID": "farmer-carry", "sets": 3, "target": "30 m"},
+        {"movementID": "suitcase-carry", "sets": 2, "target": "20 m per side"}
+      ]
+    },
+    {
+      "id": "core-grip",
+      "name": "Core & grip",
+      "description": "Alternate a loaded carry, anti-rotation work and timed holds.",
+      "steps": [
+        {"movementID": "farmer-carry", "sets": 3, "target": "25 m"},
+        {"movementID": "pallof-press", "sets": 2, "target": "8 reps per side"},
+        {"movementID": "side-plank", "sets": 2, "target": "25 seconds per side"},
+        {"movementID": "dead-hang", "sets": 2, "target": "20 seconds"}
+      ]
+    },
+    {
+      "id": "one-bench-express",
+      "name": "One-bench express",
+      "description": "A three-movement option when time and equipment are limited.",
+      "steps": [
+        {"movementID": "db-floor-press", "sets": 2, "target": "8 reps"},
+        {"movementID": "one-arm-db-row", "sets": 2, "target": "10 reps per side"},
+        {"movementID": "goblet-squat", "sets": 2, "target": "10 reps"}
+      ]
+    },
+    {
+      "id": "hotel-room-session",
+      "name": "Hotel room session",
+      "description": "An equipment-free session that fits in a small space.",
+      "steps": [
+        {"movementID": "bodyweight-split-squat", "sets": 2, "target": "10 reps per side"},
+        {"movementID": "push-up", "sets": 2, "target": "8 reps"},
+        {"movementID": "prone-w-raise", "sets": 2, "target": "12 reps"},
+        {"movementID": "single-leg-glute-bridge", "sets": 2, "target": "10 reps per side"},
+        {"movementID": "dead-bug", "sets": 2, "target": "8 reps per side"}
+      ]
+    },
+    {
+      "id": "lower-body-isometrics",
+      "name": "Lower body isometrics",
+      "description": "Record seconds for each hold, including the left and right sides.",
+      "steps": [
+        {"movementID": "wall-sit", "sets": 3, "target": "30 seconds"},
+        {"movementID": "split-squat-hold", "sets": 2, "target": "20 seconds per side"},
+        {"movementID": "copenhagen-plank", "sets": 2, "target": "15 seconds per side"},
+        {"movementID": "hollow-body-hold", "sets": 2, "target": "20 seconds"}
+      ]
+    }
+  ]
+}

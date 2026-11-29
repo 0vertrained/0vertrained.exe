@@ -30,13 +30,14 @@ import { MoveDaySheet } from "./MoveDay";
 
 // The block brings the planner and the decision engine with it, so it loads
 // when it is opened.
+const FreeLiftLibrary = lazy(() => import("./watch/FreeLiftLibrary"));
 const ClimbHub = lazy(() => import("./climb/ClimbHub"));
 const RaceRehearsal = lazy(() => import("./rehearsal/RaceRehearsal").then(module => ({ default: module.RaceRehearsal })));
 const BlockScreen = lazy(() => import("./BlockScreen").then((module) => ({ default: module.BlockScreen })));
 // History is Progress's; it loads when it is opened here too.
 const ProgressHistory = lazy(() => import("./ProgressHistory").then((module) => ({ default: module.ProgressHistory })));
 
-const TITLES = { climb: "Race the Climb", rehearsal: "Race rehearsal", program: "Program", edit: "Edit the week", build: "Build a program", race: "Race plan", block: "Block", history: "History" };
+const TITLES = { freeLift: "Free lifting library", climb: "Race the Climb", rehearsal: "Race rehearsal", program: "Program", edit: "Edit the week", build: "Build a program", race: "Race plan", block: "Block", history: "History" };
 const PARENT = { edit: "Program", build: "Program" };
 const loading = (what) => <div className="shell"><div className="main"><p className="t-s c2" role="status">Loading {what}…</p></div></div>;
 
@@ -145,6 +146,9 @@ export function TrainTab({ owner, initialHealthRun, onSaveClimbAttempt, onSaveRe
     );
   }
 
+  if (view === "freeLift") {
+    return <Suspense fallback={loading("the free lifting library")}><FreeLiftLibrary /></Suspense>;
+  }
   if (view === "program") {
     return <ProgramHome owner={owner} program={program} liveProgram={liveProgram} todayKey={todayKey} onOpenBlock={() => setView("block")} onSaveProgram={onSaveProgram} onBuild={() => setView("build")} onEdit={(day = null) => { setEditDay(day); setView("edit"); }} />;
   }
@@ -265,6 +269,7 @@ export function TrainTab({ owner, initialHealthRun, onSaveClimbAttempt, onSaveRe
           <h2 id="train-plan" className="t-h">The plan</h2>
           <ul className="rows">
             <li><LinkRow label="Program" sub={planSummary.hasProgram ? planSummary.line : "No program yet. Build one or pick a preset."} onClick={() => setView("program")} /></li>
+            <li><LinkRow label="Free lifting library" sub="Browse workouts and movements for Apple Watch" onClick={() => setView("freeLift")} /></li>
             <li><LinkRow label="Block" sub={hybridWeek ? `Road & Trail Hybrid · ${hybridWeekLabel(hybridWeek)}` : "Where this week sits in the block"} onClick={() => setView("block")} /></li>
             <li><LinkRow label="Race the Climb" sub="Rehearse a climb indoors against a ghost or pacer" onClick={() => { setHistoryRun(null); setView("climb"); }} /></li>
             <li><LinkRow label="Race rehearsal" sub={program?.__rehearsal?.name || "Draw a course and practice your splits and aid stops"} onClick={() => setView("rehearsal")} /></li>

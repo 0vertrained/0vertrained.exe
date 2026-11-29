@@ -9,6 +9,7 @@ struct LiftJournal: Codable {
         var exercise: ExerciseKey?
         var mirrorRevision: String?
         var healthStartedAt: Date?
+        var free: FreeLiftSession?
 
         func matchesHealth(start: Date?, owner: String?, taggedOwner: String?, workoutID: String?) -> Bool {
             guard plan.owner == nil || plan.owner == owner, taggedOwner == nil || taggedOwner == owner else { return false }
@@ -33,6 +34,25 @@ struct LiftJournal: Codable {
     var rest: Rest?
     var pending: [PendingSet] = []
     var outbox: [String] = []
+    var freeLastSets: [String: FreeLiftSet]?
+    /// Phone plans may echo a set while the newer undo is still in flight.
+    var freeUndoneDates: [String: [String]]?
+
+    func lastFreeValues(_ id: String, hints: WatchPlan?) -> [String: Double] {
+        if let current = active?.free?.sets.last(where: { $0.movementID == id }) { return current.values }
+        let previous = freeLastSets?[id]
+        if let remote = hints?.freeLiftLastValues?[id], let at = hints?.freeLiftLastAt?[id],
+           freeUndoneDates?[id]?.contains(at) != true, previous == nil || at > (previous?.at ?? "") {
+            return remote
+        }
+        return previous?.values ?? [:]
+    }
+
+    mutating func markFreeUndone(_ set: FreeLiftSet) {
+        var dates = freeUndoneDates ?? [:]
+        dates[set.movementID] = Array(((dates[set.movementID] ?? []) + [set.at]).suffix(FreeLiftSession.limit))
+        freeUndoneDates = dates
+    }
 
     mutating func begin(_ plan: WatchPlan, at now: Date) {
         guard active == nil else { return }
@@ -50,10 +70,31 @@ struct LiftJournal: Codable {
     }
 
     mutating func close(at now: Date) {
-        lastFinish = active
-        finishedAt = now
+        if let free = active?.free {
+            for set in free.sets {
+                if freeLastSets == nil { freeLastSets = [:] }
+                if let previous = freeLastSets?[set.movementID], previous.at > set.at { continue }
+                freeLastSets?[set.movementID] = set
+            }
+        } else {
+            lastFinish = active
+            finishedAt = now
+        }
         active = nil
         rest = nil
+    }
+
+    /// Each free-lifting message supersedes earlier snapshots of this workout.
+    /// Preserve transfers currently awaiting a receipt, including their IDs.
+    mutating func queueFree(_ snapshot: FreeLiftSnapshot, inFlight: Set<String>) {
+        guard let data = try? JSONEncoder().encode(snapshot), let raw = String(data: data, encoding: .utf8) else { return }
+        outbox.removeAll { event in
+            guard let body = try? JSONSerialization.jsonObject(with: Data(event.utf8)) as? [String: Any],
+                  body["type"] as? String == "freeLift", body["workoutID"] as? String == snapshot.workoutID,
+                  let id = body["id"] as? String else { return false }
+            return !inFlight.contains(id)
+        }
+        outbox.append(raw)
     }
 
     /// Persist the result and clear the pinned course together. A replay cannot
