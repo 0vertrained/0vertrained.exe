@@ -1,6 +1,7 @@
 import { supabase } from "./supabaseClient";
 import { clearCache } from "./appDataCache";
 import { clearPendingSaves } from "./pendingSavesStore";
+import { clearWorkoutFunnel } from "./workoutFunnel";
 import { clearRecoveryDashboardCache } from "./recoveryDashboardSessionCache";
 import { clearWearableSnapshot } from "./wearableSnapshotCache";
 import { getAlertHistoryKey } from "./oura/alerts";
@@ -50,6 +51,7 @@ async function eraseOwnerData(owner) {
   try {
     clearCache(owner);
     clearPendingSaves(owner);
+    clearWorkoutFunnel(owner);
     clearRecoveryDashboardCache(owner);
     clearWearableSnapshot(owner);
     localStorage.removeItem(getAlertHistoryKey(owner));

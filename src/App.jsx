@@ -15,7 +15,11 @@ import { recoveryVerdictFromLoad } from "./sharedCall";
 import { shiftDate } from "./coachWindows";
 import { changeHybridRacePlan } from "./hybridRaceAlignment";
 import { liveTrainingWeek, snapshotOnTrainingWrite } from "./customTrainingDay";
-import { detectDayZero } from "./dayZero";
+import { detectDayZero, isOnboarded } from "./dayZero";
+import { hasActualWorkout, withWorkoutReceipt } from "./workoutActivation";
+import { markWorkoutFunnel, flushWorkoutFunnel } from "./workoutFunnel";
+import { WorkoutChoices, WorkoutWelcome } from "./firstWorkout/WorkoutWelcome";
+import { weightUnit } from "./weightUnits";
 import { readOAuthReturn, cleanOAuthReturnUrl } from "./oauthReturn";
 import { logFunnelEvent } from "./funnel";
 import { logOut, ensureProfileExists } from "./auth";
@@ -24,7 +28,7 @@ import { CommandPalette } from "./ui/CommandPalette";
 import { supabase } from "./supabaseClient";
 import { PASTE_LIMIT_BYTES, createTrainingBackup, readTrainingBackup } from "./trainingBackup";
 import { hydrateEntryDays, entryStatsCsv } from "./entryBackup";
-import { backupSession, loadAllEntriesChecked, loadRecentEntries, loadOlderEntries, entriesWindowCutoff, saveEntry, restoreTrainingBackup, loadProgramChecked, saveProgram, loadSettingsChecked, saveSettings, patchSettings, DEFAULT_SETTINGS, setCachedUserId, clearCachedUserId } from "./data";
+import { backupSession, loadAllEntriesChecked, loadRecentEntries, loadOlderEntries, loadEntryForLog, entriesWindowCutoff, saveEntry, restoreTrainingBackup, loadProgramChecked, saveProgram, loadSettingsChecked, saveSettings, patchSettings, DEFAULT_SETTINGS, setCachedUserId, clearCachedUserId } from "./data";
 import { readCache, writeCache, clearCache, getCacheStatus } from "./appDataCache";
 import { offlineSessionOwner } from "./offlineSession";
 import { createEntrySaveQueue } from "./entrySaveQueue";
@@ -45,7 +49,7 @@ import { isCoachEnabled } from "./coachEnabled";
 import { DEMO_USER, DEMO_SETTINGS, buildDemoEntries, buildDemoOuraData, getDemoWhoopData, isDemoMode } from "./demoData";
 import { Header } from "./AppHeader";
 import { BottomNav, QuickActionSheet, QUICK_ACTIONS, COACH_ACTION, TABS_ORDER } from "./AppBottomNav";
-import { Flow, Icon, Toast, TopBar } from "./ui/ledger";
+import { Flow, Icon, Sheet, Toast, TopBar } from "./ui/ledger";
 import { NavMain } from "./ui/navTransition";
 import { cancelRestAlert, hideRestTimer, nativePlugin, setUiHaptics } from "./native";
 import { useAppIntegrationSync } from "./integrations/useAppIntegrationSync";
@@ -82,6 +86,7 @@ const TrainTab = lazy(() => import("./TrainTab").then(m => ({ default: m.TrainTa
 const RecoveryDashboard = lazy(() => import("./RecoveryDashboard").then(m => ({ default: m.RecoveryDashboard })));
 const SettingsScreen = lazy(() => import("./SettingsScreen").then(m => ({ default: m.SettingsScreen })));
 const Tutorial = lazy(() => import("./Tutorial").then(m => ({ default: m.Tutorial })));
+const FirstWorkoutLogger = lazy(() => import("./firstWorkout/FirstWorkoutLogger"));
 const DayZeroSpecimen = lazy(() => import("./DayZeroSpecimen").then(m => ({ default: m.DayZeroSpecimen })));
 const Coach = lazy(() => import("./Coach").then(m => ({ default: m.Coach })));
 
@@ -142,6 +147,7 @@ function AppInner({ onThemeChange }) {
   };
   const [data, renderData] = useState({});
   const currentEntries = useRef({});
+  const olderHistoryOwner = useRef(null);
   // Phone and Watch can produce several edits in the same render. Apply each
   // against the latest snapshot and finish local persistence inside the event.
   const setData = useCallback((value) => {
@@ -168,6 +174,8 @@ function AppInner({ onThemeChange }) {
   const settingsRef = useRef(settings);
   useEffect(() => { settingsRef.current = settings; }, [settings]);
   const [showTutorial, setShowTutorial] = useState(false);
+  const [quickWorkout, setQuickWorkout] = useState(null);
+  const [exploringOwner, setExploringOwner] = useState(null);
   // Null, or why this account can't be shown: "unreachable" (the
   // settings read failed and nothing is cached on this device), "missing" (no
   // profile row) or "cap" (no profile row, and signup is at its user limit).
@@ -204,20 +212,6 @@ function AppInner({ onThemeChange }) {
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY); // broadsheet shell tier
   // ⌘K palette: the FAB's quick actions, desktop-native.
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const handleQuickAction = (key) => {
-    setSheetOpen(false);
-    setPaletteOpen(false);
-    if (key === "coach") { setCoachOpen(true); return; }
-    setOverlay(null);
-    setSelectedDay(null);
-    if (key === "meal") navigateTo("Fuel");
-    else if (key === "checkin") openCheckin();
-    else {
-      // Workouts and runs are logged on Today.
-      navigateTo("Today");
-      setTodayIntent({ kind: key === "run" ? "run" : "workout", nonce: Date.now() });
-    }
-  };
   // The check-in sits at the top of Today, so land there at the top.
   const openCheckin = () => {
     setLogDate(null);
@@ -263,6 +257,41 @@ function AppInner({ onThemeChange }) {
   }, [accountOwner, offlineIdentity]);
   const localAccountReady = accountReady && !demoMode && Boolean(accountOwner) && loadedOwner === accountOwner;
   const integrationAccountReady = localAccountReady && !offlineIdentity;
+  const hasWorkoutHistory = useMemo(() => Object.values(data).some(hasActualWorkout), [data]);
+  useEffect(() => {
+    if (!integrationAccountReady) return;
+    const flush = () => { void flushWorkoutFunnel(accountOwner); };
+    flush();
+    window.addEventListener("online", flush);
+    window.addEventListener(APP_FOREGROUND_EVENT, flush);
+    return () => {
+      window.removeEventListener("online", flush);
+      window.removeEventListener(APP_FOREGROUND_EVENT, flush);
+    };
+  }, [accountOwner, integrationAccountReady]);
+  const openQuickWorkout = kind => {
+    if (!localAccountReady) return;
+    if (!hasWorkoutHistory && kind !== "choose") markWorkoutFunnel(accountOwner, "started");
+    setQuickWorkout({ owner: accountOwner, kind });
+  };
+  const handleQuickAction = (key) => {
+    setSheetOpen(false);
+    setPaletteOpen(false);
+    if (key === "coach") { setCoachOpen(true); return; }
+    setOverlay(null);
+    setSelectedDay(null);
+    if (key === "meal") navigateTo("Fuel");
+    else if (key === "checkin") openCheckin();
+    else {
+      // Workouts and runs are logged on Today.
+      navigateTo("Today");
+      if (localAccountReady && (!hasWorkoutHistory || !isOnboarded(settings))) {
+        openQuickWorkout(key === "run" ? "cardio" : "lift");
+      } else {
+        setTodayIntent({ kind: key === "run" ? "run" : "workout", nonce: Date.now() });
+      }
+    }
+  };
   const integrationRevision = useAppIntegrationSync({ owner: accountOwner, ready: integrationAccountReady });
   const currentLoad = recoveryLoad?.owner === accountOwner ? recoveryLoad : null;
   const currentDayKey = getTodayKey();
@@ -448,6 +477,7 @@ function AppInner({ onThemeChange }) {
       // any save still waiting on its debounce timer.
       setSettings(DEFAULT_SETTINGS); setMyUsername(null); entryQueue.open(null);
       setShowTutorial(false); setAccountUnavailable(null);
+      setQuickWorkout(null); setExploringOwner(null); setTodayIntent(null);
       // Any way of being signed out (Log out, or another tab), not just Log out:
       // close what was open (the export screen holds the last account's whole
       // history) and start the next sign-in on Today.
@@ -476,6 +506,8 @@ function AppInner({ onThemeChange }) {
     // (whole-day payloads; last local edit wins — single-account beta). The
     // flush effect below retries each one once the load settles.
     const storedPending = entryQueue.open(user.id);
+    olderHistoryOwner.current = null;
+    setShowTutorial(false);
 
     // A cache without settings can't stand in for the account (the
     // paint would run on defaults with Profile and Settings open), so it gets
@@ -490,8 +522,6 @@ function AppInner({ onThemeChange }) {
       if (cachedData.settings?.theme && cachedData.settings.theme !== themeId) {
         onThemeChange(cachedData.settings.theme);
       }
-      // For now, assume cached data is already onboarded (we only cache after initial load)
-      setShowTutorial(false);
       setLoadedOwner(user.id);
       setLoaded(true);
       setRefreshing(true);
@@ -578,15 +608,6 @@ function AppInner({ onThemeChange }) {
         // cached paint has switched themes, so comparing against it could skip
         // a switch back (setting the theme it already has is a no-op).
         if (userSettings.theme) onThemeChange(userSettings.theme);
-        // Setup opens only when the server says this account hasn't done it.
-        if (!settingsReadFailed) {
-          if (userSettings.onboarded !== true) {
-            setShowTutorial(true);
-          } else {
-            setShowTutorial(false);
-          }
-        }
-
         // Update cache with fresh data
         writeCache(user.id, {
           entries: mergedEntries,
@@ -611,7 +632,7 @@ function AppInner({ onThemeChange }) {
           mergedEntries = { ...chunk, ...mergedEntries };
           const olderDays = hydrateEntryDays(chunk);
           setData((prev) => ({ ...olderDays, ...prev }));
-        }).then((count) => {
+        }, () => { if (!cancelled) olderHistoryOwner.current = user.id; }).then((count) => {
           if (cancelled) return;
           perfMark("boot", "entries-hydrated");
           if (count > 0) {
@@ -725,11 +746,11 @@ function AppInner({ onThemeChange }) {
     };
   }, [entryQueue, showToast]);
 
-  const updateEntryAtDate = (dateKey, path, value) => {
+  const updateEntryAtDate = (dateKey, path, value, source = "manual") => {
     setData(prev => {
       const current = prev[dateKey] || defaultDay();
       const beforeEdit = snapshotOnTrainingWrite({ entry: current, program, data: prev, dateKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, path });
-      const updated = setPath(beforeEdit, path, value);
+      const updated = withWorkoutReceipt(current, setPath(beforeEdit, path, value), { source });
       const next = { ...prev, [dateKey]: updated };
       // Reserve storage for the unsynced edit before refreshing the disposable
       // account cache, especially on devices close to their storage quota.
@@ -743,43 +764,60 @@ function AppInner({ onThemeChange }) {
 
   const updateToday = (path, value) => updateEntryAtDate(todayKey, path, value);
 
+  // Save the complete set or activity as one edit. A second tap, Watch
+  // delivery or another edit within the same render sees the latest day.
+  const commitWorkoutDay = (dateKey, updateDay, storedDay) => {
+    if (!demoMode && (!localAccountReady || entryQueue.isPaused())) return false;
+    const entries = currentEntries.current;
+    const current = entries[dateKey] || storedDay || defaultDay();
+    const nextDay = updateDay(current);
+    if (!nextDay) return false;
+    if (nextDay === current) return true;
+    const updated = withWorkoutReceipt(current, nextDay);
+    if (!demoMode && !entryQueue.stage(accountOwner, { [dateKey]: updated }, { requireDurable: true })) return false;
+    const next = { ...entries, [dateKey]: updated };
+    setData(next);
+    if (!demoMode) writeCache(accountOwner, { entries: next, program, settings, myUsername });
+    return true;
+  };
+  const saveQuickWorkout = async (dateKey, updateDay) => {
+    if (!localAccountReady || !validCourseDate(dateKey) || dateKey > getTodayKey()) return false;
+    let storedDay;
+    if (dateKey < entriesWindowCutoff(180) && !currentEntries.current[dateKey] && olderHistoryOwner.current !== accountOwner) {
+      if (!navigator.onLine) throw Error("Reconnect to check this older date for existing workouts. Your details are still here.");
+      const session = localBackupSession.current;
+      const payload = await loadEntryForLog(accountOwner, dateKey);
+      if (!session || session !== localBackupSession.current || session.owner !== accountOwner) return false;
+      if (payload) storedDay = hydrateEntryDays({ [dateKey]: payload })[dateKey];
+    }
+    return commitWorkoutDay(dateKey, updateDay, storedDay);
+  };
+
   // In the iPhone app: today's lifting to the watch, and the sets logged on
   // the watch into the log. Nothing in a browser.
   const stageWatchDays = days => integrationAccountReady && !entryQueue.isPaused() && entryQueue.stage(accountOwner, days, { requireDurable: true });
+  const stageWatchLifts = days => stageWatchDays(Object.fromEntries(Object.entries(days).map(([date, day]) =>
+    [date, withWorkoutReceipt(currentEntries.current[date], day, { source: "watch" })])));
   const saveRehearsalAttempt = (dateKey, raw) => {
     const attempt = rehearsalAttempt(raw);
     if (!attempt || !validCourseDate(dateKey) || (!demoMode && !integrationAccountReady)) return false;
-    const day = data[dateKey] || defaultDay();
-    if (day.workout?.raceRehearsals?.[attempt.id]) return true;
-    const path = ["workout", "raceRehearsals", attempt.id];
-    if (!demoMode && !stageWatchDays({ [dateKey]: setPath(day, path, attempt) })) return false;
-    updateEntryAtDate(dateKey, path.join("."), attempt);
-    return true;
+    return commitWorkoutDay(dateKey, day => day.workout?.raceRehearsals?.[attempt.id] ? day :
+      setPath(day, ["workout", "raceRehearsals", attempt.id], attempt));
   };
   const saveClimbAttempt = value => {
     if (!demoMode && !integrationAccountReady) return false;
     const { dateKey } = value;
     const owner = demoMode ? "demo" : accountOwner;
-    const day = data[dateKey] || defaultDay();
-    const workout = recordClimb(day.workout, value, owner, program);
-    if (!workout) return false;
-    if (workout === day.workout) return true;
-    if (!demoMode && !stageWatchDays({ [dateKey]: { ...day, workout } })) return false;
-    // Reapply the scoped mutation against the latest state. A Watch edit or
-    // health import for this day may have been queued in the same render.
-    setData(prev => {
-      const current = prev[dateKey] || defaultDay();
-      const updated = { ...current, workout: recordClimb(current.workout, value, owner, program) || current.workout };
-      const next = { ...prev, [dateKey]: updated };
-      scheduleSave(dateKey, updated);
-      if (!demoMode && accountReadyRef.current) writeCache(owner, { entries: next, program, settings, myUsername });
-      return next;
+    return commitWorkoutDay(dateKey, day => {
+      const workout = recordClimb(day.workout, value, owner, program);
+      if (!workout) return null;
+      return workout === day.workout ? day : { ...day, workout };
     });
-    return true;
   };
-  useWatchBridge({ owner: accountOwner, weightUnit: settings?.weightUnit, builderPreferences: settings?.programBuilder, ready: integrationAccountReady, data, program, wearableScore: ouraRecovery, readiness: customReadiness, updateEntryAtDate, stageDays: stageWatchDays });
-  useWatchRuns({ owner: accountOwner, ready: integrationAccountReady, data, program, updateEntryAtDate, showToast, stageDays: stageWatchDays });
-  useHealthDaily({ owner: accountOwner, ready: integrationAccountReady, data, wearables: Boolean(settings?.ouraConnected || settings?.whoopConnected), updateEntryAtDate });
+  useWatchBridge({ owner: accountOwner, weightUnit: settings?.weightUnit, builderPreferences: settings?.programBuilder, ready: integrationAccountReady, data, program, wearableScore: ouraRecovery, readiness: customReadiness, updateEntryAtDate: (date, path, value) => updateEntryAtDate(date, path, value, "watch"), stageDays: stageWatchLifts });
+  const updateImportedEntry = (date, path, value) => updateEntryAtDate(date, path, value, "import");
+  useWatchRuns({ owner: accountOwner, ready: integrationAccountReady, data, program, updateEntryAtDate: updateImportedEntry, showToast, stageDays: stageWatchDays });
+  useHealthDaily({ owner: accountOwner, ready: integrationAccountReady, data, wearables: Boolean(settings?.ouraConnected || settings?.whoopConnected), updateEntryAtDate: updateImportedEntry });
   useWidgetCards({ ready: accountReady && !demoMode && Boolean(user?.id), data, program, wearableScore: ouraRecovery, readiness: customReadiness });
   useHealthWrite({ owner: accountOwner, ready: integrationAccountReady, data });
   useMorningPlan({ owner: demoMode ? null : accountOwner, authReady, ready: integrationAccountReady, program });
@@ -1214,6 +1252,12 @@ function AppInner({ onThemeChange }) {
   // key scans over the entries map); gated on `loaded` at the render sites so
   // specimens never flash during boot. Demo mode counts as real data.
   const dayZero = detectDayZero({ data, settings, ouraConnected, demoMode });
+  const noWorkouts = localAccountReady && !hasWorkoutHistory;
+  const explored = exploringOwner === accountOwner;
+  const showWelcome = noWorkouts && !logDate && !explored;
+  const welcomeOnly = showWelcome && !isOnboarded(settings) && !program?.__climbs?.[todayKey];
+  const openProgramSetup = () => { setQuickWorkout(null); setShowTutorial(true); };
+  const quickKind = localAccountReady && quickWorkout?.owner === accountOwner && quickWorkout.kind;
   // The retry panel's "Try again": run the launch again for this account.
   // Loading state first, so the tabs show their skeletons, not samples built
   // from the defaults, until the account answers.
@@ -1276,9 +1320,9 @@ function AppInner({ onThemeChange }) {
   return (
     <div className={`ot ovt-app-shell${isDesktop ? "" : " has-tabs"}`}>
       <a className="skip" href="#main">Skip to content</a>
-      {showTutorial && (
+      {showTutorial && (demoMode || localAccountReady) && (
         <Suspense fallback={null}>
-          <Tutorial owner={demoMode ? null : user?.id} onComplete={handleTutorialComplete} />
+          <Tutorial owner={demoMode ? null : user?.id} onComplete={handleTutorialComplete} onClose={() => setShowTutorial(false)} />
         </Suspense>
       )}
       <Header title={bar.title} sub={bar.sub} back={bar.back} onBack={bar.onBack} close={bar.close} onClose={bar.onClose} storageRisk={entrySync.storageRisk} saving={saving || entrySync.uploading} demoMode={demoMode} onOpenProfile={overlay === "profile" && !isDesktop ? undefined : openProfile} isOnline={isOnline} pendingSaves={pendingSaves} currentTab={overlay === "profile" ? null : tab} onTabChange={changeTab} onQuickAction={() => setSheetOpen(true)} onOpenPalette={() => setPaletteOpen(true)} tabsOrder={TABS_ORDER} />
@@ -1335,10 +1379,16 @@ function AppInner({ onThemeChange }) {
           <Suspense fallback={<LoadingShell plan={getSkeletonPlan(tab)} />}>
           {accountUnavailable ? <div className="legacy-screen"><AccountUnavailable reason={accountUnavailable} onRetry={retryBoot} /></div> : (<>
           {tab === "Today" && (
-            <div className={loaded && !dayZero.today.isZero ? "tab-screen" : "legacy-screen"}>
-            {loaded && dayZero.today.isZero && !program?.__climbs?.[todayKey]
-              ? <DayZeroSpecimen tab="Today" onAction={() => setShowTutorial(true)} />
-              : <TodayTab owner={demoMode ? "demo" : localAccountReady ? accountOwner : null} reminderOwner={integrationAccountReady ? accountOwner : null} onOpenClimb={() => { setClimbHistoryRequest(null); setTrainLanding("climb"); navigateTo("Train"); }} key={accountOwner} integrationRevision={integrationRevision} todayName={todayName} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onExport={exportJSON} loaded={loaded} program={liveProgram} baseProgram={program} onSaveProgram={handleSaveProgram} onUseRaceForPaces={applyRaceToPaces} settings={settings} allData={data} logDate={logDate} setLogDate={setLogDate} ouraRecovery={ouraRecovery} wearableSample={wearableSample} setTab={navigateTo} onChangeStartDate={() => { setTrainLanding("block"); navigateTo("Train"); }} saving={saving || entrySync.uploading} storageRisk={entrySync.storageRisk} isOnline={isOnline} savePending={Boolean(pendingSaves[todayKey])} intent={todayIntent} onIntentHandled={() => setTodayIntent(null)} onOpenEdition={openEdition} recoveryLoad={currentLoad} onCall={(read) => setTodayCall({ ...read, owner: user?.id ?? null })} />}
+            <div className={loaded && !welcomeOnly ? "tab-screen" : "legacy-screen"}>
+            {showWelcome && <WorkoutWelcome owner={accountOwner} onChoose={openQuickWorkout}
+              onPlan={isOnboarded(settings) ? null : openProgramSetup} onExplore={() => setExploringOwner(accountOwner)} />}
+            {localAccountReady && !showWelcome && !isOnboarded(settings) && !logDate && (
+              <div className="first-workout-links first-workout-shortcuts">
+                <button className="btn btn-p" type="button" onClick={() => openQuickWorkout("choose")}>Log a workout</button>
+                <button className="btn btn-g" type="button" onClick={openProgramSetup}>Build my program</button>
+              </div>
+            )}
+            {!welcomeOnly && <TodayTab owner={demoMode ? "demo" : localAccountReady ? accountOwner : null} onLogWorkout={localAccountReady ? () => openQuickWorkout("choose") : undefined} reminderOwner={integrationAccountReady ? accountOwner : null} onOpenClimb={() => { setClimbHistoryRequest(null); setTrainLanding("climb"); navigateTo("Train"); }} key={accountOwner} integrationRevision={integrationRevision} todayName={todayName} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onExport={exportJSON} loaded={loaded} program={liveProgram} baseProgram={program} onSaveProgram={handleSaveProgram} onUseRaceForPaces={applyRaceToPaces} settings={settings} allData={data} logDate={logDate} setLogDate={setLogDate} ouraRecovery={ouraRecovery} wearableSample={wearableSample} setTab={navigateTo} onChangeStartDate={() => { setTrainLanding("block"); navigateTo("Train"); }} saving={saving || entrySync.uploading} storageRisk={entrySync.storageRisk} isOnline={isOnline} savePending={Boolean(pendingSaves[todayKey])} intent={todayIntent} onIntentHandled={() => setTodayIntent(null)} onOpenEdition={openEdition} recoveryLoad={currentLoad} onCall={(read) => setTodayCall({ ...read, owner: user?.id ?? null })} />}
             </div>
           )}
           {tab === "Train" && (
@@ -1389,6 +1439,16 @@ function AppInner({ onThemeChange }) {
         actions={logActions}
         onAction={handleQuickAction}
       />
+      <Sheet open={quickKind === "choose"} title="Log a workout" onClose={() => setQuickWorkout(null)}>
+        <WorkoutChoices onChoose={openQuickWorkout} />
+      </Sheet>
+      {(quickKind === "lift" || quickKind === "cardio") && (
+        <Suspense fallback={<LoadingShell plan={getSkeletonPlan("Today")} />}>
+          <FirstWorkoutLogger key={accountOwner + quickKind} initialKind={quickKind} entries={data}
+            todayKey={currentDayKey} unit={weightUnit(settings)} isOnline={isOnline} onSave={saveQuickWorkout}
+            onClose={() => setQuickWorkout(null)} onPlan={isOnboarded(settings) ? undefined : openProgramSetup} />
+        </Suspense>
+      )}
 
       <div className="toast-dock">
         {appUpdateReady && <Toast action="Reload" onAction={() => window.location.reload()}>Updated. Reload for the newest version.</Toast>}

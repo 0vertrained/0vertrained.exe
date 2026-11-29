@@ -71,7 +71,7 @@ const CardioSession = lazy(() => import("./CardioSession.jsx").then(m => ({ defa
 // First week
 // A new account's setup checklist: where the baseline stands, the one next
 // step, and the full list behind a disclosure. It never blocks Today.
-function FirstWeekCard({ settings, entries, program, ouraConnected, setTab, showToast }) {
+function FirstWeekCard({ settings, entries, program, ouraConnected, setTab, onLogWorkout, showToast }) {
   const [expanded, setExpanded] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -86,7 +86,10 @@ function FirstWeekCard({ settings, entries, program, ouraConnected, setTab, show
     dataMode: resolveDataMode(settings, ouraConnected),
   });
 
-  const goTo = (item) => { if (item?.targetTab && setTab) setTab(item.targetTab); };
+  const goTo = item => {
+    if (item.id === "log-training" && onLogWorkout) onLogWorkout();
+    else if (item.targetTab) setTab?.(item.targetTab);
+  };
 
   const copyFeedback = async () => {
     const text = buildBetaFeedbackText({
@@ -222,7 +225,7 @@ function QuickEdit({ lifting, unit, workout, allData, todayKey, updateToday, onP
   );
 }
 
-export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, storageRisk = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
+export function TodayTab({ owner, reminderOwner, onOpenClimb, onLogWorkout, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, storageRisk = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
   // Broadsheet: below 1440px every wrapper is display:contents and
   // this component lays out as before.
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
@@ -737,7 +740,7 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
 
       {/* First-week setup: new accounts only, and only for today. */}
       {!isLoggingPast && firstWeek && (
-        <FirstWeekCard settings={settings} entries={allData} program={program} ouraConnected={ouraConnected} setTab={setTab} showToast={showToast} />
+        <FirstWeekCard settings={settings} entries={allData} program={program} ouraConnected={ouraConnected} setTab={setTab} onLogWorkout={onLogWorkout} showToast={showToast} />
       )}
 
       {/* The check-in comes before the call: rate how you feel before the
@@ -838,7 +841,7 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
 
         {/* A run nobody planned still gets logged: the same three fields, on any day. */}
         {Object.entries(wo.cardioSessions || {}).filter(([id, logged]) =>
-          logged?.activityRefs?.some(ref => ref.source === "apple") && hasCardioResult(logged) &&
+          (logged?.quickLogID || logged?.activityRefs?.some(ref => ref.source === "apple")) && hasCardioResult(logged) &&
           !(sessionAwareProgram && programSessions.some(session => session.id === id && session.cardio))
         ).map(([id, logged]) => <div key={id}>
           {cardioBlock({ cardio: logged, logged, path: `workout.cardioSessions.${id}` })}

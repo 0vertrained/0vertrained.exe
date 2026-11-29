@@ -172,6 +172,13 @@ describe("buildFirstWeekChecklist", () => {
     expect(list.find((i) => i.id === "log-training").status).toBe("pending");
   });
 
+  it("keeps the first-workout action available after a rest note, meal or check-in", () => {
+    const entries = { a: noteDay(), b: nutritionDay(), c: recoveryDay() };
+    expect(countLoggedDays(entries)).toBe(3);
+    const items = buildFirstWeekChecklist({ settings: onboarded(), program: realProgram, entries });
+    expect(items.find(item => item.id === "log-training")).toMatchObject({ status: "next", cta: "Log" });
+  });
+
   it("transitions items to done as data arrives", () => {
     const settings = onboarded({ goals: { protein: 180, calories: 2600 } });
     const entries = { a: trainingDay(), b: nutritionDay(), c: recoveryDay() };

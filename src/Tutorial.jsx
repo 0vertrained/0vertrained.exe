@@ -93,7 +93,7 @@ function SignalsFigure() {
   );
 }
 
-function Tour({ slide, onNext, onBack, onSkip }) {
+function Tour({ slide, onNext, onBack, onSkip, onClose }) {
   const card = TOUR[slide];
   const last = slide === TOUR.length - 1;
   const titleRef = useRef(null);
@@ -119,6 +119,7 @@ function Tour({ slide, onNext, onBack, onSkip }) {
       </main>
       <div className="foot">
         <button type="button" className="btn btn-p btn-lg btn-b" onClick={onNext}>{last ? "Set up" : "Next"}</button>
+        {onClose && <button type="button" className="btn btn-g btn-b" onClick={onClose}>Finish setup later</button>}
         {slide > 0 && <button type="button" className="btn btn-g btn-b" onClick={onBack}>Back</button>}
       </div>
     </div>
@@ -230,13 +231,13 @@ function PrivacyStep({ dataMode }) {
   );
 }
 
-export function Tutorial({ owner, onComplete }) {
-  return <SetupWizard key={owner || "guest"} owner={owner} onComplete={onComplete} />;
+export function Tutorial({ owner, onComplete, onClose }) {
+  return <SetupWizard key={owner || "guest"} owner={owner} onComplete={onComplete} onClose={onClose} />;
 }
 
-function SetupWizard({ owner, onComplete }) {
+function SetupWizard({ owner, onComplete, onClose }) {
   const [draft] = useState(() => readSetupDraft(owner));
-  const [phase, setPhase] = useState(draft.phase || "tour");
+  const [phase, setPhase] = useState(draft.phase || (onClose ? "setup" : "tour"));
   const [slide, setSlide] = useState(Math.max(0, Math.min(TOUR.length - 1, draft.slide || 0)));
   const [step, setStep] = useState(Math.max(0, Math.min(STEPS.length - 1, draft.step || 0)));
   const [busy, setBusy] = useState(false);
@@ -324,17 +325,20 @@ function SetupWizard({ owner, onComplete }) {
   };
 
   return (
-    <Flow label="Welcome to 0VERTRAINED" data-screen="onboarding">
+    <Flow label="Welcome to 0VERTRAINED" data-screen="onboarding" onClose={busy ? undefined : onClose}>
       {phase === "tour" ? (
         <Tour
           slide={slide}
+          onClose={onClose}
           onNext={() => (slide === TOUR.length - 1 ? setPhase("setup") : setSlide((s) => s + 1))}
           onBack={() => setSlide((s) => Math.max(0, s - 1))}
           onSkip={() => { setPhase("setup"); setStep(0); }}
         />
       ) : (
         <div className="shell" style={{ maxWidth: "var(--ovt-content-width)" }}>
-          <TopBar title="Set up" sub={` · step ${step + 1} of ${STEPS.length}`} back={step === 0 ? "Tour" : STEPS[step - 1].name} onBack={back} />
+          <TopBar title="Set up" sub={` · step ${step + 1} of ${STEPS.length}`} back={step === 0 ? "Tour" : STEPS[step - 1].name} onBack={back}>
+            {onClose && <button type="button" className="btn btn-g btn-sm" disabled={busy} onClick={onClose}>Finish later</button>}
+          </TopBar>
           <main className="main" style={{ gap: 20, paddingTop: 12 }}>
             <div aria-hidden="true" style={{ display: "grid", gridTemplateColumns: `repeat(${STEPS.length}, 1fr)`, gap: 4 }}>
               {STEPS.map((s, i) => <span key={s.key} style={{ height: 4, borderRadius: 2, background: i <= step ? "var(--ink)" : "var(--line)" }} />)}

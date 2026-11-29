@@ -12,6 +12,7 @@ const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 const clamp = (v, n) => String(v ?? "").slice(0, n);
+const workoutSteps = new Set(["first_workout_choice_shown", "first_workout_logger_started"]);
 
 export default async (req) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -44,6 +45,10 @@ export default async (req) => {
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
   const name = clamp(body?.name, 64).trim();
   if (!name || !/^[a-z0-9_:-]+$/i.test(name)) return json({ error: "Missing or invalid event name" }, 400);
+  const workoutStep = workoutSteps.has(name);
+  if (workoutStep && !(typeof body.at === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(body.at) && Number.isFinite(Date.parse(body.at)))) {
+    return json({ error: "Invalid workout step time" }, 400);
+  }
 
   const svc = {
     "apikey": SERVICE_ROLE_KEY,
@@ -69,6 +74,9 @@ export default async (req) => {
       headers: { ...svc, "Prefer": "return=minimal" },
       body: JSON.stringify({ user_id: userId, name, client_at: clamp(body?.at, 40) || null }),
     });
+    // The offline workout funnel keeps its pending key until storage confirms
+    // an insert. Older best-effort events retain their tolerant response.
+    if (workoutStep) return r.ok ? json({ recorded: true }) : json({ recorded: false }, 503);
     // 404/42P01 → table not created yet: tolerate silently (see header note).
     if (!r.ok && r.status !== 404) {
       const detail = await r.text().catch(() => "");

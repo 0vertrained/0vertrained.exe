@@ -130,9 +130,9 @@ afterEach(() => {
 const WAIT = { timeout: 5000 };
 
 async function finishSetup({ dataMode = "Manual only" } = {}) {
-  fireEvent.click(await screen.findByRole("button", { name: "Skip tour" }, WAIT));
+  fireEvent.click(await screen.findByRole("button", { name: "Build my program" }, WAIT));
   const next = () => fireEvent.click(screen.getByRole("button", { name: /^Next: |^Go to Today$/ }));
-  fireEvent.click(screen.getByRole("radio", { name: "Strength" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Strength" }, WAIT));
   next();
   fireEvent.click(screen.getByRole("radio", { name: dataMode }));
   next();

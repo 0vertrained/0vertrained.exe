@@ -15,7 +15,7 @@
 //     tokens, usernames, or other account identifiers — only whitelisted,
 //     non-identifying setup metadata plus what the user typed themselves.
 
-import { hasLoggedWorkout } from "./loadModel";
+import { hasActualWorkout } from "./workoutActivation";
 import { ONBOARDING_GOALS, ONBOARDING_DATA_MODES } from "./onboardingSetup";
 import { summarizeProgramForHub } from "./moreHub";
 
@@ -38,7 +38,7 @@ const nonEmptyString = (v) => typeof v === "string" && v.trim().length > 0;
 // it carries a real training, nutrition, recovery/check-in, or note signal. An
 // object of empty scaffolding (all zeros / blanks) does NOT count.
 function dayHasTraining(entry) {
-  return hasLoggedWorkout(entry) || num(entry?.workout?.cardio?.minutes) > 0;
+  return hasActualWorkout(entry);
 }
 
 function dayHasNote(entry) {
@@ -105,7 +105,7 @@ export function countLoggedChannels(entries) {
   for (const day of days) {
     if (!dayHasSignal(day)) continue;
     total += 1;
-    if (dayHasTraining(day) || dayHasNote(day)) training += 1;
+    if (dayHasTraining(day)) training += 1;
     if (dayHasNutrition(day)) nutrition += 1;
     if (dayHasRecovery(day)) recovery += 1;
   }
@@ -221,11 +221,11 @@ export function buildFirstWeekChecklist({ settings, entries, program, ouraConnec
     },
     {
       id: "log-training",
-      label: "Log today's training or a rest note",
+      label: "Log your first workout",
       detail:
         channels.training > 0
           ? "Training logged — keep the streak going."
-          : "A logged session or rest note starts your baseline.",
+          : "Save a set or record a cardio activity.",
       done: channels.training > 0,
       targetTab: "Today",
       targetAction: "openToday",

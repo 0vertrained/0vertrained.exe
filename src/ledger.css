@@ -483,3 +483,6 @@ a.row:active, button.row:active { background: var(--press); }
 .mirror-metrics { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 18px; }
 .mirror-metrics:empty { display: none; }
 .mirror-metrics strong { font-size: clamp(28px, 6vw, 40px); line-height: 1.2; }
+.first-workout-welcome { display: grid; gap: 12px; margin: 12px 16px; }
+.first-workout-links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.first-workout-shortcuts { margin: 12px 16px; }

@@ -17,7 +17,20 @@ function portableSettings(settings) {
 
 export function createTrainingBackup({ entries, program, settings, complete, now = new Date() }) {
   return { format: FORMAT, version: 1, exportedAt: now.toISOString(), completeHistory: complete,
-    entries, program, preferences: portableSettings(settings) };
+    entries: portableEntries(entries), program, preferences: portableSettings(settings) };
+}
+
+// A backup can move workouts between accounts. Receipts describe actions
+// taken in the original account and must never be imported as new logs.
+function portableEntries(entries) {
+  let result = entries;
+  for (const [day, record] of Object.entries(entries)) {
+    if (!Object.hasOwn(record, "workoutLoggedAt")) continue;
+    if (result === entries) result = { ...entries };
+    result[day] = { ...record };
+    delete result[day].workoutLoggedAt;
+  }
+  return result;
 }
 
 function validLifts(lifts) {
@@ -35,7 +48,7 @@ export function readTrainingBackup(raw) {
   if (!record(raw)) return { error: "Choose a 0vertrained JSON backup." };
   if (!Object.hasOwn(raw, "format") && !Object.hasOwn(raw, "version")) {
     const error = entryBackupError(raw);
-    return error ? { error } : { legacy: true, entries: restoreEntryBackup(raw), preferences: {}, program: null };
+    return error ? { error } : { legacy: true, entries: portableEntries(restoreEntryBackup(raw)), preferences: {}, program: null };
   }
   if (raw.format !== FORMAT || raw.version !== 1) return { error: "This backup format or version is unsupported." };
   const { entries, program, preferences } = raw;
@@ -45,5 +58,5 @@ export function readTrainingBackup(raw) {
   if (!record(preferences) || Object.entries(preferences).some(([key, value]) => !portable.has(key) ||
     (value != null && (keys.array.includes(key) ? !Array.isArray(value) : keys.object.includes(key) ? !record(value) : typeof value !== "string")) ||
     (key === "weightUnit" && !["lb", "kg"].includes(value)))) return { error: "This backup contains invalid preferences." };
-  return { legacy: false, entries: restoreEntryBackup(entries), program, preferences, partial: raw.completeHistory === false };
+  return { legacy: false, entries: portableEntries(restoreEntryBackup(entries)), program, preferences, partial: raw.completeHistory === false };
 }

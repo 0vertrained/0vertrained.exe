@@ -133,7 +133,6 @@ grant all on public.entries   to authenticated;
 grant all on public.profiles  to authenticated;
 -- V13.5 (migration_v29): select-only — see the app_state policy note above.
 grant select on public.app_state to authenticated;
-grant all on public.program   to authenticated;
 
 -- anon can only read app_state (to check signup lock)
 grant select on public.app_state to anon;

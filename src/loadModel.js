@@ -57,7 +57,7 @@ export function getLoggedCardioBlocks(wo) {
   if (!hasCardioResult(plain)) return sessionBlocks;
   if (!sessionBlocks.length) return [plain];
   if (!plain.activityRefs?.length && (plain.unplanned ||
-      Object.entries(wo.cardioSessions || {}).filter(([, block]) => hasCardioResult(block)).every(([id]) => id.startsWith("apple-")))) {
+      Object.entries(wo.cardioSessions || {}).filter(([, block]) => hasCardioResult(block)).every(([id, block]) => id.startsWith("apple-") || block.quickLogID))) {
     return [...sessionBlocks, plain];
   }
   // An athlete can accept an import before later logging the same scheduled

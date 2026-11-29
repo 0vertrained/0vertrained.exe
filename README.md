@@ -76,6 +76,17 @@ ids and secrets, VAPID keys, the token encryption key, the Ollama key, `OURA_SYN
 at the top of each function for what it needs. Apply `supabase/schema.sql`, then the migrations, in the
 Supabase SQL editor.
 
+### Beta workout activation report
+
+From an operator shell with `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` set, run
+`node scripts/beta-workout-report.mjs <rollout-time-ISO> [observation-end-ISO]`.
+The report prints aggregate counts for new signups and existing accounts that return to the first-workout screen.
+It counts a second workout on a different training date, using the time the athlete logged it for the 24-hour and seven-day windows.
+Only accounts old enough for each window enter its denominator. Older entries without a recorded log time do not contribute historical milestones.
+
+The chooser and logger counts use `supabase/migration_add_events.sql`. Apply `supabase/migration_v38_workout_receipts.sql`
+to preserve a day's earliest save time across concurrent updates and older app versions.
+
 ## Connect a WHOOP 4.0 directly to iPhone
 
 Build the current `ios` branch in Xcode and run it on the iPhone. Open **Profile → Settings → Integrations → WHOOP Bluetooth**.

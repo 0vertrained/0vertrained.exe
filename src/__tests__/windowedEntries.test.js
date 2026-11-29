@@ -8,12 +8,17 @@
 //      overwrite a fresher key (offline queue / recent window wins).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = { rows: [], calls: [] };
+const state = { rows: [], calls: [], failure: null };
 
 vi.mock("../supabaseClient", () => {
   function makeQuery() {
     const q = { _filters: {}, _range: [0, 999] };
     q.select = () => q;
+    q.eq = (field, value) => { q._filters[field] = value; return q; };
+    q.maybeSingle = () => Promise.resolve({
+      data: state.rows.find(row => row.user_id === q._filters.user_id && row.entry_date === q._filters.entry_date) ?? null,
+      error: state.failure,
+    });
     q.gte = (col, v) => { q._filters.gte = v; return q; };
     q.lt = (col, v) => { q._filters.lt = v; return q; };
     q.order = (col, { ascending }) => { q._filters.asc = ascending; return q; };
@@ -33,7 +38,7 @@ vi.mock("../supabaseClient", () => {
   return { supabase: { from: () => makeQuery(), auth: { getSession: async () => ({ data: { session: null } }) } } };
 });
 
-import { loadRecentEntries, loadOlderEntries, entriesWindowCutoff } from "../data";
+import { loadRecentEntries, loadOlderEntries, loadEntryForLog, entriesWindowCutoff } from "../data";
 
 function day(offset) {
   const d = new Date();
@@ -43,7 +48,17 @@ function day(offset) {
 }
 
 describe("windowed entries", () => {
-  beforeEach(() => { state.rows = []; state.calls = []; });
+  beforeEach(() => { state.rows = []; state.calls = []; state.failure = null; });
+
+  it("checks a single older date for the active owner before adding a workout", async () => {
+    const date = day(-400);
+    state.rows = [{ user_id: "other", entry_date: date, payload: { workout: {} } },
+      { user_id: "self", entry_date: date, payload: { workout: { notes: "Keep this session" } } }];
+    expect(await loadEntryForLog("self", date)).toEqual({ workout: { notes: "Keep this session" } });
+    expect(await loadEntryForLog("self", day(-401))).toBeNull();
+    state.failure = { message: "unavailable" };
+    await expect(loadEntryForLog("self", date)).rejects.toThrow(/check that date/);
+  });
 
   it("loadRecentEntries fetches only rows on/after the cutoff", async () => {
     state.rows = [
@@ -84,10 +99,12 @@ describe("windowed entries", () => {
   it("loadOlderEntries stops cleanly when onBatch throws (cancellation path)", async () => {
     state.rows = Array.from({ length: 600 }, (_, i) => ({ entry_date: day(-181 - i), payload: { i } }));
     let calls = 0;
+    const completed = vi.fn();
     const total = await loadOlderEntries(entriesWindowCutoff(180), () => {
       calls += 1;
       throw new Error("cancelled");
-    });
+    }, completed);
+    expect(completed).not.toHaveBeenCalled();
     expect(calls).toBe(1);
     expect(total).toBe(500); // counted the first page, then stopped
   });

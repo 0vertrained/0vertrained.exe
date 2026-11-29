@@ -2,14 +2,15 @@ import { defineConfig, devices } from "@playwright/test";
 
 const demoURL = "http://127.0.0.1:4187";
 const publicURL = "http://127.0.0.1:4188";
+const accountTests = ["landing.spec.js", "first-workout.spec.js"];
 
 export default defineConfig({
   testDir: "./e2e",
   forbidOnly: Boolean(process.env.CI),
   use: { ...devices["iPhone 13"], browserName: "webkit", serviceWorkers: "block", trace: "retain-on-failure" },
   projects: [
-    { name: "training", testIgnore: "landing.spec.js", use: { baseURL: demoURL } },
-    { name: "public", testMatch: "landing.spec.js", use: { baseURL: publicURL } },
+    { name: "training", testIgnore: accountTests, use: { baseURL: demoURL } },
+    { name: "public", testMatch: accountTests, use: { baseURL: publicURL } },
   ],
   webServer: [
     {

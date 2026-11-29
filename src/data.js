@@ -102,7 +102,7 @@ export async function loadRecentEntries(days = 180) {
 // progressively. Background-safe: errors log and stop (the recent window is
 // already on screen; history arriving late is acceptable, history breaking
 // boot is not). Returns the number of rows hydrated.
-export async function loadOlderEntries(beforeDate, onBatch) {
+export async function loadOlderEntries(beforeDate, onBatch, onComplete) {
   const PAGE = 500;
   let from = 0;
   let total = 0;
@@ -123,7 +123,17 @@ export async function loadOlderEntries(beforeDate, onBatch) {
     if (data.length < PAGE) break;
     from += PAGE;
   }
+  onComplete?.();
   return total;
+}
+
+// A backdated addition may reach a day before background history has loaded.
+// A successful empty read is safe to create; an unavailable day must be retried.
+export async function loadEntryForLog(owner, dateKey) {
+  const { data, error } = await supabase.from("entries").select("payload")
+    .eq("user_id", owner).eq("entry_date", dateKey).maybeSingle();
+  if (error) throw Error("Couldn’t check that date for existing workouts. Try again when connected.");
+  return data?.payload ?? null;
 }
 
 // Upsert a single day's entry. Uses cached user ID — no auth round-trip per save.

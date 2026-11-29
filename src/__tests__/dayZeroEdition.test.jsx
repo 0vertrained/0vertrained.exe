@@ -153,7 +153,8 @@ describe("V17.0 App wiring (source guards)", () => {
   const app = read("src/App.jsx");
 
   it("setup samples wait for loading to finish before replacing their tab", () => {
-    for (const t of ["today", "fuel", "recovery"]) {
+    // Today now leads with the first-workout logger, covered through the real App.
+    for (const t of ["fuel", "recovery"]) {
       expect(app).toContain(`loaded && dayZero.${t}.isZero`);
     }
   });
@@ -163,7 +164,6 @@ describe("V17.0 App wiring (source guards)", () => {
   });
 
   it("V19.4 · each action opens the step that clears its specimen (setup, or Integrations), never Profile", () => {
-    expect(app).toContain('<DayZeroSpecimen tab="Today" onAction={() => setShowTutorial(true)} />');
     expect(app).toContain('<DayZeroSpecimen tab="Fuel" onAction={() => setShowTutorial(true)} />');
     expect(app).toContain('<DayZeroSpecimen tab="Recovery" onAction={() => openSettings("integrations")} />');
     expect(app).not.toMatch(/DayZeroSpecimen tab="\w+" onAction=\{\(\) => setOverlay\("profile"\)\}/);
