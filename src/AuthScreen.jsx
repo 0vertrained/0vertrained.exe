@@ -374,7 +374,7 @@ export default function AuthScreen({ onAuthed, initialNotice = "" }) {
   if (view === "signin") screen = <SignIn username={username} setUsername={setUsername} notice={notice || initialNotice} signupOpen={signup !== "closed" && signup !== "paused"} paused={signup === "paused"} onAuthed={onAuthed} />;
   else if (view === "signup") screen = (signup === "closed" || signup === "paused") ? <SignupClosed paused={signup === "paused"} /> : <SignUp capacity={signup} retryCapacity={retryCapacity} onUnavailable={() => setSignup("unavailable")} username={username} setUsername={setUsername} onAuthed={onAuthed} />;
   else if (view === "reset") screen = <Reset username={username} setUsername={setUsername} onAuthed={onAuthed} onSignInAgain={signInAgain} />;
-  else screen = <LandingPage />;
+  else screen = <LandingPage capacity={signup} onRetryCapacity={retryCapacity} />;
 
   return <div className="ot" data-screen={`auth-${view}`}>{screen}</div>;
 }

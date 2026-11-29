@@ -1,0 +1,226 @@
+.hybrid-sample {
+  --sample-paper: #f4f1e9;
+  --sample-ink: #24231f;
+  --sample-secondary: #57534b;
+  --sample-line: #c5c0b3;
+  --sample-accent: #95372c;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  align-items: center;
+  color: var(--sample-ink);
+  background: var(--sample-paper);
+  border: 1px solid var(--sample-line);
+}
+
+.hybrid-sample__intro,
+.hybrid-sample__schedule {
+  min-width: 0;
+  padding: clamp(20px, 3.6vw, 48px);
+}
+
+[data-theme="dark"] .hybrid-sample {
+  --sample-paper: #20201d;
+  --sample-ink: #f4f0e6;
+  --sample-secondary: #c3beb1;
+  --sample-line: #565348;
+  --sample-accent: #efa49a;
+}
+
+.hybrid-sample__kicker,
+.hybrid-sample__time {
+  font: 600 12px/1.4 var(--f-data);
+  text-transform: uppercase;
+  letter-spacing: .08em;
+}
+
+.hybrid-sample__kicker { color: var(--sample-accent); }
+
+.hybrid-sample__intro h3 {
+  margin: 12px 0;
+  font: 450 clamp(32px, 3.8vw, 52px)/1.03 var(--f-voice);
+  letter-spacing: -.035em;
+}
+
+.hybrid-sample__description {
+  max-width: 35ch;
+  color: var(--sample-secondary);
+  font: 400 16px/1.5 var(--f-ui);
+}
+
+.hybrid-sample__schedule { display: grid; }
+
+.hybrid-sample__session {
+  padding: 16px 0;
+  border-top: 1px solid var(--sample-line);
+}
+
+.hybrid-sample__session:first-child { border-top-color: var(--sample-ink); }
+.hybrid-sample__session:last-child { padding-bottom: 0; }
+.hybrid-sample__session-head,
+.hybrid-sample__session-body {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.hybrid-sample__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--sample-secondary);
+  font: 500 13px/1.3 var(--f-ui);
+}
+
+.hybrid-sample__time { color: var(--sample-secondary); }
+.hybrid-sample__session-body { margin-top: 8px; }
+.hybrid-sample__session-body h4 {
+  font: 500 clamp(25px, 2.5vw, 34px)/1.1 var(--f-voice);
+  letter-spacing: -.025em;
+}
+
+.hybrid-sample__prescription {
+  color: var(--sample-secondary);
+  font: 400 13px/1.4 var(--f-data);
+}
+
+.hybrid-sample__prescription strong {
+  color: var(--sample-ink);
+  font: 500 19px/1.1 var(--f-data);
+  letter-spacing: -.07em;
+}
+
+.hybrid-sample__move,
+.hybrid-sample__confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 7px 14px;
+  font: 600 14px/1.25 var(--f-ui);
+  text-align: center;
+  cursor: pointer;
+}
+
+.hybrid-sample__move {
+  margin-top: 14px;
+  border: 1px solid var(--sample-ink);
+  border-radius: 3px;
+  color: var(--sample-ink);
+  background: transparent;
+}
+
+.hybrid-sample__move:hover { background: var(--sample-ink); color: var(--sample-paper); }
+
+.hybrid-sample__watch-stage {
+  display: grid;
+  place-items: center;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 300px;
+  background: #d9d6ca;
+}
+
+[data-theme="dark"] .hybrid-sample__watch-stage { background: #363830; }
+
+/* Only the band is cropped by the stage; the watch face and button stay inside. */
+.hybrid-sample__watch-stage::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: 116px;
+  background: repeating-linear-gradient(0deg, #52534a 0 2px, #474840 2px 4px);
+}
+
+.hybrid-sample__watch-case {
+  position: relative;
+  width: min(210px, 88%);
+  padding: 5px;
+  border: 1px solid #373733;
+  border-radius: 43px;
+  background: linear-gradient(110deg, #afafa7, #444540 34%, #242522 78%, #8a8a82);
+  box-shadow: 0 5px 12px #26231926;
+}
+
+.hybrid-sample__watch-case::after {
+  content: "";
+  position: absolute;
+  top: 52px;
+  left: 100%;
+  width: 5px;
+  height: 28px;
+  border: 1px solid #454740;
+  border-radius: 0 5px 5px 0;
+  background: repeating-linear-gradient(0deg, #75766d 0 2px, #454640 2px 3px);
+}
+
+.hybrid-sample__watch-face {
+  position: relative;
+  padding: 18px 15px 13px;
+  border: 3px solid #181917;
+  border-radius: 38px;
+  background: #10110f;
+  color: #f7f6ef;
+  font-family: var(--f-ui);
+}
+
+.hybrid-sample__watch-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font: 500 12px/1.1 var(--f-data);
+}
+
+.hybrid-sample__watch-top > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #c7c8be;
+}
+
+.hybrid-sample__watch-status {
+  margin: 15px 0 3px;
+  color: #f2a69b;
+  font: 600 12px/1.2 var(--f-ui);
+}
+
+.hybrid-sample__watch-details h4 {
+  font: 600 22px/1.05 var(--f-ui);
+  letter-spacing: -.035em;
+}
+
+.hybrid-sample__metrics {
+  display: flex;
+  gap: 16px;
+  margin: 10px 0;
+}
+
+.hybrid-sample__metrics dt { color: #c7c8be; font: 400 12px/1.2 var(--f-ui); }
+.hybrid-sample__metrics dd { font: 500 28px/1.18 var(--f-data); letter-spacing: -.075em; }
+.hybrid-sample__metrics small { font-size: 13px; letter-spacing: 0; }
+
+.hybrid-sample__confirm {
+  width: 100%;
+  border: 0;
+  border-radius: 16px;
+  background: #f2f0e8;
+  color: #1a1a18;
+}
+
+.hybrid-sample__confirm:hover { background: #fff; }
+.ot .hybrid-sample__confirm:focus-visible { outline-color: #fff !important; }
+.ot .hybrid-sample__move:focus-visible { outline-color: var(--sample-ink) !important; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .hybrid-sample__date, .hybrid-sample__watch-details { animation: hybrid-sample-enter 200ms ease-out; }
+  .hybrid-sample__move, .hybrid-sample__confirm { transition: background-color 150ms ease, color 150ms ease; }
+  @keyframes hybrid-sample-enter {
+    from { opacity: .6; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}

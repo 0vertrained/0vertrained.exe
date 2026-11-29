@@ -1,89 +1,114 @@
-// src/landing/LandingPage.jsx
-// The public home page: what the app is, a sample of the daily call, what it
-// does, where its numbers come from and how private it is. The privacy policy
-// and terms are linked from the privacy section and from the footer.
-// src/__tests__/landingCompliance.test.jsx locks these in.
 import { Wordmark } from "../ui/ledger";
+import { HybridDayFilm } from "./HybridDayFilm";
+import { HybridDaySample, WatchSetSample } from "./HybridDaySample";
 import { SampleMornings } from "./ReadinessSpecimen";
 import { PRIVACY_HREF, PublicFooter, TERMS_HREF } from "./PublicFooter";
+import "./landingPage.css";
 
 export const ABSTRACT_TEXT =
-  "A private training ledger for people who lift and run. Log or import your training, recovery and food, and get one evidence-based answer each morning.";
+  "One private training log for your lifts, runs, food and recovery. Plan both sessions together and see how hard to go each morning.";
 
 const FEATURES = [
-  ["Today", "One call each morning, with the evidence behind it."],
-  ["Train", "A lifting week, and a race plan for a 5K, 10K or half marathon, in one place."],
-  ["Fuel", "Protein and calories left today, and the next meal that closes the gap."],
-  ["Progress", "Strength, running and body trends over weeks and months."],
-  ["Coach", "An AI coach that answers questions about your own training. During the beta it is by invitation."],
+  ["Today", "Get a morning training call and see the recovery and training load behind it."],
+  ["Train", "Build your lifting week around your race plan, from a 5K to a half marathon."],
+  ["Fuel", "Track protein and calories, then find a meal that fits what you have left."],
+  ["Progress", "Follow your strength, running and body trends over weeks and months."],
+  ["Coach", "Ask an AI coach about your own training. Access is by invitation during the beta."],
 ];
 
 const SOURCES = [
-  ["Typed in", "Everything works with nothing connected."],
-  ["Oura and Whoop", "Sleep, HRV, resting heart rate, strain and readiness, if you connect them."],
-  ["Strava", "Runs and rides with distance, pace and elevation, if you connect it."],
+  ["Typed in", "Enter your sessions, food and recovery by hand. You can use the app without connecting a device."],
+  ["Oura and Whoop", "Connect a wearable to bring in sleep, heart rate variability and resting heart rate. Other measures vary by device."],
+  ["Strava", "Import runs and rides with distance, pace and elevation."],
 ];
 
-const PRIVACY = [
-  "No feed, no leaderboards, no ads.",
-  "No email needed: a username, a password and a recovery phrase.",
-  "Wearable tokens stay on the server and are deleted when you disconnect.",
-  "Export everything at any time.",
-];
+const AVAILABILITY = {
+  checking: "Checking beta availability…",
+  paused: "Beta signup is paused.",
+  closed: "The beta is full.",
+  unavailable: "Couldn’t check beta availability.",
+};
 
-export default function LandingPage() {
+function EntryLinks({ capacity, onRetryCapacity }) {
   return (
-    <div className="shell">
-      <header className="top">
-        <span className="grow" style={{ display: "flex" }}><Wordmark /></span>
-        <a className="btn btn-s btn-sm" href="#signin">Sign in</a>
-        <span style={{ width: 12, flex: "none" }} />
+    <div className="ld-entry">
+      <div className="ld-actions">
+        <a className="btn btn-p ld-demo-link" href="#/demo">Try the demo <span aria-hidden="true">→</span></a>
+        {capacity === "open" && <a className="btn btn-s ld-signup-link" href="#signup">Join the beta</a>}
+        {capacity === "unavailable" && onRetryCapacity && (
+          <button type="button" className="ld-retry" onClick={onRetryCapacity}>Retry availability check</button>
+        )}
+      </div>
+      <p className="ld-entry-note">No account needed for the demo. <span role="status">{AVAILABILITY[capacity]}</span></p>
+    </div>
+  );
+}
+
+export default function LandingPage({ capacity = "unavailable", onRetryCapacity }) {
+  return (
+    <div className="ld-page">
+      <a className="skip" href="#home-main">Skip to content</a>
+      <header className="ld-masthead">
+        <Wordmark />
+        <nav aria-label="Home navigation" className="ld-nav">
+          <a className="ld-section-link" href="#home-day">Training day</a>
+          <a className="ld-section-link" href="#home-morning">Morning call</a>
+          <a className="ld-signin" href="#signin">Sign in</a>
+        </nav>
       </header>
-      <main className="main" style={{ gap: 40, paddingTop: 24, paddingBottom: 40 }}>
-        <section aria-labelledby="home-title" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 24, alignItems: "start" }}>
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            <h1 id="home-title" className="t-xl" tabIndex={-1}>How hard should today be?</h1>
-            <p className="t-read">{ABSTRACT_TEXT}</p>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <a className="btn btn-p btn-lg btn-b" href="#/demo">Try the demo</a>
-              <a className="btn btn-s btn-b" href="#signin">Sign in</a>
-            </div>
-            <p className="t-s c2">The demo needs no account. Places in the beta are limited.</p>
+      <main id="home-main" tabIndex={-1}>
+        <section className="ld-hero" aria-labelledby="home-title">
+          <div className="ld-hero-copy">
+            <p className="ld-kicker ld-hero-kicker">Strength &amp; endurance</p>
+            <h1 id="home-title" className="ld-title" tabIndex={-1}>Lift this morning. <em>Run tonight.</em></h1>
+            <p className="ld-lede">{ABSTRACT_TEXT}</p>
+            <EntryLinks capacity={capacity} onRetryCapacity={onRetryCapacity} />
           </div>
-          <SampleMornings />
+          <div className="ld-film-slot"><HybridDayFilm /></div>
         </section>
 
-        <section aria-labelledby="home-what" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2 id="home-what" className="t-title">What it does</h2>
-          <dl className="rows" style={{ margin: 0 }}>
-            {FEATURES.map(([name, text]) => (
-              <div key={name} className="kv" style={{ padding: "4px 0" }}>
-                <dt className="t-bs">{name}</dt>
-                <dd className="t-b c2" style={{ margin: 0 }}>{text}</dd>
-              </div>
-            ))}
+        <section id="home-day" className="ld-day" aria-labelledby="home-day-title" tabIndex={-1}>
+          <div className="ld-section-intro">
+            <h2 id="home-day-title" className="ld-heading">Try a training day.</h2>
+            <p className="ld-support">Move a run around a finished lift. Then log a set from your wrist. Both examples use sample data.</p>
+          </div>
+          <div className="ld-samples"><HybridDaySample /><WatchSetSample /></div>
+        </section>
+
+        <section id="home-morning" className="ld-spread ld-chapter" aria-labelledby="home-morning-title" tabIndex={-1}>
+          <div className="ld-chapter-copy">
+            <p className="ld-kicker">Morning call</p>
+            <h2 id="home-morning-title" className="ld-heading">How hard should today be?</h2>
+            <p className="ld-support">A solid night’s sleep and a heavy week can point in different directions. Try four sample mornings to see how recovery and recent training load shape the call.</p>
+          </div>
+          <div className="ld-morning-card"><SampleMornings /></div>
+        </section>
+
+        <section className="ld-spread ld-chapter" aria-labelledby="home-features">
+          <h2 id="home-features" className="ld-heading">Inside the training log.</h2>
+          <dl className="ld-data-rows">
+            {FEATURES.map(([name, text]) => <div key={name}><dt>{name}</dt><dd>{text}</dd></div>)}
           </dl>
         </section>
 
-        <section aria-labelledby="home-sources" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2 id="home-sources" className="t-title">Where the numbers come from</h2>
-          <ul className="rows" style={{ margin: 0, padding: 0, listStyle: "none" }}>
-            {SOURCES.map(([name, text]) => (
-              <li key={name} className="kv" style={{ padding: "4px 0" }}>
-                <span className="t-bs">{name}</span>
-                <span className="t-b c2">{text}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <section aria-labelledby="home-private" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2 id="home-private" className="t-title">Private by design</h2>
-          <ul className="lst lst-b" style={{ margin: 0, padding: 0, listStyle: "none" }}>
-            {PRIVACY.map((line) => <li key={line}>{line}</li>)}
-          </ul>
-          <p className="t-b">Read the <a className="u" href={PRIVACY_HREF}>privacy policy</a> and the <a className="u" href={TERMS_HREF}>terms</a>.</p>
-        </section>
+        <div className="ld-details">
+          <section aria-labelledby="home-sources">
+            <h2 id="home-sources" className="ld-detail-heading">Where the numbers come from</h2>
+            <dl className="ld-sources">
+              {SOURCES.map(([name, text]) => <div key={name}><dt>{name}</dt><dd>{text}</dd></div>)}
+            </dl>
+          </section>
+          <section aria-labelledby="home-private">
+            <h2 id="home-private" className="ld-detail-heading">Private by design</h2>
+            <ul className="ld-privacy">
+              <li>No feed, no leaderboards, no ads.</li>
+              <li>Sign up with a username, password and recovery phrase. No email needed.</li>
+              <li>Wearable tokens stay on the server and are deleted when you disconnect.</li>
+              <li>Export your data at any time.</li>
+            </ul>
+            <p className="ld-legal"><a className="u" href={PRIVACY_HREF}>Privacy policy</a><a className="u" href={TERMS_HREF}>Terms of service</a></p>
+          </section>
+        </div>
       </main>
       <PublicFooter />
     </div>

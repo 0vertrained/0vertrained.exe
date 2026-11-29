@@ -1,0 +1,41 @@
+.ld-film {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  isolation: isolate;
+  background: #292722;
+}
+.ld-film-poster,
+.ld-film-player {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 58%;
+}
+.ld-film-player[data-ended] { visibility: hidden; }
+.ld-film-control {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  min-height: 44px;
+  padding: 0 14px;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid rgb(255 255 255 / 50%);
+  border-radius: 999px;
+  background: rgb(23 22 19 / 88%);
+  color: #fff;
+  font: 500 .78rem/1.2 "IBM Plex Sans", sans-serif;
+  cursor: pointer;
+}
+.ld-film-control:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 2px;
+}
+@media (max-width: 720px) {
+  .ld-film { aspect-ratio: 16 / 9; }
+}

@@ -33,9 +33,30 @@ const openAt = async (hash, props = {}) => {
 describe("Home page", () => {
   it("opens on the home page with the demo and Sign in", async () => {
     await openAt("");
-    expect(screen.getByRole("heading", { level: 1, name: "How hard should today be?" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: /lift this morning.*run tonight/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Try the demo" }).getAttribute("href")).toBe("#/demo");
     expect(screen.getAllByRole("link", { name: "Sign in" }).every((link) => link.getAttribute("href") === "#signin")).toBe(true);
+  });
+
+  it("offers signup only after the capacity check confirms admission is open", async () => {
+    let resolveStatus;
+    auth.getSignupStatus.mockImplementation(() => new Promise(resolve => { resolveStatus = resolve; }));
+    await openAt("");
+    expect(document.querySelector('a[href="#signup"]')).toBeNull();
+    await act(async () => { resolveStatus({ open: true, current: 3, max: 25 }); });
+    expect(screen.getByRole("link", { name: "Join the beta" }).getAttribute("href")).toBe("#signup");
+  });
+
+  it.each([
+    [{ open: false, locked: true }, /signup is paused/i],
+    [{ open: false, current: 25, max: 25 }, /beta is full/i],
+    [{ open: null }, /check beta availability/i],
+  ])("keeps the demo available when signup status is %o", async (status, explanation) => {
+    auth.getSignupStatus.mockResolvedValue(status);
+    await openAt("");
+    expect(screen.getByText(explanation)).toBeTruthy();
+    expect(document.querySelector('a[href="#signup"]')).toBeNull();
+    expect(screen.getByRole("link", { name: "Try the demo" })).toBeTruthy();
   });
 
   it("moves to Sign in when the address changes", async () => {
