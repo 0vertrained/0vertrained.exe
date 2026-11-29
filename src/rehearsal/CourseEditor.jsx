@@ -19,30 +19,39 @@ function restoreDraft(raw) {
   return raw;
 }
 
+const blankCoordinates = { point: null, lat: "", lon: "" };
+
 function CoordinateInput({ points, onAdd, onMove, onRemove }) {
-  const [position, setPosition] = useState("new");
-  const [lat, setLat] = useState("");
-  const [lon, setLon] = useState("");
+  const [input, setInput] = useState(blankCoordinates);
+  // A map insertion or deletion can change point numbers. Keep the actual
+  // selected point, and discard coordinates when its route is replaced.
+  const index = points.indexOf(input.point);
+  const coordinates = input.point && index < 0 ? blankCoordinates : input;
+  const { lat, lon } = coordinates;
   const valid = lat.trim() && lon.trim() && Number.isFinite(Number(lat)) && Number.isFinite(Number(lon))
     && Math.abs(Number(lat)) <= 85 && Math.abs(Number(lon)) <= 180;
   return <details><summary>Enter or edit coordinates</summary><div className="rr-stack">
-    <label className="field"><span className="lbl">Route point</span><select className="input" value={position} onChange={event => {
-      const value = event.target.value;
-      setPosition(value); setLat(points[value]?.lat?.toString() ?? ""); setLon(points[value]?.lon?.toString() ?? "");
+    <label className="field"><span className="lbl">Route point</span><select className="input" value={index < 0 ? "new" : index} onChange={event => {
+      const point = points[event.target.value];
+      setInput(point ? { point, lat: String(point.lat), lon: String(point.lon) } : blankCoordinates);
     }}>
       <option value="new">New point</option>
       {points.map((_, index) => <option key={index} value={index}>Point {index + 1}</option>)}
     </select></label>
     <div className="rr-pair">
-      <label className="field"><span className="lbl">Latitude</span><input className="input n" inputMode="decimal" value={lat} onChange={e => setLat(e.target.value)} /></label>
-      <label className="field"><span className="lbl">Longitude</span><input className="input n" inputMode="decimal" value={lon} onChange={e => setLon(e.target.value)} /></label>
+      <label className="field"><span className="lbl">Latitude</span><input className="input n" inputMode="decimal" value={lat} onChange={e => setInput({ ...coordinates, lat: e.target.value })} /></label>
+      <label className="field"><span className="lbl">Longitude</span><input className="input n" inputMode="decimal" value={lon} onChange={e => setInput({ ...coordinates, lon: e.target.value })} /></label>
     </div>
-    <button type="button" className="btn btn-s" disabled={!valid || (position !== "new" && !points[position])} onClick={() => {
+    <button type="button" className="btn btn-s" disabled={!valid} onClick={() => {
       const point = { lat: Number(lat), lon: Number(lon) };
-      if (position === "new") onAdd(point); else onMove(Number(position), point);
-    }}>{position === "new" ? "Add route point" : "Move route point"}</button>
-    {position !== "new" && points[position] && <button type="button" className="btn btn-g" onClick={async () => {
-      if (await onRemove(Number(position))) { setPosition("new"); setLat(""); setLon(""); }
+      if (index < 0) onAdd(point);
+      else {
+        onMove(index, point);
+        setInput({ ...coordinates, point });
+      }
+    }}>{index < 0 ? "Add route point" : "Move route point"}</button>
+    {index >= 0 && <button type="button" className="btn btn-g" onClick={async () => {
+      if (await onRemove(index)) setInput(blankCoordinates);
     }}>Remove route point</button>}
   </div></details>;
 }
@@ -66,7 +75,8 @@ export function CourseEditor({ owner, program, initialCourse, todayKey, onSavePr
   const [busy, setBusy] = useState(false);
   const [changes, setChanges] = useState([]);
   const [selected, setSelected] = useState(null);
-  const [pointSelection, setPointSelection] = useState("");
+  const [checkpointPoint, setCheckpointPoint] = useState(null);
+  const checkpointIndex = draft.points.indexOf(checkpointPoint);
   const file = useRef(null);
   const saving = useRef(false);
   const { confirm, confirmDialog } = useConfirm();
@@ -96,7 +106,6 @@ export function CourseEditor({ owner, program, initialCourse, todayKey, onSavePr
       return [{ ...cp, pointIndex: cp.pointIndex > index ? cp.pointIndex - 1 : cp.pointIndex }];
     });
     change({ ...draft, points, checkpoints });
-    setPointSelection("");
     return true;
   };
   const move = (index, point) => change({ ...draft, points: draft.points.map((p, i) => i === index ? point : p) });
@@ -172,11 +181,11 @@ export function CourseEditor({ owner, program, initialCourse, todayKey, onSavePr
     </div>
     <CoordinateInput points={draft.points} onAdd={add} onMove={move} onRemove={remove} />
     {draft.points.length > 1 && <div className="rr-actions">
-      <label className="field grow"><span className="lbl">Checkpoint position</span><select className="input" value={pointSelection} onChange={e => setPointSelection(e.target.value)}>
+      <label className="field grow"><span className="lbl">Checkpoint position</span><select className="input" value={checkpointIndex < 1 ? "" : checkpointIndex} onChange={e => setCheckpointPoint(draft.points[e.target.value] ?? null)}>
         <option value="">Choose route point</option>
         {draft.points.slice(1).map((_, i) => <option key={i} value={i + 1}>Point {i + 2} · {(distances[i + 1] / 1000).toFixed(2)} km</option>)}
       </select></label>
-      <button type="button" className="btn btn-s btn-sm" disabled={pointSelection === ""} onClick={() => checkpoint(Number(pointSelection))}>Set checkpoint</button>
+      <button type="button" className="btn btn-s btn-sm" disabled={checkpointIndex < 1} onClick={() => checkpoint(checkpointIndex)}>Set checkpoint</button>
     </div>}
     {draft.checkpoints.length > 0 && <ul className="rows">
       {draft.checkpoints.map(cp => <li key={cp.id}><button type="button" className="row" aria-expanded={cp.id === selected} onClick={() => setSelected(cp.id === selected ? null : cp.id)}>
@@ -187,7 +196,9 @@ export function CourseEditor({ owner, program, initialCourse, todayKey, onSavePr
       <label className="field"><span className="lbl">Checkpoint name</span><input className="input" value={active.name} maxLength={120} onChange={e => editCheckpoint(active.id, { name: e.target.value })} /></label>
       <div className="rr-pair">
         <label className="field"><span className="lbl">Station type</span><select className="input" value={active.kind} onChange={e => editCheckpoint(active.id, { kind: e.target.value })}>
-          {checkpointKinds.map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}</select></label>
+          {checkpointKinds.map(k => <option key={k} value={k} disabled={k === "finish" &&
+            (active.pointIndex !== draft.points.length - 1 || draft.checkpoints.some(cp => cp.kind === "finish" && cp.id !== active.id))}>
+            {k[0].toUpperCase() + k.slice(1)}</option>)}</select></label>
         <label className="field"><span className="lbl">Target elapsed time</span><input className="input n" placeholder="m:ss or h:mm:ss" value={active.time} onChange={e => editCheckpoint(active.id, { time: e.target.value })} /></label>
       </div>
       <label className="field"><span className="lbl">Station instructions</span><input className="input" placeholder="e.g. Take gel and refill bottle" value={active.instruction || ""} maxLength={240} onChange={e => editCheckpoint(active.id, { instruction: e.target.value })} /></label>

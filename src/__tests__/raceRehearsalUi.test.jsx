@@ -50,6 +50,41 @@ it("reindexes checkpoints after map insertion and deliberate removal, moves the 
   expect(saved.__rehearsal.checkpoints[0]).toMatchObject({ targetSeconds: 30, instruction: "Water top-up" });
 });
 
+it("keeps point edits on the selected location when a checkpoint inserts a point earlier in the course", async () => {
+  const save = vi.fn().mockResolvedValue(true);
+  render(<RaceRehearsal {...props} onSaveProgram={save} />);
+  click("Edit course");
+  edit("Route point", "2");
+  edit("Checkpoint position", "2");
+  click("Choose mid-segment");
+  expect(screen.getByLabelText("Route point").value).toBe("3");
+  expect(screen.getByLabelText("Checkpoint position").value).toBe("3");
+  expect(within(screen.getByLabelText("Station type")).getByRole("option", { name: "Finish" }).disabled).toBe(true);
+  click("Set checkpoint");
+  expect(screen.getByLabelText("Checkpoint name").value).toBe("Finish");
+  edit("Latitude", "40.04");
+  click("Move route point");
+  click("Save course");
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(save.mock.calls[0][0].__rehearsal.points.map(p => p.lat)).toEqual([40, 40.005, 40.01, 40.04]);
+});
+
+it("clears stale point selections and coordinates after a GPX replacement", async () => {
+  render(<RaceRehearsal {...props} onSaveProgram={vi.fn()} />);
+  click("Edit course");
+  edit("Route point", "1");
+  edit("Checkpoint position", "1");
+  edit("Latitude", "41.55");
+  const file = { size: 160, text: async () => '<gpx><rte><name>Other route</name><rtept lat="35" lon="-106"/><rtept lat="35.1" lon="-106"/></rte></gpx>' };
+  fireEvent.change(screen.getByLabelText("GPX file"), { target: { files: [file] } });
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace route" }));
+  await screen.findByDisplayValue("Other route");
+  expect(screen.getByLabelText("Route point").value).toBe("new");
+  expect(screen.getByLabelText("Latitude").value).toBe("");
+  expect(screen.getByLabelText("Checkpoint position").value).toBe("");
+  expect(screen.getByRole("button", { name: "Set checkpoint" }).disabled).toBe(true);
+});
+
 it("imports a GPX draft, restores it after navigation, and clears only after confirmation", async () => {
   const options = { ...props, program: {}, onSaveProgram: vi.fn() };
   const initial = render(<RaceRehearsal {...options} />);

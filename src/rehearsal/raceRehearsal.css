@@ -1,4 +1,4 @@
-.race-rehearsal { width: 100%; max-width: 820px; margin: 0 auto; padding: 20px 16px 32px; }
+.race-rehearsal { width: 100%; max-width: 820px; margin: 0 auto; padding: 20px 16px calc(32px + var(--tabbar-h, 0px) + env(safe-area-inset-bottom, 0px)); }
 .rr-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .rr-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rr-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; }

@@ -32,6 +32,7 @@
 }
 .course-map-pin.checkpoint { background-color: #8c3b18; }
 .course-map-pin.waypoint::after { content: ""; width: 9px; height: 9px; border: 2px solid #0b5174; border-radius: 50%; background: white; }
+.course-map-pin.leaflet-marker-draggable { touch-action: none; }
 .course-map-pin:focus-visible { outline: 3px solid #d07815; outline-offset: 2px; }
 @media (max-width: 360px) {
   .course-map-view { height: 260px; }

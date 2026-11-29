@@ -84,7 +84,7 @@ function EffortRating({ value, onChange }) {
   );
 }
 
-export function SessionComplete({ unit = "lb", partial = false, boxScore, finisher, onDismiss, dateKey = "", sessionName = "", effort = "", onEffort = null, pulse, workout, data }) {
+export function SessionComplete({ unit = "lb", partialSetCount = null, boxScore, finisher, onDismiss, dateKey = "", sessionName = "", effort = "", onEffort = null, pulse, workout, data }) {
   const b = boxScore || {};
   const lifts = b.lifts || [];
   const compare = b.tonnageCompare || null;
@@ -104,8 +104,10 @@ export function SessionComplete({ unit = "lb", partial = false, boxScore, finish
           <div className="mo-print" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <header style={{ borderTop: "3px solid var(--ink)", paddingTop: 14, display: "flex", flexDirection: "column", gap: 8 }}>
               {(dateKey || sessionName) && <p className="t-s c2">{[dayLabel(dateKey), sessionName].filter(Boolean).join(" · ")}</p>}
-              <h2 className="t-xl">{partial ? "Session ended early." : b.headline || "Session logged."}</h2>
-              {lifts.length > 0 && <p className="t-s c2">{b.liftsDone} of {lifts.length}{NBSP}exercises done.</p>}
+              <h2 className="t-xl">{partialSetCount != null ? "Session ended early." : b.headline || "Session logged."}</h2>
+              {partialSetCount != null
+                ? <p className="t-s c2">{partialSetCount} {partialSetCount === 1 ? "set" : "sets"} logged in this session.</p>
+                : lifts.length > 0 && <p className="t-s c2">{b.liftsDone} of {lifts.length}{NBSP}exercises done.</p>}
               {b.watch && <p className="t-s c2" data-testid="box-watch">On your watch: {watchLiftLine(b.watch)}.</p>}
             </header>
 

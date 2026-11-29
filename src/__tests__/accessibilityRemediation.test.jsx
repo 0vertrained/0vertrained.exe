@@ -37,6 +37,19 @@ describe("accessibility remediation", () => {
     expect(screen.getByRole("table", { name: "Sets this week by muscle" })).toBeTruthy();
   });
 
+  it.each([
+    ["rehearsal/raceRehearsal.css", ".race-rehearsal"],
+    ["climb/raceTheClimb.css", ".cl-shell"],
+  ])("lets the last controls in %s scroll clear of the tabs and home indicator", (file, selector) => {
+    const src = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(readFileSync(resolve(src, file), "utf8"));
+    const rule = Array.from(sheet.cssRules).find(rule => rule.selectorText === selector);
+    const padding = rule?.style.getPropertyValue("padding") || "";
+    expect(padding).toContain("var(--tabbar-h");
+    expect(padding).toContain("env(safe-area-inset-bottom");
+  });
+
   it("reserves room for the tab bar only where the tab bar shows", () => {
     const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
     const css = readFileSync(resolve(root, "src/ledger.css"), "utf8");

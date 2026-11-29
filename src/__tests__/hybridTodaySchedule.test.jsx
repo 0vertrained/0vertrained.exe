@@ -31,7 +31,11 @@ function mountSchedule({ dateKey = friday, start = "2026-11-23", racePlan = null
   if (racePlan) base.__raceBuild = racePlan;
   const data = { [dateKey]: day };
   const live = liveTrainingWeek({ program: base, data, dateKey, currentDateKey: dateKey });
-  if (partial) day.workout.sessionState = { am: { status: "partial" } };
+  if (partial) {
+    day.workout.sessionState = { am: { status: "partial" } };
+    const [firstLift] = flattenProgramLifting(live[todayName]);
+    day.workout.exercises[firstLift.name] = { sets: [{ done: true, weight: "50", reps: "8" }] };
+  }
   if (liftingComplete) {
     for (const exercise of flattenProgramLifting(live[todayName])) {
       day.workout.exercises[exercise.name] = { sets: Array.from({ length: exercise.sets }, () => ({ done: true, weight: "50", reps: "8" })) };
@@ -75,6 +79,10 @@ describe("Road & Trail Hybrid on Today", () => {
     expect(card.getByRole("button", { name: "Start run" })).toBeTruthy();
     expect(card.getByText(/Ended early · 0 of/)).toBeTruthy();
     expect(card.queryByRole("button", { name: /(?:Start|Resume) session/ })).toBeNull();
+    fireEvent.click(card.getByRole("button", { name: "Box Score" }));
+    const summary = within(screen.getByRole("dialog", { name: "The Box Score" }));
+    expect(summary.getByText("1 set logged in this session.")).toBeTruthy();
+    expect(summary.queryByText(/1 of 1 exercises done/i)).toBeNull();
   });
 
   it("opens Friday PM directly from Today after finishing AM and saves only that skip", async () => {

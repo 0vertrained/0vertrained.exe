@@ -66,6 +66,35 @@ describe("race rehearsal course map", () => {
     expect(document.querySelectorAll(".leaflet-overlay-pane path").length).toBeGreaterThan(0);
   });
 
+  it("draws an out-and-back through earlier pins without appending the current endpoint again", () => {
+    const add = vi.fn();
+    const { rerender } = mount({ points: points.slice(0, 2), mode: "draw", onAddPoint: add });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(add).toHaveBeenLastCalledWith(points[0]);
+
+    rerender(<CourseMap points={points} mode="draw" onAddPoint={add} />);
+    fireEvent.click(screen.getByRole("button", { name: "Waypoint 2" }));
+    expect(add).toHaveBeenLastCalledWith(points[1]);
+    fireEvent.click(screen.getByTitle("Finish"));
+    expect(add).toHaveBeenCalledTimes(2);
+  });
+
+  it("reserves one-finger map panning for Explore on touch screens while keeping editable pins and zoom", () => {
+    vi.stubGlobal("navigator", Object.create(navigator, { maxTouchPoints: { value: 5 } }));
+    const props = { points, onMovePoint: vi.fn(), onAddPoint: vi.fn() };
+    const { map, rerender } = mount({ ...props, mode: "draw" });
+    expect(map.dragging.enabled()).toBe(false);
+    expect(document.querySelector(".course-map-pin.leaflet-marker-draggable")).toBeTruthy();
+    expect(map.touchZoom.enabled()).toBe(true);
+    rerender(<CourseMap {...props} mode="pan" />);
+    expect(map.dragging.enabled()).toBe(true);
+    rerender(<CourseMap {...props} mode="checkpoint" />);
+    expect(map.dragging.enabled()).toBe(false);
+    expect(map.touchZoom.enabled()).toBe(true);
+    rerender(<CourseMap {...props} readOnly />);
+    expect(map.dragging.enabled()).toBe(true);
+  });
+
   it("moves the correct waypoint and supports closing a circuit at the start", () => {
     const move = vi.fn(), add = vi.fn();
     const { map } = mount({ points, mode: "draw", onMovePoint: move, onAddPoint: add });

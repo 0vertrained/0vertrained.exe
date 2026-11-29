@@ -685,8 +685,10 @@ function WorkoutRunner({
         )}
 
         {!online && (
-          <p className="banner" data-testid="session-offline-stamp" role="status" style={{ margin: "8px 16px 0" }}>
-            <Icon name="offline" size="s" /><span>Offline. Every set stays on this phone and syncs later.</span>
+          <p className="banner" data-testid="session-offline-stamp" role={storageRisk ? "alert" : "status"} style={{ margin: "8px 16px 0" }}>
+            <Icon name={storageRisk ? "warn" : "offline"} size="s" /><span>{storageRisk
+              ? "Device storage is unavailable. Keep the app open and reconnect to sync your latest sets."
+              : "Offline. Every set stays on this phone and syncs later."}</span>
           </p>
         )}
 

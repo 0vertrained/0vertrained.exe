@@ -475,6 +475,43 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
     expect(dataLayer.saveSettings).not.toHaveBeenCalled();
   }, 20000);
 
+  it("shows file import errors beside the picker even when an app update is waiting, and clears them on retry", async () => {
+    h.store.settings = { ...PROFILE };
+    render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Your data/ }, WAIT));
+    fireEvent(window, new Event("ovt:service-worker-update"));
+    const panel = screen.getByRole("region", { name: "Import" });
+    const picker = within(panel).getByRole("button", { name: /Import from a file/ });
+    const input = screen.getByLabelText("Import data from JSON file");
+    const choose = (json) => fireEvent.change(input, { target: { files: [new File([json], "test.json", { type: "application/json" })] } });
+    choose("{");
+    expect((await within(panel).findByRole("alert", {}, WAIT)).textContent).toMatch(/file.*valid JSON/);
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+    fireEvent.click(picker);
+    expect(within(panel).queryByRole("alert")).toBeNull();
+    const reader = vi.spyOn(FileReader.prototype, "readAsText").mockImplementationOnce(function () {
+      this.dispatchEvent(new ProgressEvent("error"));
+    });
+    try {
+      choose("{}");
+      expect((await within(panel).findByRole("alert", {}, WAIT)).textContent).toMatch(/read the backup file/);
+    } finally { reader.mockRestore(); }
+    choose('{"2026-10-21":{"nutrition":{"water":24}}}');
+    expect(await screen.findByRole("dialog", { name: "Review backup" }, WAIT)).toBeTruthy();
+    expect(within(panel).queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    choose("{");
+    await within(panel).findByRole("alert", {}, WAIT);
+    await act(async () => { h.authCb("SIGNED_OUT", null); });
+    await act(async () => { h.authCb("SIGNED_IN", { user: { id: "user-b", email: "b@example.com" }, access_token: "t4" }); });
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Your data/ }, WAIT));
+    expect(within(screen.getByRole("region", { name: "Import" })).queryByRole("alert")).toBeNull();
+  }, 20000);
+
   it("previews a full restore, keeps it retryable after failure, and commits matching data only on confirmation", async () => {
     h.store.settings = { ...PROFILE };
     h.store.entries = { "2026-10-20": { body: { weight: "200" } } };
@@ -488,14 +525,23 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
       fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
       fireEvent.click(await screen.findByRole("button", { name: /^Your data/ }, WAIT));
       fireEvent.click(await screen.findByRole("button", { name: /Import from pasted text/ }, WAIT));
-      fireEvent.change(screen.getByRole("textbox", { name: "Backup" }), { target: { value: JSON.stringify(raw) } });
+      const paste = screen.getByRole("dialog", { name: "Import from pasted text" });
+      const input = within(paste).getByRole("textbox", { name: "Backup" });
+      const review = within(paste).getByRole("button", { name: "Review backup" });
+      expect(review.disabled).toBe(true);
+      fireEvent.change(input, { target: { value: "{" } });
+      fireEvent.click(review);
+      expect((await within(paste).findByRole("alert")).textContent).toMatch(/JSON/);
+      expect(input.value).toBe("{");
+      fireEvent.change(input, { target: { value: JSON.stringify(raw) } });
+      expect(within(paste).queryByRole("alert")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Review backup" }));
       const preview = await screen.findByRole("dialog", { name: "Review backup" }, WAIT);
       expect(preview.textContent).toContain("2026-10-21");
       expect(preview.textContent).toContain("incomplete history");
       expect(write).not.toHaveBeenCalled();
       fireEvent.click(within(preview).getByRole("button", { name: "Restore backup" }));
-      await screen.findByText("Server busy", {}, WAIT);
+      expect((await within(preview).findByRole("alert", {}, WAIT)).textContent).toBe("Server busy");
       const cache = () => JSON.parse(localStorage.getItem(`ovt-cache-${h.user.id}`));
       expect(cache().program.__raceBuild).toBeUndefined();
       fireEvent.click(within(preview).getByRole("button", { name: "Restore backup" }));

@@ -12,14 +12,14 @@ const done = (weight, reps, extra = {}) => ({ weight: String(weight), reps: Stri
 const HISTORY = { "2026-07-13": { workout: { exercises: { Bench: { sets: [done(185, 8), done(185, 8)] } } } } };
 const LIFTING = [{ name: "Bench", sets: 2, reps: 8 }, { name: "Dip", sets: 1, reps: 10 }];
 
-function mountRunner({ owner = "runner-athlete", workout = { exercises: {}, sessionState: {} }, settings = {}, lifting = LIFTING, onClose = vi.fn(), onFinish = vi.fn() } = {}) {
+function mountRunner({ appOnline, storageRisk, owner = "runner-athlete", workout = { exercises: {}, sessionState: {} }, settings = {}, lifting = LIFTING, onClose = vi.fn(), onFinish = vi.fn() } = {}) {
   const updates = vi.fn();
   function Harness() {
     const [state, setState] = useState(workout);
     const onUpdate = (path, value) => { updates(path, value); setState((prev) => setEntryPath(prev, entryPathKeys(path).slice(1), value)); };
     return (
       <ThemeProvider>
-        <SessionMode owner={owner} open onClose={onClose} onFinish={onFinish} lifting={lifting} workoutData={state} onUpdate={onUpdate} todayKey="2026-07-20" allData={HISTORY} todayName="Monday" settings={settings} sessionLabel="Push" />
+        <SessionMode owner={owner} appOnline={appOnline} storageRisk={storageRisk} open onClose={onClose} onFinish={onFinish} lifting={lifting} workoutData={state} onUpdate={onUpdate} todayKey="2026-07-20" allData={HISTORY} todayName="Monday" settings={settings} sessionLabel="Push" />
       </ThemeProvider>
     );
   }
@@ -29,6 +29,12 @@ function mountRunner({ owner = "runner-athlete", workout = { exercises: {}, sess
 }
 
 describe("the session runner", () => {
+  it("warns when an offline set cannot be saved on the device", () => {
+    const { ui } = mountRunner({ appOnline: false, storageRisk: true });
+    expect(ui.getByRole("alert").textContent).toContain("Keep the app open and reconnect");
+    expect(ui.queryByText(/Every set stays on this phone/)).toBeNull();
+  });
+
   it("reopens the signed-in athlete’s setup and pairing on a shared device", () => {
     localStorage.clear();
     localStorage.setItem("ovt_exercise_notes_v1", JSON.stringify({ Bench: "Unowned note" }));

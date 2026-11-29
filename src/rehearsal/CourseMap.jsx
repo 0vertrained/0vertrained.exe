@@ -96,6 +96,14 @@ export function CourseMap({ points = EMPTY, checkpoints = EMPTY, mode = "pan", o
   }, []);
 
   useEffect(() => {
+    // Let a one-finger swipe scroll the form when picking points on touch
+    // screens. Leaflet's separate pinch-zoom and marker handlers stay active.
+    const drag = mapRef.current.dragging;
+    if (navigator.maxTouchPoints > 0 && !readOnly && mode !== "pan") drag.disable();
+    else drag.enable();
+  }, [mode, readOnly]);
+
+  useEffect(() => {
     const map = mapRef.current;
     const old = previous.current;
     // A file import or selection of another course replaces the geometry.
@@ -148,7 +156,7 @@ export function CourseMap({ points = EMPTY, checkpoints = EMPTY, mode = "pan", o
         const icon = L.divIcon({ html: symbol, className: "course-map-pin " + (checkpointsHere ? "checkpoint" : endpoint ? "endpoint" : "waypoint"),
           iconSize: [26, 26], iconAnchor: [13, 13] });
         const marker = L.marker(latLng(point), { icon, title, draggable: edit && canDrag,
-          keyboard: place || Boolean(checkpointsHere) || (edit && i === 0), zIndexOffset: checkpointsHere ? 300 : endpoint ? 200 : 0,
+          keyboard: place || Boolean(checkpointsHere) || (edit && i !== points.length - 1), zIndexOffset: checkpointsHere ? 300 : endpoint ? 200 : 0,
           bubblingMouseEvents: false }).addTo(handles);
         marker.getElement()?.setAttribute("aria-label", title);
         marker.bindTooltip(tooltip(title), { direction: "top", offset: [0, -9] });
@@ -160,8 +168,7 @@ export function CourseMap({ points = EMPTY, checkpoints = EMPTY, mode = "pan", o
         marker.on("click", () => {
           setNotice("");
           if (place) actions.current.onPickPoint?.(i);
-          else if (edit && i === 0 && points.length > 2 &&
-              (point.lat !== points.at(-1)?.lat || point.lon !== points.at(-1)?.lon)) actions.current.onAddPoint?.({ lat: point.lat, lon: point.lon });
+          else if (edit && !samePoint(point, points.at(-1))) actions.current.onAddPoint?.({ lat: point.lat, lon: point.lon });
         });
       });
     }

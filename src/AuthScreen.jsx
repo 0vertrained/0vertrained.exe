@@ -180,7 +180,9 @@ function SignUp({ username, setUsername, onAuthed, capacity, retryCapacity, onUn
   const [phrase] = useState(() => suggestRecoveryPhrase());
   const [ownPhrase, setOwnPhrase] = useState(false);
   const [custom, setCustom] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [savedPhrase, setSavedPhrase] = useState(null);
+  const chosen = ownPhrase ? custom.trim() : phrase;
+  const saved = savedPhrase === chosen;
   const [copied, setCopied] = useState("");
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
@@ -207,7 +209,6 @@ function SignUp({ username, setUsername, onAuthed, capacity, retryCapacity, onUn
 
   const finish = async () => {
     if (busy || capacity !== "open") return;
-    const chosen = ownPhrase ? custom.trim() : phrase;
     const next = {
       phrase: ownPhrase && chosen.length < 8 ? "Use at least 8 characters." : "",
       saved: saved ? "" : "Tick the box once the phrase is saved.",
@@ -274,7 +275,7 @@ function SignUp({ username, setUsername, onAuthed, capacity, retryCapacity, onUn
         )}
         <div className="field">
           <label style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 48 }}>
-            <input id="signup-saved" type="checkbox" checked={saved} onChange={(event) => setSaved(event.target.checked)} aria-invalid={errors.saved ? "true" : undefined} aria-describedby={errors.saved ? "signup-saved-err" : undefined} style={{ width: 24, height: 24, margin: 0, accentColor: "var(--ink)", flex: "none" }} />
+            <input id="signup-saved" type="checkbox" checked={saved} onChange={(event) => setSavedPhrase(event.target.checked ? chosen : null)} aria-invalid={errors.saved ? "true" : undefined} aria-describedby={errors.saved ? "signup-saved-err" : undefined} style={{ width: 24, height: 24, margin: 0, accentColor: "var(--ink)", flex: "none" }} />
             <span className="t-b">I saved it somewhere safe</span>
           </label>
           {errors.saved && <FieldError id="signup-saved-err">{errors.saved}</FieldError>}

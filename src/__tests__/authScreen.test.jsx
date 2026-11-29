@@ -135,6 +135,7 @@ describe("Create an account", () => {
 
     auth.signUp.mockResolvedValue({ user: { id: "u3" } });
     type("Your own recovery phrase", "My Own Phrase 7");
+    fireEvent.click(screen.getByLabelText("I saved it somewhere safe"));
     fireEvent.click(screen.getByRole("button", { name: "Finish" }));
     await waitFor(() => expect(auth.signUp).toHaveBeenCalledWith(expect.objectContaining({ recoveryPhrase: "My Own Phrase 7" })));
   });
@@ -149,6 +150,24 @@ describe("Create an account", () => {
     fireEvent.click(screen.getByRole("button", { name: "Finish" }));
     expect(await screen.findByText("That username is taken.")).toBeTruthy();
     expect(screen.getByLabelText("Username", { selector: "input" }).getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("requires confirmation for the actual recovery phrase submitted", async () => {
+    await openAt("#signup");
+    type("Username", "athlete01");
+    type("Password", "secret-pass1");
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const saved = screen.getByLabelText("I saved it somewhere safe");
+    fireEvent.click(saved);
+    fireEvent.click(screen.getByRole("button", { name: "Use my own phrase instead" }));
+    type("Your own recovery phrase", "my own first phrase");
+    expect(saved.checked).toBe(false);
+    fireEvent.click(saved);
+    type("Your own recovery phrase", "another recovery phrase");
+    expect(saved.checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    expect(auth.signUp).not.toHaveBeenCalled();
+    expect(screen.getByText("Tick the box once the phrase is saved.")).toBeTruthy();
   });
 
   it("ends somewhere useful when the beta is full", async () => {

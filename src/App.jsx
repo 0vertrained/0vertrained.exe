@@ -236,6 +236,8 @@ function AppInner({ onThemeChange }) {
   const [toast, setToast]         = useState(null);
   const [exportModal, setExportModal] = useState(null);
   const [restorePreview, setRestorePreview] = useState(null);
+  const [fileImportError, setFileImportError] = useState(null);
+  const activeFileRead = useRef(null);
   const restoreLock = useRef(false);
   const [importOpen, setImportOpen]   = useState(false);
   const [isOnline, setIsOnline] = useState(true);
@@ -450,7 +452,7 @@ function AppInner({ onThemeChange }) {
       // close what was open (the export screen holds the last account's whole
       // history) and start the next sign-in on Today.
       setOverlay(null); setSettingsOpen(false); setTab("Today");
-      setExportModal(null); setImportOpen(false); setRestorePreview(null); setLogDate(null); setCoachOpen(false);
+      setExportModal(null); setImportOpen(false); setRestorePreview(null); setFileImportError(null); activeFileRead.current = null; setLogDate(null); setCoachOpen(false);
       hasLoadedRef.current = null;
       setCacheStatus({ cached: false });
       return;
@@ -1104,12 +1106,14 @@ function AppInner({ onThemeChange }) {
 
   const importFromText = (text, current = beginBackup(), fromFile = false) => {
     if (!current()) return;
-    if (typeof text !== "string") { showToast("Could not read the backup."); return; }
-    if (!fromFile && new Blob([text]).size > PASTE_LIMIT_BYTES) { showToast("For backups over 50 MB, choose Import from a file."); return; }
+    if (typeof text !== "string") return "Could not read the backup.";
+    if (!fromFile && new Blob([text]).size > PASTE_LIMIT_BYTES) return "For backups over 50 MB, choose Import from a file.";
     let raw;
-    try { raw = JSON.parse(text); } catch { showToast("Invalid JSON"); return; }
+    try { raw = JSON.parse(text); } catch {
+      return fromFile ? "This file does not contain valid JSON. Choose a JSON backup file." : "Invalid JSON. Paste the full text of your backup.";
+    }
     const backup = readTrainingBackup(raw);
-    if (backup.error) { showToast(backup.error); return; }
+    if (backup.error) return backup.error;
     setRestorePreview({ owner: accountOwner, current, backup });
     setImportOpen(false);
   };
@@ -1117,11 +1121,10 @@ function AppInner({ onThemeChange }) {
   const confirmRestore = async () => {
     const { backup, current } = restorePreview;
     if (!current() || restoreLock.current) return;
-    if (!demoMode && (!integrationAccountReady || refreshing)) { showToast("Reconnect and finish syncing this account before restoring."); return; }
+    if (!demoMode && (!integrationAccountReady || refreshing)) return "Reconnect and finish syncing this account before restoring.";
     if (!demoMode && Object.keys(entryQueue.pending()).length) {
       entryQueue.retry();
-      showToast("Sync your pending changes before restoring. Then try again.");
-      return;
+      return "Sync your pending changes before restoring. Then try again.";
     }
     restoreLock.current = true;
     setImporting({ owner: accountOwner, current });
@@ -1132,7 +1135,7 @@ function AppInner({ onThemeChange }) {
         if (!current()) return;
         const res = await restoreTrainingBackup(backup, accountOwner);
         if (!current()) return;
-        if (res.error) { showToast(res.error); return; }
+        if (res.error) return res.error;
       }
       const imported = { ...hydrateEntryDays(backup.entries), ...(!demoMode && entryQueue.pending()) };
       const nextSettings = { ...settingsRef.current, ...backup.preferences };
@@ -1148,7 +1151,7 @@ function AppInner({ onThemeChange }) {
       }
       setRestorePreview(null);
       showToast(demoMode ? "Backup restored in demo" : "Backup restored");
-    } catch { if (current()) showToast("Restore could not be confirmed. Keep the file and try again."); }
+    } catch { if (current()) return "Restore could not be confirmed. Keep the file and try again."; }
     finally {
       if (resumeUploads) resumeUploads();
       restoreLock.current = false;
@@ -1156,14 +1159,31 @@ function AppInner({ onThemeChange }) {
     }
   };
 
-  const importFile = (e) => {
-    const file = e.target.files[0]; if (!file) return;
-    const current = beginBackup();
-    if (!current()) return;
+  const clearFileImport = () => {
+    activeFileRead.current = null;
+    setFileImportError(null);
+  };
+
+  const importFile = event => {
+    clearFileImport();
+    const file = event.target.files[0];
+    event.target.value = "";
+    const session = beginBackup();
+    if (!file || !session()) return;
     const reader = new FileReader();
-    reader.onload = ev => importFromText(ev.target.result, current, true);
-    reader.onerror = () => { if (current()) showToast("Could not read the backup file."); };
-    reader.readAsText(file); e.target.value = "";
+    activeFileRead.current = reader;
+    const current = () => activeFileRead.current === reader && session();
+    const report = message => {
+      if (current()) setFileImportError({ owner: accountOwner, session, message });
+    };
+    reader.onload = () => {
+      if (!current()) return;
+      const error = importFromText(reader.result, session, true);
+      if (error) report(error);
+    };
+    const readFailed = () => report("Could not read the backup file. Choose the file again.");
+    reader.onerror = readFailed;
+    try { reader.readAsText(file); } catch { readFailed(); }
   };
 
   // Funnel: mark the wearable-connected step once per session. Lives
@@ -1279,6 +1299,7 @@ function AppInner({ onThemeChange }) {
               owner={integrationAccountReady ? accountOwner : null} view={profileView} onView={setProfileView}
               username={myUsername} demoMode={demoMode}
               exportJSON={exportJSON} exportCSV={exportCSV} fileRef={fileRef}
+              fileImportError={fileImportError?.owner === accountOwner && fileImportError?.session() ? fileImportError.message : null}
               onPasteImport={() => setImportOpen(accountOwner)}
               onSettings={(section) => openSettings(section || null, null, "Profile")}
               onLogout={handleLogout} onDelete={handleDeleteAccount}
@@ -1374,7 +1395,7 @@ function AppInner({ onThemeChange }) {
           ? <Toast>{toast}</Toast>
           : <Toast action={toast.action} onAction={() => { toast.onAction?.(); setToast(null); }}>{toast.text}</Toast>)}
       </div>
-      <input ref={fileRef} type="file" accept=".json" aria-label="Import data from JSON file" style={{ display:"none" }} onChange={importFile} />
+      <input ref={fileRef} type="file" accept=".json" aria-label="Import data from JSON file" style={{ display:"none" }} onClick={clearFileImport} onChange={importFile} />
       {exportModal && exportModal.owner === accountOwner && <ExportModal modal={exportModal} onClose={() => setExportModal(null)} showToast={showToast} />}
       {settingsOpen && accountReady && <Suspense fallback={null}><SettingsScreen key={accountOwner} owner={integrationAccountReady ? accountOwner : null} integrationRevision={integrationRevision} settings={settings} onSave={handleSaveSettings} onPatch={handlePatchSettings} onClose={() => setSettingsOpen(false)} busy={settingsBusy} onThemeChange={handleThemeChange} currentTheme={themeId} initialSection={settingsLanding.section} notice={settingsLanding.notice} backLabel={settingsLanding.from} loggedDays={countLoggedDays(data)} currentTab={tab} /></Suspense>}
       {restorePreview?.owner === accountOwner && restorePreview?.current() && <RestorePreview backup={restorePreview.backup}
@@ -1468,6 +1489,12 @@ function ExportModal({ modal, onClose, showToast }) {
 }
 
 function RestorePreview({ backup, busy, onConfirm, onClose }) {
+  const [error, setError] = useState("");
+  const restore = async () => {
+    setError("");
+    const message = await onConfirm();
+    if (message) setError(message);
+  };
   const dates = Object.keys(backup.entries).sort();
   return <Flow label="Review backup" onClose={onClose}><div className="shell">
     <TopBar title="Review backup" close="Cancel" onClose={onClose} />
@@ -1477,13 +1504,14 @@ function RestorePreview({ backup, busy, onConfirm, onClose }) {
       <p className="t-b">{backup.legacy ? "This older backup contains daily logs only." : "Restore the weekly program, its race and session schedule, and the training preferences in this file."}</p>
       {!backup.legacy && <p className="t-s c2">Your account and connected devices keep their current settings.</p>}
       {backup.partial && <p role="status">This file was exported with an incomplete history.</p>}
-    </div><div className="foot"><button type="button" className="btn btn-p btn-b" disabled={busy} onClick={onConfirm}>{busy ? "Restoring…" : "Restore backup"}</button></div>
+    </div><div className="foot">{error && <p className="err" role="alert">{error}</p>}<button type="button" className="btn btn-p btn-b" disabled={busy} onClick={restore}>{busy ? "Restoring…" : "Restore backup"}</button></div>
   </div></Flow>;
 }
 
 // Paste a backup's JSON and import it.
 function ImportModal({ onImport, onClose, busy }) {
   const [text, setText] = useState("");
+  const [error, setError] = useState("");
   const empty = !text.trim();
   return (
     <Flow label="Import from pasted text" onClose={onClose}>
@@ -1491,9 +1519,9 @@ function ImportModal({ onImport, onClose, busy }) {
         <TopBar title="Import from pasted text" close="Close" onClose={onClose} />
         <div className="main" style={{ gap: 12 }}>
           <p className="t-b">Paste the text of an exported backup (JSON), then import it.</p>
-          <label className="field"><span className="lbl">Backup</span><textarea className="input area" rows={10} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} /></label>
+          <label className="field"><span className="lbl">Backup</span><textarea className="input area" rows={10} value={text} aria-invalid={error ? true : undefined} aria-describedby={error ? "paste-backup-error" : undefined} onChange={(e) => { setText(e.target.value); setError(""); }} spellCheck={false} /></label>
         </div>
-        <div className="foot"><button type="button" className="btn btn-p btn-b" disabled={busy} aria-disabled={empty || busy || undefined} onClick={() => !empty && !busy && onImport(text)}>{busy ? "Reading…" : "Review backup"}</button></div>
+        <div className="foot">{error && <p className="err" role="alert" id="paste-backup-error">{error}</p>}<button type="button" className="btn btn-p btn-b" disabled={busy || empty} onClick={() => setError(onImport(text) || "")}>{busy ? "Reading…" : "Review backup"}</button></div>
       </div>
     </Flow>
   );

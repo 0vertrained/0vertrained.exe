@@ -90,7 +90,7 @@ function CoachSettings({ settings, allData, onSaveCoachPreferences, onSaveCoachi
 }
 
 // ── Your data: a backup out, a backup in ─────────────────────────────────────
-function YourData({ onDelete, demoMode, exportJSON, exportCSV, fileRef, onPasteImport }) {
+function YourData({ onDelete, demoMode, exportJSON, exportCSV, fileRef, fileImportError, onPasteImport }) {
   return (
     <div className="shell" data-screen="profile-data">
       <div className="main" style={{ gap: 16 }}>
@@ -102,7 +102,8 @@ function YourData({ onDelete, demoMode, exportJSON, exportCSV, fileRef, onPasteI
         </section>
         <section aria-labelledby="data-import" style={column(8)}>
           <h2 id="data-import" className="t-h">Import</h2>
-          <button type="button" className="btn btn-s btn-b" onClick={() => fileRef?.current?.click()}>Import from a file (JSON)</button>
+          <button type="button" className="btn btn-s btn-b" aria-describedby={fileImportError ? "file-import-error" : undefined} onClick={() => fileRef?.current?.click()}>Import from a file (JSON)</button>
+          {fileImportError && <p id="file-import-error" className="err" role="alert">{fileImportError}</p>}
           <button type="button" className="btn btn-s btn-b" onClick={onPasteImport}>Import from pasted text</button>
         </section>
         <AccountDeletion onDelete={onDelete} demoMode={demoMode} />
@@ -123,7 +124,7 @@ function useNotificationsLine() {
   return line;
 }
 
-export function ProfileScreen({ owner, view = "home", onView, username = null, demoMode = false, settings, allData, showToast, onSettings, onLogout, onDelete, exportJSON, exportCSV, fileRef, onPasteImport, onSaveCoachPreferences, onSaveCoachingSettings }) {
+export function ProfileScreen({ owner, view = "home", onView, username = null, demoMode = false, settings, allData, showToast, onSettings, onLogout, onDelete, exportJSON, exportCSV, fileRef, fileImportError, onPasteImport, onSaveCoachPreferences, onSaveCoachingSettings }) {
   const notifications = useNotificationsLine();
 
   if (view === "notifications") {
@@ -133,7 +134,7 @@ export function ProfileScreen({ owner, view = "home", onView, username = null, d
     return <CoachSettings settings={settings} allData={allData} onSaveCoachPreferences={onSaveCoachPreferences} onSaveCoachingSettings={onSaveCoachingSettings} showToast={showToast} />;
   }
   if (view === "data") {
-    return <YourData key={owner} onDelete={onDelete} demoMode={demoMode} exportJSON={exportJSON} exportCSV={exportCSV} fileRef={fileRef} onPasteImport={onPasteImport} />;
+    return <YourData key={owner} onDelete={onDelete} demoMode={demoMode} exportJSON={exportJSON} exportCSV={exportCSV} fileRef={fileRef} fileImportError={fileImportError} onPasteImport={onPasteImport} />;
   }
 
   const memoryOn = normalizeCoachPreferences(settings?.coachPreferences || DEFAULT_COACH_PREFERENCES).enabled === true;

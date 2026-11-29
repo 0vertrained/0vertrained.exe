@@ -14,9 +14,13 @@ describe("account removal", () => {
   it("lets the athlete cancel safely and retry a failed password", async () => {
     const remove = vi.fn().mockRejectedValue(new Error("Current password did not match."));
     render(<AccountDeletion onDelete={remove} />);
-    fireEvent.click(screen.getByText("Delete my account"));
+    const opener = screen.getByRole("button", { name: "Delete my account" });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: /permanently delete/i }));
     fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "cancelled" } });
     fireEvent.click(screen.getByText("Keep my account"));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete my account" }));
     expect(remove).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Delete my account"));
     expect(screen.getByLabelText("Current password").value).toBe("");

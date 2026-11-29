@@ -150,7 +150,10 @@ export function CurrentSetComposer({
         {!stored.done && options.length > 0 && (
           <Seg
             label="Fill this set from"
-            options={options.slice(0, 2).map((option) => ({ value: option.key, label: option.label }))}
+            options={options.slice(0, 2).map((option) => ({
+              value: option.key,
+              label: <span style={{ minWidth: 0, whiteSpace: "normal", overflowWrap: "anywhere" }}>{option.label}</span>,
+            }))}
             value={chosen}
             onChange={fillFrom}
           />

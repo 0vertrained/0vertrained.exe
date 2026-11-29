@@ -669,7 +669,9 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, integrationRevisio
         <SessionComplete
           unit={weightUnit(settings)} boxScore={boxScore || buildBoxScore({ data: allData, todayKey, todayName: sessionTitle })}
           dateKey={todayKey}
-          sessionName={sessionTitle} partial={endedEarly(activeLiftingSession)}
+          sessionName={sessionTitle}
+          partialSetCount={endedEarly(activeLiftingSession) ? activeLiftingSession.lifting.reduce((count, exercise) =>
+            count + completedSetCount(exercise, wo.exercises[exercise.name] || {}), 0) : null}
           pulse={wo.whoopHeartRate?.[activeLiftingSession.id || "main"]} workout={wo} data={allData}
           effort={wo.rpe}
           onEffort={(score) => updateToday("workout.rpe", String(score))}
