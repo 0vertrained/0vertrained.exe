@@ -40,8 +40,8 @@ describe("Apple-verified Pro access", () => {
       { type: Type.CONSUMABLE }, { productId: "another.subscription" }, { environment: Environment.SANDBOX }]) {
       expect(belongsTo({ ...tx, ...delta }, owner, Environment.PRODUCTION)).toBe(false);
     }
-    expect(environmentFor(owner, {})).toBe(Environment.PRODUCTION);
-    expect(environmentFor(owner, { PRO_SANDBOX_ATHLETES: owner })).toBe(Environment.SANDBOX);
+    expect(environmentFor(owner, "live", {})).toBe(Environment.PRODUCTION);
+    expect(environmentFor(owner, "live", { PRO_SANDBOX_ATHLETES: owner })).toBe(Environment.SANDBOX);
   });
   it("resolves present status with Apple before accepting even a verified purchase", async () => {
     const store = apple(Status.ACTIVE);

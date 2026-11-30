@@ -1,15 +1,17 @@
-import { appleStore, belongsTo, bestEntitlement, currentAppleStatus, environmentFor, result, storeDatabase, verifyAthlete } from "./_store-subscription.js";
+import { appleStore, belongsTo, bestEntitlement, billingMode, currentAppleStatus, environmentFor, result, storeDatabase, verifyAthlete } from "./_store-subscription.js";
 
-export default async function subscription(req) {
+export default async function subscription(req, context) {
   if (!["GET", "POST"].includes(req.method)) return result(405, { error: "Use GET or POST." });
-  if (process.env.PRO_BILLING_ENABLED !== "true") return result(503, { error: "Purchases are not open." });
+  const mode = billingMode(req, context);
+  if (!mode) return result(503, { error: "Purchases are not open." });
   try {
     const owner = await verifyAthlete(req);
     if (!owner) return result(401, { error: "Sign in to manage a subscription." });
-    const environment = environmentFor(owner);
-    const store = appleStore(environment);
+    const environment = environmentFor(owner, mode);
+    if (!environment) return result(403, { error: "This athlete is not enrolled for purchase testing." });
     const db = storeDatabase();
     if (!await db.admitted(owner)) return result(403, { error: "Finish account admission before purchasing." });
+    const store = appleStore(environment);
     const filter = { user_id: "eq." + owner, environment: "eq." + environment };
     let rows = await db.rows(filter);
     if (req.method === "POST") {

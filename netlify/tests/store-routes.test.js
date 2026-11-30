@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Environment, Type } from "@apple/app-store-server-library";
 import { PRO_MONTHLY } from "../../src/billing/products";
-import subscription from "../functions/pro-subscription";
-import notification from "../functions/pro-store-notifications";
+import subscriptionRoute from "../functions/pro-subscription";
+import notificationRoute from "../functions/pro-store-notifications";
 import { appleStore, currentAppleStatus, storeDatabase, verifyAthlete } from "../functions/_store-subscription";
 vi.mock("../functions/_store-subscription.js", async load => ({
   ...await load(), appleStore: vi.fn(), currentAppleStatus: vi.fn(), storeDatabase: vi.fn(), verifyAthlete: vi.fn(),
@@ -12,12 +12,19 @@ vi.mock("../functions/_store-subscription.js", async load => ({
 const owner = "a02cd4bb-0000-4000-a000-000000000001";
 const tx = { originalTransactionId: "101", appAccountToken: owner, bundleId: "com.ramimartinez.overtrained", environment: Environment.PRODUCTION,
   type: Type.AUTO_RENEWABLE_SUBSCRIPTION, productId: PRO_MONTHLY };
-const request = (path, body) => new Request("https://example.test/api/" + path, {
+const publicOrigin = "https://0vertrained.netlify.app";
+const sandboxOrigin = "https://store-sandbox--0vertrained.netlify.app";
+const publicContext = { deploy: { context: "production" } };
+const branchContext = { deploy: { context: "branch-deploy" } };
+const subscription = (req, context = publicContext) => subscriptionRoute(req, context);
+const notification = (req, context = publicContext) => notificationRoute(req, context);
+const request = (path, body, origin = publicOrigin) => new Request(origin + "/api/" + path, {
   method: body ? "POST" : "GET", ...(body && { body: JSON.stringify(body) }),
 });
 let db, store;
 beforeEach(() => {
   vi.stubEnv("PRO_BILLING_ENABLED", "true"); vi.stubEnv("PRO_SANDBOX_ATHLETES", "");
+  vi.stubEnv("PRO_TESTFLIGHT_ENABLED", "false");
   verifyAthlete.mockResolvedValue(owner);
   db = { rows: vi.fn().mockResolvedValue([]), apply: vi.fn(), admitted: vi.fn().mockResolvedValue(true) };
   store = { environment: Environment.PRODUCTION, verifier: {
@@ -65,5 +72,77 @@ describe("subscription HTTP routes", () => {
     expect((await notification(get())).status).toBe(200);
     expect(currentAppleStatus).toHaveBeenCalledWith(store, owner, "101");
     expect(db.apply).toHaveBeenCalledOnce();
+  });
+});
+
+describe("internal TestFlight backend", () => {
+  const stagingProject = "abcdefghijklmnopqrst";
+  const stagingSubscription = body => subscription(request("pro-subscription", body, sandboxOrigin), branchContext);
+  const post = (query = "?environment=sandbox") => notification(request("pro-store-notifications" + query, { signedPayload: "signed" }, sandboxOrigin), branchContext);
+  beforeEach(() => {
+    vi.stubEnv("PRO_BILLING_ENABLED", "false");
+    vi.stubEnv("PRO_TESTFLIGHT_ENABLED", "true");
+    vi.stubEnv("PRO_TESTFLIGHT_SUPABASE_REF", stagingProject);
+    vi.stubEnv("SUPABASE_URL", "https://" + stagingProject + ".supabase.co");
+    vi.stubEnv("PRO_SANDBOX_ATHLETES", owner);
+    store.environment = Environment.SANDBOX;
+    store.verifier.verifyAndDecodeTransaction.mockResolvedValue({ ...tx, environment: Environment.SANDBOX });
+  });
+  it("resolves both first purchases and restores against Apple Sandbox, and only for admitted testers", async () => {
+    expect((await stagingSubscription()).status).toBe(200);
+    expect((await stagingSubscription({ transaction: "signed" })).status).toBe(200);
+    expect(appleStore.mock.calls.map(([environment]) => environment)).toEqual([Environment.SANDBOX, Environment.SANDBOX]);
+    expect(db.rows).toHaveBeenCalledWith({ user_id: "eq." + owner, environment: "eq.Sandbox" });
+    expect(db.apply).toHaveBeenCalledOnce();
+    store.verifier.verifyAndDecodeTransaction.mockResolvedValueOnce(tx);
+    expect((await stagingSubscription({ transaction: "production-transaction" })).status).toBe(403);
+    expect(db.apply).toHaveBeenCalledOnce();
+    appleStore.mockClear(); db.rows.mockClear(); db.admitted.mockClear();
+    vi.stubEnv("PRO_SANDBOX_ATHLETES", "");
+    expect((await stagingSubscription()).status).toBe(403);
+    expect(db.admitted).not.toHaveBeenCalled();
+    vi.stubEnv("PRO_SANDBOX_ATHLETES", owner);
+    db.admitted.mockResolvedValue(false);
+    expect((await stagingSubscription()).status).toBe(403);
+    expect(appleStore).not.toHaveBeenCalled(); expect(db.rows).not.toHaveBeenCalled();
+  });
+
+  it("rejects a live notification at staging before verifying it and ignores unenrolled or unadmitted accounts", async () => {
+    for (const query of ["", "?environment=production", "?environment=unexpected"]) expect((await post(query)).status).toBe(403);
+    expect(appleStore).not.toHaveBeenCalled();
+    db.rows.mockResolvedValue([{ user_id: owner }]);
+    expect((await post()).status).toBe(200);
+    expect(db.admitted).toHaveBeenCalledWith(owner);
+    expect(db.apply).toHaveBeenCalledOnce();
+    db.rows.mockClear(); db.apply.mockClear();
+    vi.stubEnv("PRO_SANDBOX_ATHLETES", "");
+    expect((await post()).status).toBe(200);
+    vi.stubEnv("PRO_SANDBOX_ATHLETES", owner);
+    db.admitted.mockResolvedValue(false);
+    expect((await post()).status).toBe(200);
+    expect(db.rows).not.toHaveBeenCalled(); expect(db.apply).not.toHaveBeenCalled();
+    expect(appleStore.mock.calls.every(([environment]) => environment === Environment.SANDBOX)).toBe(true);
+  });
+
+  it("fails closed on live, ios, alias and preview origins and mismatched deploy contexts", async () => {
+    for (const [origin, context] of [
+      [publicOrigin, publicContext], ["https://ios--0vertrained.netlify.app", branchContext],
+      ["https://unique--0vertrained.netlify.app", branchContext], [sandboxOrigin, publicContext],
+      [sandboxOrigin, { deploy: { context: "deploy-preview" } }], [sandboxOrigin, {}],
+    ]) {
+      expect((await subscription(request("pro-subscription", null, origin), context)).status).toBe(503);
+      expect((await notification(request("pro-store-notifications?environment=sandbox", { signedPayload: "signed" }, origin), context)).status).toBe(503);
+    }
+    expect(verifyAthlete).not.toHaveBeenCalled(); expect(appleStore).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { PRO_TESTFLIGHT_ENABLED: "false" }, { PRO_BILLING_ENABLED: "true" },
+    { PRO_TESTFLIGHT_SUPABASE_REF: "" }, { SUPABASE_URL: "https://different.supabase.co" },
+    { PRO_TESTFLIGHT_SUPABASE_REF: "bvknpdayviaxwgcayggj", SUPABASE_URL: "https://bvknpdayviaxwgcayggj.supabase.co" },
+  ])("rejects incomplete or production staging configuration before authentication and database access", async settings => {
+    for (const [key, value] of Object.entries(settings)) vi.stubEnv(key, value);
+    expect((await stagingSubscription()).status).toBe(503); expect((await post()).status).toBe(503);
+    expect(verifyAthlete).not.toHaveBeenCalled(); expect(storeDatabase).not.toHaveBeenCalled(); expect(appleStore).not.toHaveBeenCalled();
   });
 });

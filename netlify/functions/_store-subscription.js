@@ -4,10 +4,31 @@ import { createPrivateKey } from "node:crypto";
 import { PRO_PRODUCTS } from "../../src/billing/products.js";
 
 export const result = (status, body) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
-export const environmentFor = (owner, env = process.env) => {
-  const reviewers = (env.PRO_SANDBOX_ATHLETES || "").toLowerCase().split(",").map(value => value.trim());
-  return reviewers.includes(owner.toLowerCase()) ? Environment.SANDBOX : Environment.PRODUCTION;
-};
+const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const productionProject = "bvknpdayviaxwgcayggj";
+
+// Branch deploys can inherit site-wide variables. Pin both the request origin
+// and Netlify's deploy context before authenticating or opening a database.
+export function billingMode(request, context, env = process.env) {
+  const origin = new URL(request.url).origin;
+  if (origin === "https://store-sandbox--0vertrained.netlify.app") {
+    const ref = env.PRO_TESTFLIGHT_SUPABASE_REF || "";
+    if (context?.deploy?.context !== "branch-deploy" || env.PRO_TESTFLIGHT_ENABLED !== "true" ||
+        env.PRO_BILLING_ENABLED === "true" || !/^[a-z0-9]{20}$/.test(ref) || ref === productionProject ||
+        env.SUPABASE_URL !== "https://" + ref + ".supabase.co") return null;
+    return "testflight";
+  }
+  if (origin === "https://0vertrained.netlify.app" && context?.deploy?.context === "production" &&
+      env.PRO_BILLING_ENABLED === "true" && env.PRO_TESTFLIGHT_ENABLED !== "true") return "live";
+  return null;
+}
+
+export function environmentFor(owner, mode, env = process.env) {
+  if (typeof owner !== "string" || !uuid.test(owner)) return null;
+  const testers = (env.PRO_SANDBOX_ATHLETES || "").toLowerCase().split(",").map(value => value.trim());
+  if (testers.includes(owner.toLowerCase())) return Environment.SANDBOX;
+  return mode === "live" ? Environment.PRODUCTION : null;
+}
 
 // Configure two App Store notification URLs, one per environment. The router
 // chooses a pinned verifier; neither a claim nor a notification chooses its trust roots.
@@ -31,7 +52,7 @@ export function appleStore(environment, env = process.env) {
 
 export function belongsTo(tx, owner, environment) {
   return Boolean(tx && tx.environment === environment && tx.bundleId === "com.ramimartinez.overtrained" &&
-    typeof owner === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(owner) &&
+    typeof owner === "string" && uuid.test(owner) &&
     tx.appAccountToken?.toLowerCase() === owner.toLowerCase() && /^\d+$/.test(tx.originalTransactionId) &&
     tx.type === Type.AUTO_RENEWABLE_SUBSCRIPTION && PRO_PRODUCTS.includes(tx.productId));
 }
