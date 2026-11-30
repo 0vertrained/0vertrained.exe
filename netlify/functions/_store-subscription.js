@@ -1,5 +1,6 @@
 import { AppStoreServerAPIClient, Environment, SignedDataVerifier, Status, Type } from "@apple/app-store-server-library";
 import { Buffer } from "node:buffer";
+import { createPrivateKey } from "node:crypto";
 import { PRO_PRODUCTS } from "../../src/billing/products.js";
 
 export const result = (status, body) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -16,9 +17,15 @@ export function appleStore(environment, env = process.env) {
   const roots = (env.APPLE_STORE_ROOTS_BASE64 || "").split(",").filter(Boolean).map(root => Buffer.from(root.trim(), "base64"));
   if (!roots.length || !Number.isSafeInteger(appId) || appId < 1 || !env.APPLE_STORE_PRIVATE_KEY ||
       !env.APPLE_STORE_ISSUER_ID || !env.APPLE_STORE_KEY_ID) throw Error("Incomplete store configuration");
+  // Apple’s client defers parsing the key until its first authenticated call.
+  // Validate it even when this athlete has no previous transactions to look up.
+  const pem = env.APPLE_STORE_PRIVATE_KEY.replace(/\\n/g, "\n");
+  const key = createPrivateKey(pem);
+  if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+    throw Error("An ES256 App Store private key is required");
+  }
   const verifier = new SignedDataVerifier(roots, true, environment, bundle, appId);
-  const api = new AppStoreServerAPIClient(env.APPLE_STORE_PRIVATE_KEY.replace(/\\n/g, "\n"),
-    env.APPLE_STORE_KEY_ID, env.APPLE_STORE_ISSUER_ID, bundle, environment);
+  const api = new AppStoreServerAPIClient(pem, env.APPLE_STORE_KEY_ID, env.APPLE_STORE_ISSUER_ID, bundle, environment);
   return { verifier, api, environment };
 }
 

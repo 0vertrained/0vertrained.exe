@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
+import { generateKeyPairSync, X509Certificate } from "node:crypto";
+import { rootCertificates } from "node:tls";
 import { Environment, Status, Type } from "@apple/app-store-server-library";
-import { bestEntitlement, belongsTo, currentAppleStatus, environmentFor } from "../functions/_store-subscription";
+import { appleStore, bestEntitlement, belongsTo, currentAppleStatus, environmentFor } from "../functions/_store-subscription";
 import { PRO_MONTHLY } from "../../src/billing/products";
 
 const owner = "a02cd4bb-0000-4000-a000-000000000001";
@@ -19,6 +21,19 @@ function apple(status, change = {}, renewal = {}) {
   } };
 }
 describe("Apple-verified Pro access", () => {
+  it("requires an actual ES256 private key before offering a first purchase", () => {
+    const env = { APPLE_STORE_APP_ID: "123", APPLE_STORE_ISSUER_ID: "fixture-issuer", APPLE_STORE_KEY_ID: "fixture-key-id",
+      APPLE_STORE_ROOTS_BASE64: new X509Certificate(rootCertificates[0]).raw.toString("base64") };
+    const makeKey = curve => generateKeyPairSync("ec", { namedCurve: curve });
+    const pem = key => key.export({ type: "pkcs8", format: "pem" });
+    const good = makeKey("P-256");
+    for (const bad of ["not-a-p8", pem(makeKey("P-384").privateKey), good.publicKey.export({ type: "spki", format: "pem" })]) {
+      expect(() => appleStore(Environment.PRODUCTION, { ...env, APPLE_STORE_PRIVATE_KEY: bad })).toThrow();
+    }
+    for (const valid of [pem(good.privateKey), pem(good.privateKey).replaceAll("\n", "\\n")]) {
+      expect(appleStore(Environment.PRODUCTION, { ...env, APPLE_STORE_PRIVATE_KEY: valid }).environment).toBe(Environment.PRODUCTION);
+    }
+  });
   it("binds every entitlement to the bundle, SKU, environment and authenticated athlete", () => {
     expect(belongsTo(tx, owner, Environment.PRODUCTION)).toBe(true);
     for (const delta of [{ appAccountToken: null }, { appAccountToken: owner.replace("0001", "0002") }, { bundleId: "test" },
