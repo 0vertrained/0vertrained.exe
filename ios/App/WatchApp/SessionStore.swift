@@ -62,6 +62,7 @@ final class SessionStore: NSObject, ObservableObject {
         static let journal = "ovt.liftJournal.v1"
         static let legacyOwner = "ovt.liftJournal.firstAthlete"
     }
+    private let privateStorage = PrivateWorkoutStorage.local
     private let defaults = UserDefaults.standard
     private var inFlight: Set<String> = []
     private var retry: DispatchWorkItem?
@@ -435,15 +436,17 @@ final class SessionStore: NSObject, ObservableObject {
     private func journalKey(for owner: String?) -> String { owner.map { Key.journal + ".athlete." + $0 } ?? Key.journal }
 
     private func storedJournal(for owner: String?) -> LiftJournal? {
-        guard let data = defaults.data(forKey: journalKey(for: owner)) else { return nil }
+        guard let data = try? privateStorage.read(journalKey(for: owner), migrating: defaults) else { return nil }
         return try? JSONDecoder().decode(LiftJournal.self, from: data)
     }
 
     @discardableResult
     private func persist() -> Bool {
         guard let data = try? JSONEncoder().encode(journal) else { return false }
-        defaults.set(data, forKey: journalKey(for: athleteOwner))
-        return true
+        do {
+            try privateStorage.write(data, for: journalKey(for: athleteOwner), replacing: defaults)
+            return true
+        } catch { return false }
     }
 
     private func flush() {
@@ -546,23 +549,25 @@ final class SessionStore: NSObject, ObservableObject {
             inFlight.removeAll()
             journal = LiftJournal()
             week = nil
-            defaults.removeObject(forKey: Key.week)
+            try? privateStorage.remove(Key.week, from: defaults)
             if DayCards.save([]) { WidgetCenter.shared.reloadAllTimelines() }
         }
         FreeLiftMotionMemory.erase(owner: owner)
+        RepCalibrationStore(defaults: defaults).erase(owner: owner)
         let repPrefix = "repCalibration.v1." + String(owner.utf8.count) + "." + owner + "."
         let legacyRepPrefix = "repMotion.v1." + owner + "."
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(repPrefix) || key.hasPrefix(legacyRepPrefix) {
             defaults.removeObject(forKey: key)
         }
-        if let data = defaults.data(forKey: "ot.cardio.active.v1"),
+        if let data = try? privateStorage.read("ot.cardio.active.v1", migrating: defaults),
            let saved = try? JSONDecoder().decode(CardioProgress.self, from: data),
            saved.owner == owner || (saved.owner == nil && legacy) {
-            defaults.removeObject(forKey: "ot.cardio.active.v1")
+            try? privateStorage.remove("ot.cardio.active.v1", from: defaults)
         }
-        defaults.removeObject(forKey: journalKey(for: owner))
+        try? privateStorage.remove(journalKey(for: owner), from: defaults)
         if legacy {
-            for key in [Key.plan, Key.journal, Key.pending, Key.outbox] { defaults.removeObject(forKey: key) }
+            try? privateStorage.remove(Key.journal, from: defaults)
+            for key in [Key.plan, Key.pending, Key.outbox] { try? privateStorage.remove(key, from: defaults) }
         }
         WCSession.default.transferUserInfo(["erasedOwner": owner])
     }
@@ -624,7 +629,7 @@ final class SessionStore: NSObject, ObservableObject {
         }
         week = incoming
         if let data = try? JSONEncoder().encode(incoming) {
-            defaults.set(data, forKey: Key.week)
+            try? privateStorage.write(data, for: Key.week, replacing: defaults)
         }
         journal.receive(incoming, calendarDay: dayKey)
         confirmed(Set(incoming.seen ?? []))
@@ -670,20 +675,42 @@ final class SessionStore: NSObject, ObservableObject {
     }
 
     private func restore() {
-        if let data = defaults.data(forKey: Key.week) {
+        privateStorage.migrateData(in: defaults) { key in
+            key.hasPrefix("repCalibration.v1.") || key.hasPrefix("ovt.freeLift.motion.v1.") ||
+                key.hasPrefix(Key.journal + ".athlete.")
+        }
+        // Migrate counters from signed-in accounts even if the athlete never
+        // reopens a previously reviewed exercise.
+        let calibration = RepCalibrationStore(defaults: defaults)
+        let counterPrefix = "repMotion.v1."
+        let owners = Set(defaults.dictionaryRepresentation().keys.compactMap { key -> String? in
+            guard key.hasPrefix(counterPrefix) else { return nil }
+            let candidate = String(key.dropFirst(counterPrefix.count).prefix(36))
+            return UUID(uuidString: candidate) == nil ? nil : candidate
+        })
+        for owner in owners { _ = calibration.legacyCounts(owner: owner, exerciseName: "") }
+        let oldPlan = try? privateStorage.read(Key.plan, migrating: defaults) { prefs, key in
+            prefs.string(forKey: key).map { Data($0.utf8) }
+        }
+        let oldPending = try? privateStorage.read(Key.pending, migrating: defaults)
+        let oldOutbox = try? privateStorage.read(Key.outbox, migrating: defaults) { prefs, key in
+            prefs.stringArray(forKey: key).flatMap { try? JSONEncoder().encode($0) }
+        }
+        if let data = try? privateStorage.read(Key.week, migrating: defaults) {
             week = try? JSONDecoder().decode(WatchWeek.self, from: data)
-        } else if let json = defaults.string(forKey: Key.plan),
-                  let data = json.data(using: .utf8),
+        } else if let data = oldPlan,
                   let plan = try? JSONDecoder().decode(WatchPlan.self, from: data) {
             week = Self.singleDay(plan)
+            if let data = try? JSONEncoder().encode(week),
+               (try? privateStorage.write(data, for: Key.week, replacing: defaults)) != nil { try? privateStorage.remove(Key.plan, from: defaults) }
         }
         if let saved = storedJournal(for: athleteOwner) {
             journal = saved
         } else if athleteOwner == nil {
-            if let data = defaults.data(forKey: Key.pending) {
+            if let data = oldPending {
                 journal.pending = (try? JSONDecoder().decode([PendingSet].self, from: data)) ?? []
             }
-            journal.outbox = defaults.stringArray(forKey: Key.outbox) ?? []
+            journal.outbox = oldOutbox.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
             // Older builds removed a set from the queue as soon as the OS
             // accepted it. Replay unconfirmed sets using the original event ID.
             let queued = Set(journal.outbox.compactMap(LiftJournal.eventID))
@@ -691,7 +718,10 @@ final class SessionStore: NSObject, ObservableObject {
                 enqueue(SetEvent(id: set.id, date: set.date, session: set.session, exercise: set.exercise,
                                  setIndex: set.setIndex, values: set.values, at: timestamp.string(from: set.loggedAt)))
             }
-            persist()
+            if persist() {
+                try? privateStorage.remove(Key.pending, from: defaults)
+                try? privateStorage.remove(Key.outbox, from: defaults)
+            }
         }
         if let rest, rest.endsAt > Date() { scheduleRestEnd() } else if rest != nil { endRest() }
         if let week { Self.saveCards(week) }

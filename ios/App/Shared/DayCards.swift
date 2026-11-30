@@ -21,14 +21,21 @@ enum DayCards {
 
     /// The container the app and its widgets share, named in Info.plist
     /// (OTAppGroup). Nil when the build has no app group.
-    static var defaults: UserDefaults? {
+    private static var group: String? {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "OTAppGroup") as? String,
               group.hasPrefix("group.") else { return nil }
-        return UserDefaults(suiteName: group)
+        return group
+    }
+
+    static var storage: PrivateWorkoutStorage? {
+        guard let group, let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
+        return PrivateWorkoutStorage(directory: container.appendingPathComponent("PrivateDayCards", isDirectory: true))
     }
 
     static func load() -> [DayCard] {
-        guard let data = defaults?.data(forKey: key),
+        guard let storage, let group, let defaults = UserDefaults(suiteName: group) else { return [] }
+        // Widgets only read. The host is the sole writer during upgrades.
+        guard let data = (try? storage.read(key)) ?? defaults.data(forKey: key),
               let cards = try? JSONDecoder().decode([DayCard].self, from: data) else { return [] }
         return cards
     }
@@ -36,10 +43,16 @@ enum DayCards {
     /// Saves the cards. False when they're unchanged or can't be shared.
     @discardableResult
     static func save(_ cards: [DayCard]) -> Bool {
-        guard let defaults, let data = try? JSONEncoder().encode(cards) else { return false }
-        if defaults.data(forKey: key) == data { return false }
-        defaults.set(data, forKey: key)
-        return true
+        guard let storage, let group, let defaults = UserDefaults(suiteName: group),
+              let data = try? JSONEncoder().encode(cards) else { return false }
+        if (try? storage.read(key)).flatMap({ try? JSONDecoder().decode([DayCard].self, from: $0) }) == cards {
+            defaults.removeObject(forKey: key)
+            return false
+        }
+        do {
+            try storage.write(data, for: key, replacing: defaults)
+            return true
+        } catch { return false }
     }
 
     /// "2026-11-26" for a date in the device's time zone.

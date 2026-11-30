@@ -66,7 +66,11 @@ struct FreeLiftMotionTests {
         let owner = "fixture/one"
         let suite = "motion-test-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let storage = PrivateWorkoutStorage(directory: FileManager.default.temporaryDirectory.appendingPathComponent(suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: storage.directory)
+        }
         let choices = [FreeLiftMotionChoice(id: "dumbbell-curl", family: "curl"),
                        FreeLiftMotionChoice(id: "cable-curl", family: "curl"),
                        FreeLiftMotionChoice(id: "back-squat", family: "squat"),
@@ -74,7 +78,7 @@ struct FreeLiftMotionTests {
                        FreeLiftMotionChoice(id: "dead-hang", family: "")]
         let observed = try JSONDecoder().decode(FreeLiftMotionCandidate.self, from: JSONEncoder().encode(curl.1[0]))
         func rank(_ user: String) -> [FreeLiftMotionSuggestion] {
-            FreeLiftMotionMemory.rank(observed, choices: choices, owner: user, defaults: defaults)
+            FreeLiftMotionMemory.rank(observed, choices: choices, owner: user, defaults: defaults, storage: storage)
         }
         precondition(rank(owner).allSatisfy { !$0.personalized && !$0.confident })
         precondition(rank(owner).filter { $0.id == "dumbbell-curl" }.count == 1)
@@ -82,33 +86,33 @@ struct FreeLiftMotionTests {
         var confirmation = observed
         let first = confirmation.id
         // Replaying the same confirmation must not manufacture confidence.
-        for _ in 0..<2 { FreeLiftMotionMemory.learn(confirmation, movementID: "cable-curl", confirmedReps: 10, owner: owner, defaults: defaults) }
+        for _ in 0..<2 { FreeLiftMotionMemory.learn(confirmation, movementID: "cable-curl", confirmedReps: 10, owner: owner, defaults: defaults, storage: storage) }
         precondition(rank(owner).first?.personalized == false)
         confirmation.id = UUID()
-        FreeLiftMotionMemory.learn(confirmation, movementID: "cable-curl", confirmedReps: 10, owner: owner, defaults: defaults)
+        FreeLiftMotionMemory.learn(confirmation, movementID: "cable-curl", confirmedReps: 10, owner: owner, defaults: defaults, storage: storage)
         precondition(rank(owner).first == FreeLiftMotionSuggestion(id: "cable-curl", reps: 10, personalized: true, confident: true))
         precondition(rank("other").allSatisfy { !$0.personalized && $0.reps == 8 })
         var wrongOwner = observed
         wrongOwner.sourceOwner = owner
-        FreeLiftMotionMemory.learn(wrongOwner, movementID: "cable-curl", confirmedReps: 14, owner: "other", defaults: defaults)
+        FreeLiftMotionMemory.learn(wrongOwner, movementID: "cable-curl", confirmedReps: 14, owner: "other", defaults: defaults, storage: storage)
         wrongOwner.id = UUID()
-        FreeLiftMotionMemory.learn(wrongOwner, movementID: "cable-curl", confirmedReps: 14, owner: "other", defaults: defaults)
+        FreeLiftMotionMemory.learn(wrongOwner, movementID: "cable-curl", confirmedReps: 14, owner: "other", defaults: defaults, storage: storage)
         precondition(rank("other").allSatisfy { !$0.personalized })
-        precondition(FreeLiftMotionMemory.rank(wrongOwner, choices: choices, owner: "other", defaults: defaults).isEmpty)
+        precondition(FreeLiftMotionMemory.rank(wrongOwner, choices: choices, owner: "other", defaults: defaults, storage: storage).isEmpty)
         // Similar motion labeled as a second exercise stays ambiguous.
         for _ in 0..<2 {
             var duplicate = confirmation; duplicate.id = UUID()
-            FreeLiftMotionMemory.learn(duplicate, movementID: "dumbbell-curl", confirmedReps: 8, owner: owner, defaults: defaults)
+            FreeLiftMotionMemory.learn(duplicate, movementID: "dumbbell-curl", confirmedReps: 8, owner: owner, defaults: defaults, storage: storage)
         }
         precondition(rank(owner).allSatisfy { !$0.confident })
         var scheduled = choices
         scheduled[1].priority = 3
-        let ambiguous = FreeLiftMotionMemory.rank(observed, choices: scheduled, owner: owner, defaults: defaults)
+        let ambiguous = FreeLiftMotionMemory.rank(observed, choices: scheduled, owner: owner, defaults: defaults, storage: storage)
         precondition(ambiguous.first?.id == "cable-curl" && ambiguous.allSatisfy { !$0.confident },
                      "a template can reorder equivalent signatures but cannot identify the exercise")
-        FreeLiftMotionMemory.forget(candidateID: first, owner: owner, defaults: defaults)
+        FreeLiftMotionMemory.forget(candidateID: first, owner: owner, defaults: defaults, storage: storage)
         precondition(rank(owner).first(where: { $0.id == "cable-curl" })?.personalized == false)
-        FreeLiftMotionMemory.erase(owner: owner, defaults: defaults)
+        FreeLiftMotionMemory.erase(owner: owner, defaults: defaults, storage: storage)
         precondition(rank(owner).allSatisfy { !$0.personalized })
         print("Free lift motion: segmentation, interruption, gait exclusion, ambiguity, learned corrections, deduplication, isolation and undo passed")
     }

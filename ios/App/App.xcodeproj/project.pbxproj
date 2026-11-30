@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		890D6908BEE458298BE53388 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A6C2199F2D895A919A33E6BF /* PrivacyInfo.xcprivacy */; };
+		280D20860A8256EBA878B192 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B6E45D01763A5D93B46C002F /* PrivacyInfo.xcprivacy */; };
+		E21E6B0529DA546F84EF0530 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C66E1ECDE66F558895EA66F1 /* PrivacyInfo.xcprivacy */; };
+		9349DDE79E8754CA803CB236 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D6F9E9E84DF655B28129F78D /* PrivacyInfo.xcprivacy */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
@@ -68,12 +72,16 @@
 		B9192DDD082CC473DB2925E2 /* BarcodePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62E0FBB92F9188757DAEEB6E /* BarcodePlugin.swift */; };
 		FAC58688D4858A5CE537631A /* WidgetPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA867C705B211CE3B3AD39D8 /* WidgetPlugin.swift */; };
 		2CA228DD7AD54C6F43A9D265 /* DayCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64B325A3E3869E212D1EA303 /* DayCards.swift */; };
+		18B12671B4AB5FD8B094120E /* PrivateWorkoutStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4FC8A35C9655AA2AE45E5AE /* PrivateWorkoutStorage.swift */; };
 		1C50B0C512856B76CE4E5BF6 /* TodayWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 960CD64C3CEBB27AC384A1BB /* TodayWidget.swift */; };
 		1B25A5BE236684C410C4FAA1 /* DayCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64B325A3E3869E212D1EA303 /* DayCards.swift */; };
+		F5C8AFF6B7CF599B8D052EA1 /* PrivateWorkoutStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4FC8A35C9655AA2AE45E5AE /* PrivateWorkoutStorage.swift */; };
 		3498DC8D5C7D11DDA603F386 /* TodayTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5BD495E632C8DBCDE10DB77 /* TodayTimeline.swift */; };
 		CF97977C9688BF7FD2F91E91 /* DayCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64B325A3E3869E212D1EA303 /* DayCards.swift */; };
+		DBE5A698A80A54F395C11701 /* PrivateWorkoutStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4FC8A35C9655AA2AE45E5AE /* PrivateWorkoutStorage.swift */; };
 		0307187791F02726E9B4776D /* WatchWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B18FC2C4A8FED20FEA388F18 /* WatchWidgets.swift */; };
 		3D77A39D449F765F2EB8B5BB /* DayCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64B325A3E3869E212D1EA303 /* DayCards.swift */; };
+		2FD3573062E15C13AB5512B2 /* PrivateWorkoutStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4FC8A35C9655AA2AE45E5AE /* PrivateWorkoutStorage.swift */; };
 		0DE1D0E9353684A6695FE0BF /* TodayTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5BD495E632C8DBCDE10DB77 /* TodayTimeline.swift */; };
 		304277F21E0CCDF0AC4084C9 /* WatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C8F1A6BD14A3DE9D2204B45C /* WatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		3AA895BD754AD29B2117139C /* HealthWritePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20ACE88AF6AF5BA4FE107ED1 /* HealthWritePlugin.swift */; };
@@ -149,6 +157,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A6C2199F2D895A919A33E6BF /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		B6E45D01763A5D93B46C002F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		C66E1ECDE66F558895EA66F1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		D6F9E9E84DF655B28129F78D /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -213,6 +225,7 @@
 		EB98C39ECD0FDBC356304F13 /* HealthDailyPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthDailyPlugin.swift; sourceTree = "<group>"; };
 		62E0FBB92F9188757DAEEB6E /* BarcodePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BarcodePlugin.swift; sourceTree = "<group>"; };
 		64B325A3E3869E212D1EA303 /* DayCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayCards.swift; sourceTree = "<group>"; };
+		D4FC8A35C9655AA2AE45E5AE /* PrivateWorkoutStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateWorkoutStorage.swift; sourceTree = "<group>"; };
 		F5BD495E632C8DBCDE10DB77 /* TodayTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayTimeline.swift; sourceTree = "<group>"; };
 		EA867C705B211CE3B3AD39D8 /* WidgetPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetPlugin.swift; sourceTree = "<group>"; };
 		960CD64C3CEBB27AC384A1BB /* TodayWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayWidget.swift; sourceTree = "<group>"; };
@@ -293,6 +306,7 @@
 		504EC3061FED79650016851F /* App */ = {
 			isa = PBXGroup;
 			children = (
+				D6F9E9E84DF655B28129F78D /* PrivacyInfo.xcprivacy */,
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -334,6 +348,7 @@
 		FF2C3C4CC3F8B1BAB583026E /* WatchApp */ = {
 			isa = PBXGroup;
 			children = (
+				C66E1ECDE66F558895EA66F1 /* PrivacyInfo.xcprivacy */,
 				729538034977797DF2BD5D23 /* OvertrainedWatchApp.swift */,
 				57002D3065893BE4A0C8E868 /* Plan.swift */,
 				8F93304EBC9BB081B1F4BA8E /* SessionStore.swift */,
@@ -376,6 +391,7 @@
 				390CAF121D975BDCB4BD9CFB /* FreeLiftQueue.swift */,
 				190EAC8F00D0886AC873CB93 /* RestActivity.swift */,
 				64B325A3E3869E212D1EA303 /* DayCards.swift */,
+				D4FC8A35C9655AA2AE45E5AE /* PrivateWorkoutStorage.swift */,
 				F5BD495E632C8DBCDE10DB77 /* TodayTimeline.swift */,
 			);
 			path = Shared;
@@ -384,6 +400,7 @@
 		82136B49D5A936FFBD4A6F95 /* RestActivity */ = {
 			isa = PBXGroup;
 			children = (
+				B6E45D01763A5D93B46C002F /* PrivacyInfo.xcprivacy */,
 				6666C1E2C15995D857490A0F /* RestActivityWidget.swift */,
 				D7CB2D2005C11CF8565A96AD /* Info.plist */,
 				960CD64C3CEBB27AC384A1BB /* TodayWidget.swift */,
@@ -395,6 +412,7 @@
 		D7DFE88014AE6D92CAC38C93 /* WatchWidgets */ = {
 			isa = PBXGroup;
 			children = (
+				A6C2199F2D895A919A33E6BF /* PrivacyInfo.xcprivacy */,
 				B18FC2C4A8FED20FEA388F18 /* WatchWidgets.swift */,
 				51DB2E0A0C74595B9E0092D0 /* Info.plist */,
 				320E99B6F45E1804730A076F /* WatchWidgets.entitlements */,
@@ -537,6 +555,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9349DDE79E8754CA803CB236 /* PrivacyInfo.xcprivacy in Resources */,
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
@@ -548,6 +567,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E21E6B0529DA546F84EF0530 /* PrivacyInfo.xcprivacy in Resources */,
 				05B735A7766D283AA9783A23 /* Assets.xcassets in Resources */,
 				3130317073E954A4AB11703D /* FreeLiftCatalog.json in Resources */,
 			);
@@ -557,6 +577,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				280D20860A8256EBA878B192 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -564,6 +585,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				890D6908BEE458298BE53388 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -611,6 +633,7 @@
 				B9192DDD082CC473DB2925E2 /* BarcodePlugin.swift in Sources */,
 				FAC58688D4858A5CE537631A /* WidgetPlugin.swift in Sources */,
 				2CA228DD7AD54C6F43A9D265 /* DayCards.swift in Sources */,
+				18B12671B4AB5FD8B094120E /* PrivateWorkoutStorage.swift in Sources */,
 				3AA895BD754AD29B2117139C /* HealthWritePlugin.swift in Sources */,
 				6063706D63D6A61AEC2A4DB7 /* PhotosPlugin.swift in Sources */,
 				97EC0E254FF2419EADD9F9A3 /* WhoopBluetoothPlugin.swift in Sources */,
@@ -657,6 +680,7 @@
 				D21636DA6C6E5DB194E0ED01 /* LiftMirrorProtocol.swift in Sources */,
 				475DF62D2A8E504E8C2F45AD /* FreeLiftQueue.swift in Sources */,
 				CF97977C9688BF7FD2F91E91 /* DayCards.swift in Sources */,
+				DBE5A698A80A54F395C11701 /* PrivateWorkoutStorage.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -668,6 +692,7 @@
 				45CFB109FC61644BA9F2519E /* RestActivity.swift in Sources */,
 				1C50B0C512856B76CE4E5BF6 /* TodayWidget.swift in Sources */,
 				1B25A5BE236684C410C4FAA1 /* DayCards.swift in Sources */,
+				F5C8AFF6B7CF599B8D052EA1 /* PrivateWorkoutStorage.swift in Sources */,
 				3498DC8D5C7D11DDA603F386 /* TodayTimeline.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -678,6 +703,7 @@
 			files = (
 				0307187791F02726E9B4776D /* WatchWidgets.swift in Sources */,
 				3D77A39D449F765F2EB8B5BB /* DayCards.swift in Sources */,
+				2FD3573062E15C13AB5512B2 /* PrivateWorkoutStorage.swift in Sources */,
 				0DE1D0E9353684A6695FE0BF /* TodayTimeline.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

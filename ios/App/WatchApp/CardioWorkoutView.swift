@@ -24,7 +24,7 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
     var isActive: Bool { starting || record != nil }
     var startDate: Date? { record?.start }
     var hasSavedRecord: Bool {
-        guard let data = UserDefaults.standard.data(forKey: key),
+        guard let data = try? PrivateWorkoutStorage.local.read(key, migrating: .standard),
               let saved = try? JSONDecoder().decode(Record.self, from: data) else { return false }
         return SessionStore.shared.isCurrentOwner(saved.owner)
     }
@@ -125,7 +125,7 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
             saved = Record(spec: attempt.course.run, start: attempt.start, index: 0, beganStep: attempt.start,
                            owner: attempt.owner, workoutID: attempt.id)
         } else {
-            guard let data = UserDefaults.standard.data(forKey: key),
+            guard let data = try? PrivateWorkoutStorage.local.read(key, migrating: .standard),
                   let existing = try? JSONDecoder().decode(Record.self, from: data),
                   store.isCurrentOwner(existing.owner), taggedID == nil || taggedID == existing.workoutID,
                   existing.spec.healthActivity == session.workoutConfiguration.activityType,
@@ -160,8 +160,8 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
     }
 
     private func persist() {
-        if let record, let data = try? JSONEncoder().encode(record) { UserDefaults.standard.set(data, forKey: key) }
-        else { UserDefaults.standard.removeObject(forKey: key) }
+        if let record, let data = try? JSONEncoder().encode(record) { try? PrivateWorkoutStorage.local.write(data, for: key, replacing: .standard) }
+        else { try? PrivateWorkoutStorage.local.remove(key, from: .standard) }
     }
 
     var matchesRehearsal: Bool {

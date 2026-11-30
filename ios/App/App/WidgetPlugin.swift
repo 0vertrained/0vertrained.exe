@@ -28,6 +28,6 @@ public class WidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         if changed {
             WidgetCenter.shared.reloadAllTimelines()
         }
-        call.resolve(["shared": DayCards.defaults != nil, "changed": changed])
+        call.resolve(["shared": DayCards.storage != nil, "changed": changed])
     }
 }

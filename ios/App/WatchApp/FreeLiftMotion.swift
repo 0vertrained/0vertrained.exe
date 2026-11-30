@@ -225,22 +225,22 @@ enum FreeLiftMotionMemory {
     }
     private static let lock = NSLock()
     private static func key(_ owner: String) -> String { "ovt.freeLift.motion.v1." + owner }
-    private static func examples(owner: String, defaults: UserDefaults) -> [Example] {
-        guard !owner.isEmpty, let data = defaults.data(forKey: key(owner)), data.count < 180_000,
+    private static func examples(owner: String, defaults: UserDefaults, storage: PrivateWorkoutStorage) -> [Example] {
+        guard !owner.isEmpty, let data = try? storage.read(key(owner), migrating: defaults), data.count < 180_000,
               let decoded = try? JSONDecoder().decode([Example].self, from: data) else { return [] }
         return decoded.suffix(160).filter { $0.signature.valid && (1...100).contains($0.detected) && (1...100).contains($0.confirmed) }
     }
-    private static func save(_ examples: [Example], owner: String, defaults: UserDefaults) {
-        if examples.isEmpty { defaults.removeObject(forKey: key(owner)) }
-        else if let data = try? JSONEncoder().encode(examples) { defaults.set(data, forKey: key(owner)) }
+    private static func save(_ examples: [Example], owner: String, defaults: UserDefaults, storage: PrivateWorkoutStorage) {
+        if examples.isEmpty { try? storage.remove(key(owner), from: defaults) }
+        else if let data = try? JSONEncoder().encode(examples) { try? storage.write(data, for: key(owner), replacing: defaults) }
     }
 
-    static func learn(_ candidate: FreeLiftMotionCandidate, movementID: String, confirmedReps: Int, owner: String, defaults: UserDefaults = .standard) {
+    static func learn(_ candidate: FreeLiftMotionCandidate, movementID: String, confirmedReps: Int, owner: String, defaults: UserDefaults = .standard, storage: PrivateWorkoutStorage = .local) {
         guard !owner.isEmpty, candidate.sourceOwner == nil || candidate.sourceOwner == owner,
               !movementID.isEmpty, movementID.utf8.count <= 100,
               candidate.signature.valid, (1...100).contains(candidate.reps), (1...100).contains(confirmedReps) else { return }
         lock.lock(); defer { lock.unlock() }
-        var all = examples(owner: owner, defaults: defaults)
+        var all = examples(owner: owner, defaults: defaults, storage: storage)
         all.removeAll { $0.id == candidate.id }
         // Bound both the owner footprint and influence of a single exercise.
         let mine = all.filter { $0.movementID == movementID }
@@ -248,32 +248,32 @@ enum FreeLiftMotionMemory {
         all.removeAll { expired.contains($0.id) }
         all.append(Example(id: candidate.id, movementID: movementID, signature: candidate.signature,
                            detected: candidate.reps, confirmed: confirmedReps))
-        save(Array(all.suffix(160)), owner: owner, defaults: defaults)
+        save(Array(all.suffix(160)), owner: owner, defaults: defaults, storage: storage)
     }
 
-    static func forget(candidateID: UUID, owner: String, defaults: UserDefaults = .standard) {
+    static func forget(candidateID: UUID, owner: String, defaults: UserDefaults = .standard, storage: PrivateWorkoutStorage = .local) {
         guard !owner.isEmpty else { return }
         lock.lock(); defer { lock.unlock() }
-        let all = examples(owner: owner, defaults: defaults)
+        let all = examples(owner: owner, defaults: defaults, storage: storage)
         if all.contains(where: { $0.id == candidateID }) {
-            save(all.filter { $0.id != candidateID }, owner: owner, defaults: defaults)
+            save(all.filter { $0.id != candidateID }, owner: owner, defaults: defaults, storage: storage)
         }
     }
 
-    static func erase(owner: String, defaults: UserDefaults = .standard) {
+    static func erase(owner: String, defaults: UserDefaults = .standard, storage: PrivateWorkoutStorage = .local) {
         guard !owner.isEmpty else { return }
         lock.lock(); defer { lock.unlock() }
-        defaults.removeObject(forKey: key(owner))
+        try? storage.remove(key(owner), from: defaults)
     }
 
     /// Wrist signals have family-level specificity. A context preference can
     /// break a tie; only independent, close confirmations earn a personal match.
     static func rank(_ candidate: FreeLiftMotionCandidate, choices: [FreeLiftMotionChoice], owner: String,
-                     defaults: UserDefaults = .standard) -> [FreeLiftMotionSuggestion] {
+                     defaults: UserDefaults = .standard, storage: PrivateWorkoutStorage = .local) -> [FreeLiftMotionSuggestion] {
         guard !owner.isEmpty, candidate.sourceOwner == nil || candidate.sourceOwner == owner,
               candidate.signature.valid, (1...100).contains(candidate.reps), candidate.rhythm.isFinite else { return [] }
         lock.lock()
-        let samples = examples(owner: owner, defaults: defaults)
+        let samples = examples(owner: owner, defaults: defaults, storage: storage)
         lock.unlock()
         let grouped = Dictionary(grouping: samples, by: \.movementID)
         let templates: [String: (arc: Double, rotation: Double, vertical: Double)] = [

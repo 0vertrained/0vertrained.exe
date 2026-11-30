@@ -5,7 +5,7 @@ import WatchConnectivity
 ///
 /// It starts at launch, before the page loads, so sets logged on the watch
 /// are kept even when they arrive with the app in the background. They wait
-/// in UserDefaults until the page has written them into the log and confirms
+/// in backup-excluded storage until the page has written them into the log and confirms
 /// them (src/watch/useWatchBridge.js). The week's plans go the other way as
 /// the application context, which holds only the latest copy, compressed so
 /// a full week fits.
@@ -17,6 +17,7 @@ final class WatchLink: NSObject {
     private let freeQueuePrefix = "ovt.freeLiftQueue.v1."
     private let planOwnerKey = "ovt.watch.latestPlanOwner"
 
+    private let privateStorage = PrivateWorkoutStorage.local
     private let journalKey = "ovt.watch.inbox.v2"
     private let queue = DispatchQueue(label: "ovt.watch.link")
     /// The newest week of plans, until the watch can take it.
@@ -24,6 +25,12 @@ final class WatchLink: NSObject {
 
     func activate() {
         guard WCSession.isSupported() else { return }
+        queue.async {
+            self.privateStorage.migrateData(in: .standard) { key in
+                key.hasPrefix(self.journalKey + ".athlete.") || key.hasPrefix(self.freeQueuePrefix)
+            }
+            _ = self.readInbox(owner: nil)
+        }
         WCSession.default.delegate = self
         WCSession.default.activate()
     }
@@ -41,7 +48,7 @@ final class WatchLink: NSObject {
     func pendingPayload(owner: String?) -> [String: Any] {
         queue.sync {
             let accounts = partitions(for: owner)
-            return ["events": accounts.flatMap { readInbox(owner: $0).events }, "acceptLegacy": accounts.contains(nil)]
+            return ["events": accounts.flatMap { readInbox(owner: $0)?.events ?? [] }, "acceptLegacy": accounts.contains(nil)]
         }
     }
 
@@ -57,11 +64,11 @@ final class WatchLink: NSObject {
     func acknowledge(ids: Set<String>, owner: String?) {
         queue.sync {
             for partition in partitions(for: owner) {
-                var inbox = readInbox(owner: partition)
+                guard var inbox = readInbox(owner: partition) else { continue }
                 let accepted = Set(inbox.events.compactMap(WatchInbox.id)).intersection(ids)
                 guard !accepted.isEmpty else { continue }
                 inbox.confirm(accepted)
-                writeInbox(inbox, owner: partition)
+                guard writeInbox(inbox, owner: partition) else { continue }
                 sendReceipts(Array(accepted), owner: partition)
             }
         }
@@ -80,11 +87,11 @@ final class WatchLink: NSObject {
             var pending = Set(defaults.stringArray(forKey: pendingEraseKey) ?? [])
             pending.insert(owner)
             defaults.set(Array(pending), forKey: pendingEraseKey)
-            defaults.removeObject(forKey: freeQueuePrefix + owner)
+            try? privateStorage.remove(freeQueuePrefix + owner, from: defaults)
             if defaults.string(forKey: planOwnerKey) == owner { defaults.removeObject(forKey: planOwnerKey) }
-            defaults.removeObject(forKey: inboxKey(owner))
+            try? privateStorage.remove(inboxKey(owner), from: defaults)
             if defaults.string(forKey: journalKey + ".legacyOwner") == owner {
-                defaults.removeObject(forKey: inboxKey(nil))
+                try? privateStorage.remove(inboxKey(nil), from: defaults)
                 defaults.removeObject(forKey: "ovt.watch.inbox")
             }
             if let plan = unsentPlan, WatchInbox.owner(plan) == owner { unsentPlan = nil }
@@ -121,22 +128,21 @@ final class WatchLink: NSObject {
         ]
     }
 
-    private func freeQueue(_ owner: String) -> PhoneFreeLiftQueue {
-        guard let data = UserDefaults.standard.data(forKey: freeQueuePrefix + owner),
-              let saved = try? JSONDecoder().decode(PhoneFreeLiftQueue.self, from: data) else { return PhoneFreeLiftQueue() }
-        return saved
+    private func freeQueue(_ owner: String) throws -> PhoneFreeLiftQueue {
+        guard let data = try privateStorage.read(freeQueuePrefix + owner, migrating: .standard) else { return PhoneFreeLiftQueue() }
+        return try JSONDecoder().decode(PhoneFreeLiftQueue.self, from: data)
     }
 
     private func saveQueue(_ state: PhoneFreeLiftQueue, owner: String) throws {
         let data = try JSONEncoder().encode(state)
-        UserDefaults.standard.set(data, forKey: freeQueuePrefix + owner)
+        try privateStorage.write(data, for: freeQueuePrefix + owner, replacing: .standard)
         DispatchQueue.main.async { NotificationCenter.default.post(name: Self.freeQueueChanged, object: nil) }
     }
 
     func queuePayload(owner: String, add templateID: String? = nil, remove id: UUID? = nil) throws -> [String: Any] {
         try queue.sync {
             guard !wasErased(owner) else { throw CocoaError(.userCancelled) }
-            var state = freeQueue(owner)
+            var state = try freeQueue(owner)
             let old = state
             if let templateID {
                 // Earlier native builds did not remember the last plan owner.
@@ -160,7 +166,7 @@ final class WatchLink: NSObject {
     private func acceptQueueReceipt(_ data: Data) {
         guard let receipt = try? JSONDecoder().decode(FreeLiftQueueReceipt.self, from: data),
               !wasErased(receipt.owner) else { return }
-        var state = freeQueue(receipt.owner)
+        guard var state = try? freeQueue(receipt.owner) else { return }
         let old = state
         state.receive(receipt, owner: receipt.owner)
         if state != old, (try? saveQueue(state, owner: receipt.owner)) != nil {
@@ -170,8 +176,7 @@ final class WatchLink: NSObject {
 
     private func queueData(owner: String?) -> Data? {
         guard let owner, !wasErased(owner) else { return nil }
-        let state = freeQueue(owner)
-        guard state.revision > 0 else { return nil }
+        guard let state = try? freeQueue(owner), state.revision > 0 else { return nil }
         return try? JSONEncoder().encode(state.packet(owner: owner))
     }
 
@@ -190,11 +195,9 @@ final class WatchLink: NSObject {
     }
 
     private func invalidateReadyQueues(all: Bool) {
-        let defaults = UserDefaults.standard
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(freeQueuePrefix) {
+        for key in privateStorage.keys(withPrefix: freeQueuePrefix, including: .standard) {
             let owner = String(key.dropFirst(freeQueuePrefix.count))
-            var state = freeQueue(owner)
-            guard !state.items.isEmpty, all || !state.ready.isEmpty else { continue }
+            guard var state = try? freeQueue(owner), !state.items.isEmpty, all || !state.ready.isEmpty else { continue }
             state.changeWatch()
             try? saveQueue(state, owner: owner)
         }
@@ -237,15 +240,26 @@ final class WatchLink: NSObject {
 
     private func inboxKey(_ owner: String?) -> String { owner.map { journalKey + ".athlete." + $0 } ?? journalKey }
 
-    private func readInbox(owner: String?) -> WatchInbox {
-        if let data = UserDefaults.standard.data(forKey: inboxKey(owner)),
-           let inbox = try? JSONDecoder().decode(WatchInbox.self, from: data) { return inbox }
-        guard owner == nil else { return WatchInbox() }
-        return WatchInbox(events: UserDefaults.standard.stringArray(forKey: "ovt.watch.inbox") ?? [])
+    private func readInbox(owner: String?) -> WatchInbox? {
+        let key = inboxKey(owner)
+        do {
+            if let saved = try privateStorage.read(key, migrating: .standard) {
+                return try JSONDecoder().decode(WatchInbox.self, from: saved)
+            }
+        } catch { return nil } // Leave an unreadable inbox untouched for redelivery.
+        guard owner == nil, let legacy = UserDefaults.standard.stringArray(forKey: "ovt.watch.inbox") else { return WatchInbox() }
+        let inbox = WatchInbox(events: legacy)
+        _ = writeInbox(inbox, owner: nil)
+        return inbox
     }
 
-    private func writeInbox(_ inbox: WatchInbox, owner: String?) {
-        if let data = try? JSONEncoder().encode(inbox) { UserDefaults.standard.set(data, forKey: inboxKey(owner)) }
+    private func writeInbox(_ inbox: WatchInbox, owner: String?) -> Bool {
+        do {
+            let data = try JSONEncoder().encode(inbox)
+            try privateStorage.write(data, for: inboxKey(owner), replacing: .standard)
+            if owner == nil { UserDefaults.standard.removeObject(forKey: "ovt.watch.inbox") }
+            return true
+        } catch { return false }
     }
 
     private func sendReceipts(_ ids: [String], owner: String?) {
@@ -314,9 +328,9 @@ extension WatchLink: WCSessionDelegate {
         queue.async {
             for (owner, batch) in Dictionary(grouping: events, by: WatchInbox.owner) {
                 if self.wasErased(owner) { continue }
-                var inbox = self.readInbox(owner: owner)
+                guard var inbox = self.readInbox(owner: owner) else { continue }
                 let alreadySaved = inbox.receive(batch)
-                self.writeInbox(inbox, owner: owner)
+                guard self.writeInbox(inbox, owner: owner) else { continue }
                 self.sendReceipts(alreadySaved, owner: owner)
             }
             DispatchQueue.main.async {

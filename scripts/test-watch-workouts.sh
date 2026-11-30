@@ -3,11 +3,16 @@ set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-swiftc ios/App/Shared/FreeLiftQueue.swift ios/App/WatchApp/FreeLiftCatalog.swift ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/FreeLiftMotion.swift ios/App/WatchApp/FreeLiftSession.swift ios/App/WatchApp/LiftJournal.swift ios/App/App/WatchInbox.swift ios/Tests/WatchJournalTests.swift -o "$out/journal"
+private=ios/App/Shared/PrivateWorkoutStorage.swift
+if [ "$(uname -s)" = Darwin ]; then
+    swiftc "$private" ios/Tests/NativePrivacyStorageTests.swift -o "$out/private-storage"
+    "$out/private-storage"
+fi
+swiftc "$private" ios/App/Shared/FreeLiftQueue.swift ios/App/WatchApp/FreeLiftCatalog.swift ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/FreeLiftMotion.swift ios/App/WatchApp/FreeLiftSession.swift ios/App/WatchApp/LiftJournal.swift ios/App/App/WatchInbox.swift ios/Tests/WatchJournalTests.swift -o "$out/journal"
 "$out/journal"
 swiftc ios/App/Shared/FreeLiftQueue.swift ios/Tests/FreeLiftQueueTests.swift -o "$out/free-queue"
 "$out/free-queue"
-swiftc ios/App/WatchApp/FreeLiftMotion.swift ios/Tests/FreeLiftMotionTests.swift -o "$out/free-motion"
+swiftc "$private" ios/App/WatchApp/FreeLiftMotion.swift ios/Tests/FreeLiftMotionTests.swift -o "$out/free-motion"
 "$out/free-motion"
 catalog=ios/App/WatchApp/RepExerciseCatalog.swift
 swiftc "$catalog" ios/App/WatchApp/FreeLiftCatalog.swift ios/Tests/FreeLiftCatalogTests.swift -o "$out/free-catalog"
@@ -21,9 +26,9 @@ swiftc "$catalog" ios/Tests/RepExerciseCatalogTests.swift -o "$out/catalog"
 "$out/catalog"
 swiftc "$vertical" ios/Tests/VerticalRepTests.swift -o "$out/vertical"
 "$out/vertical"
-swiftc "$catalog" "$profile" "$store" ios/Tests/RepCalibrationStoreTests.swift -o "$out/calibration-store"
+swiftc "$private" "$catalog" "$profile" "$store" ios/Tests/RepCalibrationStoreTests.swift -o "$out/calibration-store"
 "$out/calibration-store"
-swiftc "$catalog" "$profile" "$store" ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/GymSession.swift ios/Tests/WatchGymTests.swift -o "$out/gym"
+swiftc "$private" "$catalog" "$profile" "$store" ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/GymSession.swift ios/Tests/WatchGymTests.swift -o "$out/gym"
 "$out/gym"
 swiftc ios/App/Shared/RunWorkout.swift ios/Tests/WatchCardioTests.swift -o "$out/cardio"
 "$out/cardio"

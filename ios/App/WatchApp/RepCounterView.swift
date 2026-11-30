@@ -152,9 +152,9 @@ private struct RepCounterView: View {
         _profile = State(initialValue: saved.profile(owner: owner, exerciseID: exercise.rawValue))
         _learning = State(initialValue: saved.isLearningEnabled(owner: owner, exerciseID: exercise.rawValue))
         // Earlier versions counted reviews without saving motion evidence.
-        let legacyKey = owner.map { "repMotion.v1." + $0 + "." + name.lowercased() }
-        earlierReviews = legacyKey.map { UserDefaults.standard.integer(forKey: $0 + ".reviews") } ?? 0
-        earlierExact = legacyKey.map { UserDefaults.standard.integer(forKey: $0 + ".exact") } ?? 0
+        let counts = owner.map { saved.legacyCounts(owner: $0, exerciseName: name) } ?? (0, 0)
+        earlierReviews = counts.0
+        earlierExact = counts.1
     }
 
     var body: some View {
