@@ -57,6 +57,18 @@ describe("training preview", () => {
     expect(completePreviews(completed, { [tomorrow]: day(logged) }, tomorrow, finished)).toBe(completed);
   });
 
+  it("matches a timed carry against logged seconds and load", () => {
+    const name = "Suitcase Carry";
+    const carry = { done: true, weight: 35, duration: 40 };
+    const next = nextSessionPreview({ today, saved: { date: today, kind: "lift", name, mode: "carry", set: carry } });
+    expect(next.rule).toMatchObject({ measure: "duration", amount: 40 });
+    const match = duration => matchingSessionDate(next.rule, { [tomorrow]: day({ exercises: {
+      [name]: { trackingMode: "carry", sets: [{ ...carry, duration }] },
+    } }) }, tomorrow);
+    expect(match(35)).toBeNull();
+    expect(match(40)).toBe(tomorrow);
+  });
+
   it("gives a setup-free run a baseline, ignores shorter sessions, other sports and old results", () => {
     const next = nextSessionPreview({ today, saved: { date: today, kind: "cardio", block: { type: "Run", time: "26:00" } } });
     expect(next.lines[0].target).toBe("26 min");

@@ -77,7 +77,7 @@ function scheduledCardio(session, date, keyed, plainEligible, entries, today, sa
   const byTime = Number(c.minutes) > 0;
   const amount = byTime ? Number(c.minutes) : Number(c.miles);
   const unit = byTime ? "min" : "mi";
-  const priorAmount = byTime ? parseRunTime(prior?.block.time) / 60 : Number(prior?.block.miles);
+  const priorAmount = byTime ? parseRunTime(prior?.block?.time) / 60 : Number(prior?.block?.miles);
   const target = [amount > 0 && amount + " " + unit, c.effort, c.targetPace].filter(Boolean).join(" · ");
   const comparison = priorAmount > 0 && amount > 0
     ? "You logged " + Number(priorAmount.toFixed(1)) + " " + unit + " on " + shortDate(prior.date) + ". Your plan " +
@@ -97,7 +97,9 @@ function starterPreview(saved, today, unit) {
         reason: "You logged " + target + " on " + shortDate(saved.date) + ". Repeat that baseline when you feel ready before building volume." }] };
   }
   if (saved.kind !== "lift" || !usableSet(saved.set, { name: saved.name, trackingMode: saved.mode })) return null;
-  const measure = saved.mode === TRACKING_MODES.TIMED_HOLD ? "duration" : saved.mode === TRACKING_MODES.CARRY ? "distance" : "reps";
+  let measure = "reps";
+  if (saved.mode === TRACKING_MODES.TIMED_HOLD) measure = "duration";
+  if (saved.mode === TRACKING_MODES.CARRY) measure = Number(saved.set.distance) > 0 ? "distance" : "duration";
   const rule = { ...window, kind: "lift", name: saved.name, mode: saved.mode, measure, amount: Number(saved.set[measure]),
     weight: Number(saved.set.assistance ?? saved.set.weight ?? 0) };
   return { rule, title: "Next lifting session", lines: [{ name: saved.name, target: "1 working set · " + displaySet(saved.set, { name: saved.name, trackingMode: saved.mode }, unit),
