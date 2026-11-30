@@ -7,6 +7,14 @@
   publish = "dist"
   command = "npm run build"
 
+# The internal purchase archive carries its own UI. This branch publishes two
+# subscription handlers and a status page, independent of the main app build.
+[context.store-sandbox]
+  command = "node scripts/check-store-sandbox.mjs"
+  publish = "netlify/store-sandbox/public"
+  functions = "netlify/store-sandbox/functions"
+  edge_functions = "netlify/store-sandbox/edge-functions"
+
 # ── Secrets Scanner — omit only intentionally public browser env values ─
 [build.environment]
   SECRETS_SCAN_OMIT_KEYS = "VITE_COACH_OPEN,VITE_VAPID_PUBLIC_KEY,VAPID_PUBLIC_KEY,VITE_SUPABASE_URL,VITE_SUPABASE_ANON_KEY,VITE_USDA_API_KEY,VITE_COACH_USER_ID,VITE_OURA_CLIENT_ID,SUPABASE_URL,SUPABASE_ANON_KEY,COACH_ALLOWED_USER_ID,OURA_CLIENT_ID,STRAVA_CLIENT_ID,COACH_ROUTING_MODE,COACH_FAST_MODEL,COACH_MAIN_MODEL,COACH_DEEP_MODEL,COACH_FALLBACK_MODEL"
@@ -54,23 +62,3 @@
   for = "/assets/*"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
-
-[[redirects]]
-  from = "/api/account-delete"
-  to = "/.netlify/functions/account-delete"
-  status = 200
-
-[[redirects]]
-  from = "/api/account-recovery"
-  to = "/.netlify/functions/account-recovery"
-  status = 200
-
-[[redirects]]
-  from = "/legal/*"
-  to = "/legal/:splat"
-  status = 200
-
-[[redirects]]
-  from = "/*"
-  to = "/index.html"
-  status = 200

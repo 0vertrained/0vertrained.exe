@@ -76,14 +76,16 @@ describe("subscription HTTP routes", () => {
 });
 
 describe("internal TestFlight backend", () => {
-  const stagingProject = "abcdefghijklmnopqrst";
   const stagingSubscription = body => subscription(request("pro-subscription", body, sandboxOrigin), branchContext);
   const post = (query = "?environment=sandbox") => notification(request("pro-store-notifications" + query, { signedPayload: "signed" }, sandboxOrigin), branchContext);
   beforeEach(() => {
     vi.stubEnv("PRO_BILLING_ENABLED", "false");
     vi.stubEnv("PRO_TESTFLIGHT_ENABLED", "true");
-    vi.stubEnv("PRO_TESTFLIGHT_SUPABASE_REF", stagingProject);
-    vi.stubEnv("SUPABASE_URL", "https://" + stagingProject + ".supabase.co");
+    vi.stubEnv("SUPABASE_URL", "https://bvknpdayviaxwgcayggj.supabase.co");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "fixture-live-role");
+    vi.stubEnv("SUPABASE_ANON_KEY", "fixture-live-anon");
+    vi.stubEnv("TESTFLIGHT_SUPABASE_SERVICE_ROLE_KEY", "fixture-staging-role");
+    vi.stubEnv("TESTFLIGHT_SUPABASE_ANON_KEY", "fixture-staging-anon");
     vi.stubEnv("PRO_SANDBOX_ATHLETES", owner);
     store.environment = Environment.SANDBOX;
     store.verifier.verifyAndDecodeTransaction.mockResolvedValue({ ...tx, environment: Environment.SANDBOX });
@@ -138,8 +140,7 @@ describe("internal TestFlight backend", () => {
 
   it.each([
     { PRO_TESTFLIGHT_ENABLED: "false" }, { PRO_BILLING_ENABLED: "true" },
-    { PRO_TESTFLIGHT_SUPABASE_REF: "" }, { SUPABASE_URL: "https://different.supabase.co" },
-    { PRO_TESTFLIGHT_SUPABASE_REF: "bvknpdayviaxwgcayggj", SUPABASE_URL: "https://bvknpdayviaxwgcayggj.supabase.co" },
+    { TESTFLIGHT_SUPABASE_ANON_KEY: "" }, { TESTFLIGHT_SUPABASE_SERVICE_ROLE_KEY: "" },
   ])("rejects incomplete or production staging configuration before authentication and database access", async settings => {
     for (const [key, value] of Object.entries(settings)) vi.stubEnv(key, value);
     expect((await stagingSubscription()).status).toBe(503); expect((await post()).status).toBe(503);

@@ -1,6 +1,6 @@
 // netlify/tests/api-routes.test.js
 // Every /api/… path the browser calls has to reach a function, either
-// through a v2 function's `export const config = { path }` or a netlify.toml
+// through a v2 function's `export const config = { path }` or a published _redirects
 // redirect. Anything else falls through to the SPA rewrite (/* → /index.html,
 // 200) and fails without a sound. That is how analytics, crash reports and
 // push subscriptions went nowhere until this release.
@@ -51,8 +51,8 @@ function functionRoutes() {
 }
 
 function redirectRoutes() {
-  const toml = readFileSync(join(root, "netlify.toml"), "utf8");
-  return [...toml.matchAll(/from\s*=\s*"(\/api\/[^"]*)"/g)].map((m) => ({ route: m[1], name: "netlify.toml" }));
+  const redirects = readFileSync(join(root, "public/_redirects"), "utf8");
+  return [...redirects.matchAll(/^(\/api\/\S+)\s+/gm)].map(m => ({ route: m[1], name: "_redirects" }));
 }
 
 const reaches = (path, route) => (route.endsWith("/*") ? path.startsWith(route.slice(0, -1)) : path === route);

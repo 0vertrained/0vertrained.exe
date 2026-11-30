@@ -1,0 +1,5 @@
+# Routing for the full 0vertrained web application.
+/api/account-delete  /.netlify/functions/account-delete  200
+/api/account-recovery  /.netlify/functions/account-recovery  200
+/legal/*  /legal/:splat  200
+/*  /index.html  200

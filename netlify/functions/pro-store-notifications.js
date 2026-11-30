@@ -16,7 +16,7 @@ export default async function notification(req, context) {
     const tx = await store.verifier.verifyAndDecodeTransaction(envelope.data.signedTransactionInfo);
     const owner = tx.appAccountToken?.toLowerCase();
     if (!belongsTo(tx, owner, environment) || environmentFor(owner, mode) !== environment) return result(200, {});
-    const db = storeDatabase();
+    const db = storeDatabase(mode);
     if (mode === "testflight" && !await db.admitted(owner)) return result(200, {});
     const claimed = await db.rows({ original_transaction_id: "eq." + tx.originalTransactionId, environment: "eq." + environment, user_id: "eq." + owner });
     // Claims read the latest status from Apple, so a notification arriving

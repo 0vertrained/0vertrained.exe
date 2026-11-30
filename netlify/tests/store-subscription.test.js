@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync, X509Certificate } from "node:crypto";
 import { rootCertificates } from "node:tls";
 import { Environment, Status, Type } from "@apple/app-store-server-library";
-import { appleStore, bestEntitlement, belongsTo, currentAppleStatus, environmentFor } from "../functions/_store-subscription";
+import { appleStore, bestEntitlement, belongsTo, currentAppleStatus, environmentFor, storeDatabase, verifyAthlete } from "../functions/_store-subscription";
 import { PRO_MONTHLY } from "../../src/billing/products";
 
 const owner = "a02cd4bb-0000-4000-a000-000000000001";
@@ -70,4 +70,36 @@ describe("Apple-verified Pro access", () => {
     expect(bestEntitlement([{ ...active, active_until: null }, active]).productId).toBe(PRO_MONTHLY);
     expect(bestEntitlement([active], expiresDate).activeUntil).toBeNull();
   });
+});
+
+it("sends staging authentication and billing records only to its dedicated project and keys", async () => {
+  const env = { SUPABASE_URL: "https://live.example", SUPABASE_ANON_KEY: "live-anon", SUPABASE_SERVICE_ROLE_KEY: "live-service",
+    TESTFLIGHT_SUPABASE_ANON_KEY: "stage-anon", TESTFLIGHT_SUPABASE_SERVICE_ROLE_KEY: "stage-service" };
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation(async arg => {
+    const path = new URL(arg).pathname;
+    if (path === "/auth/v1/user") return Response.json({ id: owner });
+    if (path === "/rest/v1/profiles") return Response.json([{ id: owner }]);
+    return Response.json([]);
+  });
+  const req = new Request("https://store-sandbox--0vertrained.netlify.app/api/pro-subscription", { headers: { authorization: "Bearer stage-session" } });
+  try {
+    expect(await verifyAthlete(req, "testflight", env)).toBe(owner);
+    const db = storeDatabase("testflight", env);
+    expect(await db.admitted(owner)).toBe(true);
+    await db.rows({ user_id: "eq." + owner });
+    await db.apply({ p_environment: Environment.SANDBOX });
+    expect(network).toHaveBeenCalledTimes(4);
+    for (const [input, init] of network.mock.calls) {
+      const url = new URL(input);
+      expect(url.origin).toBe("https://vyjqlneyiyqaqctpfmfe.supabase.co");
+      if (url.pathname === "/auth/v1/user") expect(init.headers).toEqual({ authorization: "Bearer stage-session", apikey: "stage-anon" });
+      else expect(init.headers).toMatchObject({ authorization: "Bearer stage-service", apikey: "stage-service" });
+    }
+    network.mockClear();
+    delete env.TESTFLIGHT_SUPABASE_ANON_KEY;
+    delete env.TESTFLIGHT_SUPABASE_SERVICE_ROLE_KEY;
+    await expect(verifyAthlete(req, "testflight", env)).rejects.toThrow();
+    expect(() => storeDatabase("testflight", env)).toThrow();
+    expect(network).not.toHaveBeenCalled();
+  } finally { network.mockRestore(); }
 });

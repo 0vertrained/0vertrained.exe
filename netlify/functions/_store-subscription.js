@@ -5,17 +5,15 @@ import { PRO_PRODUCTS } from "../../src/billing/products.js";
 
 export const result = (status, body) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const productionProject = "bvknpdayviaxwgcayggj";
+const testflightDatabase = "https://vyjqlneyiyqaqctpfmfe.supabase.co";
 
 // Branch deploys can inherit site-wide variables. Pin both the request origin
 // and Netlify's deploy context before authenticating or opening a database.
 export function billingMode(request, context, env = process.env) {
   const origin = new URL(request.url).origin;
   if (origin === "https://store-sandbox--0vertrained.netlify.app") {
-    const ref = env.PRO_TESTFLIGHT_SUPABASE_REF || "";
     if (context?.deploy?.context !== "branch-deploy" || env.PRO_TESTFLIGHT_ENABLED !== "true" ||
-        env.PRO_BILLING_ENABLED === "true" || !/^[a-z0-9]{20}$/.test(ref) || ref === productionProject ||
-        env.SUPABASE_URL !== "https://" + ref + ".supabase.co") return null;
+        env.PRO_BILLING_ENABLED === "true" || !env.TESTFLIGHT_SUPABASE_ANON_KEY || !env.TESTFLIGHT_SUPABASE_SERVICE_ROLE_KEY) return null;
     return "testflight";
   }
   if (origin === "https://0vertrained.netlify.app" && context?.deploy?.context === "production" &&
@@ -79,8 +77,9 @@ export async function currentAppleStatus(store, owner, original) {
     p_product: tx.productId, p_active_until: Number.isFinite(until) ? new Date(until).toISOString() : null, p_checked_at: checkedAt };
 }
 
-export function storeDatabase(env = process.env) {
-  const url = env.SUPABASE_URL, key = env.SUPABASE_SERVICE_ROLE_KEY;
+export function storeDatabase(mode, env = process.env) {
+  const url = mode === "testflight" ? testflightDatabase : env.SUPABASE_URL;
+  const key = mode === "testflight" ? env.TESTFLIGHT_SUPABASE_SERVICE_ROLE_KEY : env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw Error("Store database unavailable");
   const base = url.replace(/\/$/, "") + "/rest/v1/";
   const headers = { apikey: key, authorization: "Bearer " + key, "content-type": "application/json" };
@@ -101,11 +100,14 @@ export function storeDatabase(env = process.env) {
   } };
 }
 
-export async function verifyAthlete(req) {
+export async function verifyAthlete(req, mode, env = process.env) {
   const authorization = req.headers.get("authorization") || "";
   if (!/^Bearer [^\s]+$/i.test(authorization)) return null;
-  const response = await fetch(process.env.SUPABASE_URL + "/auth/v1/user", {
-    headers: { authorization, apikey: process.env.SUPABASE_ANON_KEY },
+  const url = mode === "testflight" ? testflightDatabase : env.SUPABASE_URL;
+  const anon = mode === "testflight" ? env.TESTFLIGHT_SUPABASE_ANON_KEY : env.SUPABASE_ANON_KEY;
+  if (!url || !anon) throw Error("Store authentication unavailable");
+  const response = await fetch(url + "/auth/v1/user", {
+    headers: { authorization, apikey: anon },
   });
   if (response.status === 401 || response.status === 403) return null;
   if (!response.ok) throw Error("Identity unavailable");
