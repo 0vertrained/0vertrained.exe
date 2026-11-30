@@ -159,6 +159,8 @@ To use the public build on the same phone, select **App** and press **Run**. Its
 
 ## Public iPhone build setup
 
+The iPhone and iPad app requires iOS/iPadOS 16.4 or later, matching its bundled Safari 16.4 JavaScript target. The companion watch app requires watchOS 10 or later and a compatible paired iPhone. A Watch is optional for phone logging. [Apple Watch and iPhone compatibility](https://support.apple.com/en-us/118490)
+
 1. From the repository root, use Node 22.12 or newer and run `npm ci`. For a Node installation outside Homebrew's usual directories, set the Xcode build setting `NODE_BINARY` to the absolute path of that Node executable.
 2. Create an ignored `.env.ios.local` at the repository root. Copy the production site's **public client** values for `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (Supabase publishable key or the legacy JWT with the anon role). Copy any configured public client settings such as `VITE_AUTH_EMAIL_DOMAIN` and `VITE_USDA_API_KEY` from the same environment. Keep service keys and provider secrets exclusively on the server.
 3. The default API origin is `https://0vertrained.netlify.app`. Deploy this revision’s Netlify functions to that origin before submitting. For a branch-backed test archive, set `VITE_IOS_API_ORIGIN=https://ios--0vertrained.netlify.app` at build time. The provider redirect URI registered with each service must point at its deployed `/api/{provider}/callback`. Deploy the iOS provider handoff function on that callback origin as well.

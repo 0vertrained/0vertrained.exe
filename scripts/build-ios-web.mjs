@@ -33,7 +33,7 @@ const policy = [
 ].join("; ");
 await build({
   mode: "ios",
-  build: { outDir: resolve(outDir), emptyOutDir: true },
+  build: { target: "safari16.4", outDir: resolve(outDir), emptyOutDir: true },
   plugins: [{
     name: "ios-bundle-content-policy",
     transformIndexHtml: () => [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: policy }, injectTo: "head-prepend" }],

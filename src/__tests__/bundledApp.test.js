@@ -21,6 +21,14 @@ describe("public iPhone delivery", () => {
     expect(read("ios/App/App/capacitor.config.json").server?.url).toBeUndefined();
     expect(read("ios/personal-capacitor.config.json").server.url).toBe("https://ios--0vertrained.netlify.app");
   });
+  it("aligns the phone and phone extension deployments with the compiled web target and retains the Watch minimum", () => {
+    const project = readFileSync("ios/App/App.xcodeproj/project.pbxproj", "utf8");
+    const deploymentVersions = platform => [...project.matchAll(new RegExp(platform + "_DEPLOYMENT_TARGET = ([\\d.]+);", "g"))]
+      .map(match => match[1]);
+    expect(new Set(deploymentVersions("IPHONEOS"))).toEqual(new Set(["16.4"]));
+    expect(new Set(deploymentVersions("WATCHOS"))).toEqual(new Set(["10.0"]));
+    expect(readFileSync("scripts/build-ios-web.mjs", "utf8")).toContain('target: "safari16.4"');
+  });
   it("routes native API requests to the app backend with account headers, JSON, and the original response status", async () => {
     const { request } = installBundle({ status: 409, headers: {}, data: { conflict: true } });
     const response = await appApiFetch("/api/log-event", { method: "POST", headers: { Authorization: "Bearer fixture" }, body: '{"a":1}' });
