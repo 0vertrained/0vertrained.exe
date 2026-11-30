@@ -16,11 +16,22 @@ final class StoreSubscriptionPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
     private var updates: Task<Void, Never>?
 
+    private var sandboxOnly: Bool { getConfig().getString("distribution") == "store-sandbox" }
+
+    private func confirmationKey(_ owner: UUID) -> String {
+        (sandboxOnly ? "ot.store.sandbox.confirmed." : "ot.store.confirmed.") + owner.uuidString
+    }
+
+    private func accepts(_ transaction: Transaction) -> Bool {
+        productIDs.contains(transaction.productID) && (!sandboxOnly || transaction.environment == .sandbox)
+    }
+
     override func load() {
+        guard getConfig().getBoolean("billingEnabled", false) else { return }
         updates = Task { [weak self] in
             for await update in Transaction.updates {
                 guard let self, !Task.isCancelled else { return }
-                if case let .verified(tx) = update, productIDs.contains(tx.productID) {
+                if case let .verified(tx) = update, accepts(tx) {
                     await MainActor.run { self.notifyListeners("changed", data: [:]) }
                 }
             }
@@ -47,16 +58,22 @@ final class StoreSubscriptionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func purchase(_ call: CAPPluginCall) {
+        guard getConfig().getBoolean("billingEnabled", false) else { call.reject("Purchases are closed in this build."); return }
         guard let owner = owner(call) else { return }
         guard let id = call.getString("productId"), productIDs.contains(id) else { call.reject("Unknown subscription."); return }
         Task { @MainActor in
             do {
+                if sandboxOnly {
+                    guard case let .verified(app) = try await AppTransaction.shared, app.environment == .sandbox else {
+                        call.reject("Install the sandbox build from TestFlight to test a purchase."); return
+                    }
+                }
                 guard let product = try await Product.products(for: [id]).first, product.type == .autoRenewable else {
                     call.reject("This subscription is unavailable in your storefront."); return
                 }
                 switch try await product.purchase(options: [.appAccountToken(owner)]) {
                 case .success(let result):
-                    guard case .verified(let transaction) = result, transaction.appAccountToken == owner else {
+                    guard case .verified(let transaction) = result, accepts(transaction), transaction.appAccountToken == owner else {
                         call.reject("This Apple purchase could not be verified for this athlete."); return
                     }
                     call.resolve(["status": "purchased", "transaction": result.jwsRepresentation, "id": String(transaction.id)])
@@ -76,13 +93,13 @@ final class StoreSubscriptionPlugin: CAPPlugin, CAPBridgedPlugin {
                 var transactions: [[String: Any]] = []
                 var seen = [UInt64: Int]()
                 func collect(_ signed: VerificationResult<Transaction>, current: Bool) {
-                    guard case let .verified(tx) = signed, productIDs.contains(tx.productID), tx.appAccountToken == owner else { return }
+                    guard case let .verified(tx) = signed, self.accepts(tx), tx.appAccountToken == owner else { return }
                     if let index = seen[tx.id] {
                         if !current { transactions[index]["unfinished"] = true }; return
                     }
                     seen[tx.id] = transactions.count
                     let expires = (tx.expirationDate?.timeIntervalSince1970 ?? 0) * 1000
-                    let confirmation = UserDefaults.standard.dictionary(forKey: "ot.store.confirmed." + owner.uuidString)
+                    let confirmation = UserDefaults.standard.dictionary(forKey: self.confirmationKey(owner))
                     let authorizedUntil = confirmation?["until"] as? Double ?? 0
                     transactions.append(["id": String(tx.id), "transaction": signed.jwsRepresentation,
                                          "productId": tx.productID, "expires": min(expires, authorizedUntil), "unfinished": !current,
@@ -104,7 +121,7 @@ final class StoreSubscriptionPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let id = call.getString("id").flatMap(UInt64.init) else { call.reject("Missing transaction."); return }
         let until = call.getDouble("activeUntil") ?? 0
         func remember(_ tx: Transaction) {
-            let key = "ot.store.confirmed." + owner.uuidString
+            let key = confirmationKey(owner)
             if until > Date().timeIntervalSince1970 * 1000 {
                 UserDefaults.standard.set(["original": String(tx.originalID), "until": until], forKey: key)
             } else {
@@ -113,14 +130,14 @@ final class StoreSubscriptionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         Task {
             for await result in Transaction.unfinished {
-                if case let .verified(tx) = result, tx.id == id, tx.appAccountToken == owner, productIDs.contains(tx.productID) {
+                if case let .verified(tx) = result, tx.id == id, tx.appAccountToken == owner, accepts(tx) {
                     remember(tx)
                     await tx.finish(); call.resolve(); return
                 }
             }
             // A reinstall can restore an already finished subscription.
             for await result in Transaction.currentEntitlements {
-                if case let .verified(tx) = result, tx.id == id, tx.appAccountToken == owner, productIDs.contains(tx.productID) {
+                if case let .verified(tx) = result, tx.id == id, tx.appAccountToken == owner, accepts(tx) {
                     remember(tx)
                     break
                 }
@@ -133,7 +150,7 @@ final class StoreSubscriptionPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func eraseAccount(_ call: CAPPluginCall) {
         guard let owner = owner(call) else { return }
-        UserDefaults.standard.removeObject(forKey: "ot.store.confirmed." + owner.uuidString)
+        UserDefaults.standard.removeObject(forKey: confirmationKey(owner))
         call.resolve()
     }
 

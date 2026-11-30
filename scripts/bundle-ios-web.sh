@@ -22,6 +22,5 @@ if ! command -v "$node_binary" >/dev/null || [ ! -d "$repo/node_modules/vite" ];
 fi
 
 cd "$repo"
-"$node_binary" scripts/build-ios-web.mjs "$DERIVED_FILE_DIR/0vertrained-ui"
-cp "$repo/ios/App/App/capacitor.config.json" "$resources/capacitor.config.json"
+"$node_binary" scripts/build-ios-web.mjs "$DERIVED_FILE_DIR/0vertrained-ui" "$resources/capacitor.config.json"
 /usr/bin/rsync -a --delete "$DERIVED_FILE_DIR/0vertrained-ui/" "$resources/public/"

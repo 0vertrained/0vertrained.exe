@@ -166,6 +166,21 @@ The iPhone and iPad app requires iOS/iPadOS 16.4 or later, matching its bundled 
 3. The default API origin is `https://0vertrained.netlify.app`. Deploy this revision’s Netlify functions to that origin before submitting. For a branch-backed test archive, set `VITE_IOS_API_ORIGIN=https://ios--0vertrained.netlify.app` at build time. The provider redirect URI registered with each service must point at its deployed `/api/{provider}/callback`. Deploy the iOS provider handoff function on that callback origin as well.
 4. Select **App** and your iPhone to Run, or select **Product → Archive** for distribution. Xcode builds the UI directly from this checkout and packages the pages, styles, fonts, media and offline workout screens inside the app. Missing client configuration fails the build. Save the archive submitted to App Review.
 
+**TestFlight archives.** The **App** scheme defaults to `OT_IOS_DISTRIBUTION=billing-off`. It packages free logging even if an existing `.env.ios.local` or shell sets `VITE_PRO_BILLING_ENABLED=true`. Use the regular public Supabase values in `.env.ios.local`; for the deployed iOS API set `VITE_IOS_API_ORIGIN=https://ios--0vertrained.netlify.app`. In Organizer select **Distribute App → TestFlight Internal Only** for the internal build.
+
+For the separate purchase-test archive, set `VITE_SUPABASE_URL=https://vyjqlneyiyqaqctpfmfe.supabase.co` and that project’s public `VITE_SUPABASE_ANON_KEY` in `.env.ios-sandbox.local`. Build with the Xcode setting `OT_IOS_DISTRIBUTION=store-sandbox`. This selects the reviewed staging host (`https://store-sandbox--0vertrained.netlify.app`), enables purchase testing in that archive, and keeps its WebKit session, offline journal, and climb database under a separate local origin. The public and test archives share the iPhone bundle identifier; sync your pending workouts before replacing one installation with the other. Check the archived app’s `capacitor.config.json` under `plugins.OTDevice` for the selected distribution, API origin, billing flag, and Supabase hostname.
+
+To create an archive from Terminal, substitute your paid Developer Team ID and an unused build number in this example. The same command works with `OT_IOS_DISTRIBUTION=store-sandbox` once staging is configured.
+
+```sh
+xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath "$PWD/artifacts/0vertrained-billing-off.xcarchive" \
+  DEVELOPMENT_TEAM="YOUR_TEAM_ID" CURRENT_PROJECT_VERSION="YOUR_BUILD_NUMBER" \
+  OT_IOS_DISTRIBUTION=billing-off archive
+```
+
+For a future paid public release, choose `OT_IOS_DISTRIBUTION=app-store` and set `VITE_PRO_BILLING_ENABLED=true` in its build environment after storefront and backend setup. See [Pro subscription setup](../docs/pro-subscriptions.md).
+
 The public UI opens without a connection on its first launch. Creating or signing into an account requires a connection. After sign-in, the existing offline journal keeps workouts on that iPhone until the next sync. New native versions replace the packaged UI. API records continue to sync online.
 
 **Upgrading a beta installation:** the earlier iPhone shell stored its web session and pending saves under the Netlify site's origin. Open that version online and finish any pending sync, or export a backup before switching to the bundled App. Sign back into the same athlete account in the public app. The native photo and WHOOP archives remain on the iPhone. If the old build has unsynced edits, the **App Personal** scheme can still open that origin’s data on the same installation.

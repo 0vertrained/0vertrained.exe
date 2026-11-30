@@ -37,12 +37,15 @@ public class DevicePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPrese
 
     @objc func authorizeProvider(_ call: CAPPluginCall) {
         let providerHosts = ["oura": "cloud.ouraring.com", "strava": "www.strava.com", "whoop": "api.prod.whoop.com"]
+        let callbackHosts = getConfig().getString("distribution") == "store-sandbox"
+            ? ["store-sandbox--0vertrained.netlify.app"]
+            : ["0vertrained.netlify.app", "ios--0vertrained.netlify.app"]
         guard let provider = call.getString("provider"), let expected = providerHosts[provider],
               let raw = call.getString("url"), let target = URLComponents(string: raw),
               target.scheme == "https", target.host == expected,
               let redirect = target.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
               let callback = URLComponents(string: redirect), callback.scheme == "https",
-              let host = callback.host, ["0vertrained.netlify.app", "ios--0vertrained.netlify.app"].contains(host),
+              let host = callback.host, callbackHosts.contains(host), callback.port == nil, callback.user == nil, callback.password == nil,
               callback.path == "/api/" + provider + "/callback" else {
             call.reject("The provider authorization address is invalid.")
             return

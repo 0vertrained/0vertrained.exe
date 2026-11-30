@@ -82,6 +82,7 @@
 	<array>
 		<string>ios--0vertrained.netlify.app</string>
 		<string>localhost</string>
+		<string>store-sandbox.localhost</string>
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
