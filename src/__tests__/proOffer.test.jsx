@@ -19,7 +19,11 @@ describe("Pro storefront", () => {
     fireEvent.click(screen.getByRole("button", { name: "Restore Purchases" }));
     fireEvent.click(screen.getByRole("button", { name: "Manage Subscription" }));
     expect(api.restore).toHaveBeenCalledOnce(); expect(api.manage).toHaveBeenCalledOnce();
-    expect(screen.getByRole("link", { name: "Terms of Service" }).getAttribute("href")).toBe("/legal/terms-of-service.html");
+    for (const [name, path] of [["Terms of Service", "/legal/terms-of-service.html"], ["Privacy Policy", "/legal/privacy-policy.html"]]) {
+      const link = screen.getByRole("link", { name });
+      expect(link.getAttribute("href")).toBe(path);
+      expect(link.hasAttribute("target")).toBe(false);
+    }
   });
   it("keeps missing products and unverified accounts from checkout", () => {
     render(<ProContext.Provider value={{ required: true, native: true, ready: false, products: [offers[0]], controller: controller() }}><ProOffer /></ProContext.Provider>);

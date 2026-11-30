@@ -802,7 +802,7 @@ function AppInner({ onThemeChange }) {
   }, [data, localAccountReady, currentDayKey, entryQueue, commitWorkoutDay]);
 
   const renderNextSession = saved => <NextSessionPreview key={saved?.id || saved?.date || currentDayKey}
-    build={() => nextSessionPreview({ program: isOnboarded(settings) ? program : null, currentDay: recoveryProgram?.[getDayName(new Date(currentDayKey + "T12:00:00"))],
+    build={() => nextSessionPreview({ program: isOnboarded(settings) ? trainingProgram : null, currentDay: recoveryProgram?.[getDayName(new Date(currentDayKey + "T12:00:00"))],
       entries: currentEntries.current, today: currentDayKey, saved, unit: weightUnit(settings) })}
     onOpen={rule => {
       if (localAccountReady && saved?.date && !wasPreviewed(currentEntries.current, rule)) commitWorkoutDay(saved.date, day => recordPreview(day, rule, new Date().toISOString()));

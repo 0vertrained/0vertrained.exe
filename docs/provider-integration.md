@@ -15,23 +15,11 @@ Oura and Whoop still use their legacy runtime tables (`oura_tokens`, `whoop_toke
 - `provider_raw_payloads`: short-retention raw payload quarantine.
 - `wearable_sync_events`: widened to include `strava`, `manual`, and `mixed` (the constraints still allow the retired `google_health`).
 
-## AI Coach eligibility
+## Data shared with AI Coach
 
-Provider AI policy is centralized in:
+An invited athlete can allow Coach to send the current question to Ollama Cloud. Separate, initially unchecked choices cover recent logged strength sets, nutrition totals and goals, and saved clinician instructions. Both the app and the authenticated function select fields using `src/coachSharing.js`.
 
-- frontend: `src/integrations/providerRegistry.js`
-- server: `netlify/functions/_provider-standard.js`
-
-Defaults:
-
-| Provider | AI Coach default | Reason |
-|---|---:|---|
-| Oura | Eligible with user opt-in | Recovery source |
-| Whoop | Eligible with user opt-in | Recovery/load source |
-| Strava | Excluded | Strava API policy risk |
-| Manual | Eligible | User-entered first-party data |
-
-The Coach payload field is now `wearableSummary`. The server accepts legacy `ouraSummary` as a backward-compatible fallback.
+The Coach endpoint ignores wearable summaries, imported activities, previous conversations and client-supplied evidence packets. Provider registry flags and historical database eligibility fields do not authorize sending those records. This applies to Oura, WHOOP, Strava, and Apple Health. See [Coach deployment and testing](coach-deployment.md).
 
 ## Environment variables
 

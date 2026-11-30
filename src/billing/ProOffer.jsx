@@ -30,7 +30,7 @@ export function ProOffer() {
     </div>
     {!pro.ready && pro.message && <button type="button" className="btn btn-s" disabled={pro.busy} onClick={() => pro.controller.refresh()}>Retry subscription check</button>}
     {pro.message && <p className="t-s" role="status">{pro.message}</p>}
-    <p className="t-s"><a href={TERMS_HREF} target="_blank" rel="noreferrer">Terms of Service</a> · <a href={PRIVACY_HREF} target="_blank" rel="noreferrer">Privacy Policy</a></p>
+    <p className="t-s"><a href={TERMS_HREF}>Terms of Service</a> · <a href={PRIVACY_HREF}>Privacy Policy</a></p>
   </section>;
 }
 
