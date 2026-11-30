@@ -1,6 +1,6 @@
 # 0VERTRAINED for iPhone and Apple Watch
 
-A private build for your own phone and watch.
+The iPhone and watchOS apps for 0VERTRAINED.
 
 - `App/` is the iPhone app: a web view that opens the site, plus the native
   pieces a web page can't do: haptics, a rest-over notification when the phone
@@ -59,6 +59,14 @@ The project opens in Xcode as it is. You don't need Node or the command line.
 With a free Apple account, the apps stop opening after 7 days: connect the
 phone and press Run again. With the paid Apple Developer Program you can use
 TestFlight instead, where a build lasts 90 days and installs over the air.
+
+## Personal WHOOP 4.0 sync
+
+1. Open `ios/App/App.xcodeproj` and select **App Personal** in the scheme menu at the top of Xcode.
+2. Select your iPhone as the destination and press **Run**. This scheme uses the same app identifier, so it updates the installed app in place.
+3. On iPhone, open **Profile → Settings → Integrations → WHOOP Bluetooth** to pair your strap or resume sync. This build includes battery readings, the morning HRV check, and imports of overnight or phone-free readings.
+
+To use the public build on the same phone, select **App** and press **Run**. Its **Bluetooth heart rate** integration receives live readings from a broadcasting monitor. **Product → Archive** uses the public Release configuration in both schemes for TestFlight and App Store distribution. Switching between these modes requires an iPhone rebuild. The watch uses its usual scheme.
 
 ## Using the watch
 

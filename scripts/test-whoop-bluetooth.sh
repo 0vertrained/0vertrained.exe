@@ -3,13 +3,31 @@ set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-for parser in HeartRateMeasurement WhoopLiveProtocol WhoopPairing; do
-  swiftc "ios/App/App/$parser.swift" "ios/Tests/${parser}Tests.swift" -o "$out/$parser"
+
+sources=ios/App/App
+tests=ios/Tests
+for parser in HeartRateMeasurement WhoopLiveProtocol; do
+  swiftc -D DEBUG -D PERSONAL_WHOOP_SYNC "$sources/$parser.swift" "$tests/${parser}Tests.swift" -o "$out/$parser"
   "$out/$parser"
 done
-set -- ios/App/App/WhoopLiveProtocol.swift ios/App/App/WhoopHistory.swift
+swiftc -D DEBUG -D PERSONAL_WHOOP_SYNC "$sources/WhoopLiveProtocol.swift" "$sources/WhoopPairing.swift" \
+  "$tests/WhoopPairingTests.swift" -o "$out/WhoopPairing"
+"$out/WhoopPairing"
+
+set -- "$sources/WhoopLiveProtocol.swift" "$sources/WhoopHistory.swift"
 if [ "$(uname -s)" = Darwin ]; then
-  set -- "$@" ios/App/App/WhoopHistoryStore.swift
+  set -- "$@" "$sources/WhoopHistoryStore.swift"
 fi
-swiftc "$@" ios/Tests/WhoopHistoryTests.swift -o "$out/WhoopHistory"
+swiftc -D DEBUG -D PERSONAL_WHOOP_SYNC "$@" "$tests/WhoopHistoryTests.swift" -o "$out/WhoopHistory"
 "$out/WhoopHistory"
+
+profile_test() {
+  mode=$1
+  shift
+  swiftc "$@" "$sources/WhoopPairing.swift" "$tests/HeartRateBluetoothProfileTests.swift" -o "$out/profile"
+  "$out/profile" "$mode"
+}
+profile_test public "$@"
+profile_test public -D DEBUG "$@"
+profile_test public -D PERSONAL_WHOOP_SYNC "$@"
+profile_test personal -D PERSONAL_WHOOP_SYNC -D DEBUG "$@"

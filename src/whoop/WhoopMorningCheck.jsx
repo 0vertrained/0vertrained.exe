@@ -179,5 +179,5 @@ function AthleteMorningCheck({ owner }) {
 
 export function WhoopMorningCheck() {
   const bridge = useWhoopBluetooth();
-  return bridge?.owner ? <AthleteMorningCheck key={bridge.owner} owner={bridge.owner} /> : null;
+  return bridge?.personalSync ? <AthleteMorningCheck key={bridge.owner} owner={bridge.owner} /> : null;
 }

@@ -11,7 +11,7 @@ function freshSample(sample, now) {
     Number.isFinite(sample.timestamp) && sample.timestamp <= now && now - sample.timestamp < PULSE_GAP_MS;
 }
 
-export const WhoopWorkoutPulse = forwardRef(function WhoopWorkoutPulse({ unit = "lb", saved, onSave, workout, data, dateKey }, ref) {
+export const WhoopWorkoutPulse = forwardRef(function WhoopWorkoutPulse({ unit = "lb", personalSync, saved, onSave, workout, data, dateKey }, ref) {
   const [status, setStatus] = useState(null);
   const [live, setLive] = useState(null);
   const [lastReadingAt, setLastReadingAt] = useState(null);
@@ -146,7 +146,8 @@ export const WhoopWorkoutPulse = forwardRef(function WhoopWorkoutPulse({ unit = 
       const existing = checkpointed.current;
       const startedAt = Date.now();
       const trace = existing?.trace || { startedAt, endedAt: startedAt, segments: [], sets: [] };
-      capture.current = { summary: { ...existing, trace }, startedAt, lastWrite: 0, newSegment: true, hasSamples: false, dirty: false, restAt: null };
+      const source = personalSync && existing?.source !== "bluetooth" ? "whoop" : "bluetooth";
+      capture.current = { summary: { ...existing, source, trace }, startedAt, lastWrite: 0, newSegment: true, hasSamples: false, dirty: false, restAt: null };
       setRecording(true);
     }
   }
@@ -154,15 +155,15 @@ export const WhoopWorkoutPulse = forwardRef(function WhoopWorkoutPulse({ unit = 
   const connected = status?.status === "connected";
   if (!connected && !status?.savedDevice && !recording) return null;
   return (
-    <section className="kv" aria-label="WHOOP workout heart rate" style={{ gap: 4, padding: "8px 16px" }}>
+    <section className="kv" aria-label="Workout heart rate" style={{ gap: 4, padding: "8px 16px" }}>
       <div className="sec">
-        <span className="t-s"><strong>WHOOP</strong> · {live ? <span className="n">{live.bpm} bpm</span> : connected ? "Waiting for heart rate" : "Strap disconnected"}</span>
+        <span className="t-s"><strong>{status?.device?.name || (personalSync ? "WHOOP" : "Heart-rate monitor")}</strong> · {live ? <span className="n">{live.bpm} bpm</span> : connected ? "Waiting for heart rate" : "Monitor disconnected"}</span>
         <button type="button" className="btn btn-s btn-sm" aria-pressed={recording} disabled={!connected && !recording} onClick={toggle}>{recording ? "Stop recording HR" : "Record HR"}</button>
       </div>
-      <WhoopReadingStatus batteryPercent={status?.batteryPercent} batteryAt={status?.batteryAt} lastReadingAt={Math.max(lastReadingAt || 0, status?.lastReadingAt || 0, status?.lastSample?.timestamp || 0) || null} />
+      <WhoopReadingStatus showBattery={personalSync} batteryPercent={status?.batteryPercent} batteryAt={status?.batteryAt} lastReadingAt={Math.max(lastReadingAt || 0, status?.lastReadingAt || 0, status?.lastSample?.timestamp || 0) || null} />
       <p className="t-s c2">{recording
-        ? connected ? "Recording your heart-rate timeline." : "Recording paused until the strap reconnects."
-        : connected ? "Save a heart-rate timeline with this workout." : "Reconnect your strap in Settings to record."}</p>
+        ? connected ? "Recording your heart-rate timeline." : "Recording paused until your monitor reconnects."
+        : connected ? "Save a heart-rate timeline with this workout." : "Reconnect your monitor in Settings to record."}</p>
       {saved?.trace?.segments?.length > 0 && <details>
         <summary className="t-s">Workout timeline</summary>
         <WorkoutPulseTimeline unit={unit} summary={saved} workout={workout} data={data} dateKey={dateKey} />

@@ -302,7 +302,9 @@ describe("the strap follows the signed-in athlete", () => {
     h.store.settings = { ...PROFILE };
     const setOwner = vi.fn(async () => {});
     const getState = vi.fn();
-    vi.stubGlobal("Capacitor", { isNativePlatform: () => true, Plugins: { WhoopBluetooth: { setOwner, getState } } });
+    vi.stubGlobal("Capacitor", { isNativePlatform: () => true, Plugins: { WhoopBluetooth: {
+      getCapabilities: async () => ({ personalSync: false }), setOwner, getState,
+    } } });
     render(<App />);
     // Before INITIAL_SESSION the app must not inspect or clear a saved strap.
     expect(setOwner).not.toHaveBeenCalled();

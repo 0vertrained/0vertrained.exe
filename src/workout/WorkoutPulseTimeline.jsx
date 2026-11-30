@@ -58,7 +58,7 @@ export const WorkoutPulseTimeline = memo(function WorkoutPulseTimeline({ unit = 
   const trace = summary.trace;
   return (
     <div style={seriesStyle}>
-      <p className="t-s">{summary.label || "Workout"} · WHOOP · {Math.round(summary.bpmTotal / summary.count)} bpm average · {summary.peakBpm} bpm peak</p>
+      <p className="t-s">{summary.label || "Workout"} · {summary.source === "bluetooth" ? "Bluetooth HR" : "WHOOP"} · {Math.round(summary.bpmTotal / summary.count)} bpm average · {summary.peakBpm} bpm peak</p>
       {trace?.segments?.length > 0 && <>
         <TraceFigure trace={trace} sets={sets} selected={selected} />
         {selected && <div style={seriesStyle}>

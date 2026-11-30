@@ -26,6 +26,7 @@ export function extendPulse(summary, sample, startedAt, newSegment) {
   const previousSecond = old?.segments?.length ? Math.floor((summary.lastSampleAt - trace.startedAt) / 1000) : -1;
   const observedSeconds = (trace.observedSeconds || 0) + (second !== previousSecond ? 1 : 0);
   return {
+    source: summary?.source || "whoop",
     count: (summary?.count || 0) + 1,
     bpmTotal: (summary?.bpmTotal || 0) + sample.bpm,
     peakBpm: Math.max(summary?.peakBpm || 0, sample.bpm),

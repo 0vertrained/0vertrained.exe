@@ -1,12 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WhoopBluetoothCard } from "../sections/WhoopBluetoothCard";
+import { WhoopMorningCheck } from "../whoop/WhoopMorningCheck";
+import { WhoopRecoveryHistory } from "../whoop/WhoopStoredReadings";
 import { getWhoopBluetooth, setWhoopBluetoothOwner, subscribeWhoopBluetooth } from "../whoop/bluetooth";
 
 const strap = { id: "device-1", name: "WHOOP 4.0 A1B2" };
 const idle = { status: "idle", devices: [], device: null, savedDevice: null, lastSample: null, message: null };
 
-function install(initial = idle) {
+function install(initial = idle, personalSync = true) {
   let state = initial;
   let owner;
   const listeners = { state: new Set(), sample: new Set() };
@@ -17,6 +19,7 @@ function install(initial = idle) {
     return { owner, ...state };
   };
   const plugin = {
+    getCapabilities: vi.fn(async () => ({ personalSync })),
     setOwner: vi.fn(async payload => {
       if (owner && owner !== payload.owner) state = idle;
       owner = payload.owner;
@@ -45,6 +48,45 @@ afterEach(async () => {
 });
 
 describe("native WHOOP strap in Integrations", () => {
+  it.each(["missing", "unimplemented", "malformed"])("does not bind or wake an unverified %s native shell", async reason => {
+    const { plugin } = install();
+    if (reason === "missing") delete plugin.getCapabilities;
+    if (reason === "unimplemented") plugin.getCapabilities.mockRejectedValue(new Error("UNIMPLEMENTED"));
+    if (reason === "malformed") plugin.getCapabilities.mockResolvedValue({ personalSync: "false" });
+    expect(await setWhoopBluetoothOwner("athlete")).toBeNull();
+    subscribeWhoopBluetooth({ onState: vi.fn() })();
+    await setWhoopBluetoothOwner(null);
+    expect(plugin.setOwner).not.toHaveBeenCalled();
+    expect(plugin.getState).not.toHaveBeenCalled();
+    expect(plugin.addListener).not.toHaveBeenCalled();
+  });
+
+  it("pairs a standard monitor, shows live HR and withholds all personal controls even with private fields present", async () => {
+    const monitor = { id: "generic-hr", name: "Polar H10" };
+    const { plugin, update, emit } = install({ ...idle, historyAvailable: true, batteryPercent: 72,
+      history: { status: "idle", lastSyncAt: Date.now() } }, false);
+    plugin.startHistorySync = vi.fn();
+    plugin.readHistory = vi.fn();
+    const binding = await setWhoopBluetoothOwner("athlete");
+    expect(binding.personalSync).toBe(false);
+    expect(binding.startHistorySync).toBeUndefined();
+    expect(binding.readHistory).toBeUndefined();
+    render(<><WhoopBluetoothCard /><WhoopMorningCheck /><WhoopRecoveryHistory /></>);
+    const area = within(screen.getByRole("region", { name: "Bluetooth heart rate" }));
+    expect(area.getByText(/turn on Heart Rate Broadcast/i)).toBeTruthy();
+    await act(async () => fireEvent.click(area.getByRole("button", { name: "Find monitor" })));
+    act(() => update({ devices: [monitor] }));
+    await act(async () => fireEvent.click(area.getByRole("button", { name: "Connect to Polar H10" })));
+    expect(plugin.connect).toHaveBeenCalledWith({ owner: "athlete", id: monitor.id });
+    act(() => update({ status: "connected", device: monitor, savedDevice: monitor }));
+    act(() => emit("sample", { bpm: 129, timestamp: Date.now() }));
+    expect(area.getByLabelText("Live heart rate").textContent).toBe("129 bpm");
+    expect(area.getByLabelText("Strap status").textContent).toMatch(/^Last reading just now/);
+    expect(screen.queryByText(/membership|battery|overnight|stored (?:WHOOP )?readings|morning HRV|phone-free/i)).toBeNull();
+    expect(plugin.startHistorySync).not.toHaveBeenCalled();
+    expect(plugin.readHistory).not.toHaveBeenCalled();
+  });
+
   it("offers no pairing bridge in a browser, an older shell, or the seeded demo", async () => {
     expect(await setWhoopBluetoothOwner("athlete")).toBeNull();
     expect(getWhoopBluetooth()).toBeNull();
@@ -229,6 +271,19 @@ describe("native WHOOP strap in Integrations", () => {
     stop();
   });
 
+  it("does not reconnect the previous athlete if their capability lookup finishes after an account switch", async () => {
+    const { plugin } = install();
+    let resolveProbe;
+    plugin.getCapabilities.mockImplementationOnce(() => new Promise(resolve => { resolveProbe = resolve; }));
+    const previous = setWhoopBluetoothOwner("athlete-A");
+    await vi.waitFor(() => expect(resolveProbe).toBeTypeOf("function"));
+    const next = setWhoopBluetoothOwner("athlete-B");
+    resolveProbe({ personalSync: true });
+    expect(await previous).toBeNull();
+    expect((await next).owner).toBe("athlete-B");
+    expect(plugin.setOwner.mock.calls.map(([payload]) => payload.owner)).toEqual(["athlete-B"]);
+  });
+
   it("keeps a valid binding across token refreshes and serializes overlapping auth changes", async () => {
     const { plugin } = install();
     const first = await setWhoopBluetoothOwner("athlete-A");
@@ -239,7 +294,8 @@ describe("native WHOOP strap in Integrations", () => {
     expect(await logout).toBeNull();
     expect(await login).toBeNull();
     expect((await switchBack).owner).toBe("athlete-A");
-    expect(plugin.setOwner.mock.calls.map(([payload]) => payload.owner)).toEqual(["athlete-A", null, "athlete-B", "athlete-A"]);
+    expect(plugin.setOwner.mock.calls.map(([payload]) => payload.owner)).toEqual(["athlete-A", null, "athlete-A"]);
+    expect(plugin.getCapabilities).toHaveBeenCalledOnce();
   });
 
 });

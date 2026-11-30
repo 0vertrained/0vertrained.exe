@@ -181,7 +181,7 @@ export function CardioSession({ open, onClose, cardio, onLogTime, onStartAt, sho
         {phase === "running" && seg && (
           <>
             <div className="main" style={{ gap: 16 }}>
-              {strap && onSavePulse && <WhoopWorkoutPulse key={strap.owner} ref={pulse} saved={pulseSummary} onSave={onSavePulse} />}
+              {strap && onSavePulse && <WhoopWorkoutPulse personalSync={strap.personalSync} key={strap.owner} ref={pulse} saved={pulseSummary} onSave={onSavePulse} />}
               <p className="n">{planLine}</p>
               <p className="sr" role="status">{paused ? "Paused." : `${KIND[seg.kind]}${seg.round > 0 ? `, round ${seg.round} of ${workRounds}` : ""}.`}</p>
               <section className="card" aria-label="Current segment" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, padding: "24px 16px", ...(seg.kind === "work" && !paused ? { borderColor: "var(--ink)", borderWidth: 2 } : {}) }}>

@@ -679,7 +679,7 @@ function WorkoutRunner({
         </TopBar>
         <p className="sr" role="status">{restStatus}</p>
         {todayKey === getTodayKey() && strap && (
-          <WhoopWorkoutPulse unit={unit} key={strap.owner + todayKey + sessionId} ref={pulse} saved={workoutData?.whoopHeartRate?.[sessionId]}
+          <WhoopWorkoutPulse personalSync={strap.personalSync} unit={unit} key={strap.owner + todayKey + sessionId} ref={pulse} saved={workoutData?.whoopHeartRate?.[sessionId]}
             workout={workoutData} data={allData} dateKey={todayKey}
             onSave={summary => onUpdate(`workout.whoopHeartRate.${sessionId}`, { ...summary, label: sessionLabel })} />
         )}

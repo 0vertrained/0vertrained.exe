@@ -26,6 +26,7 @@ describe("WHOOP workout readings", () => {
     vi.setSystemTime(new Date("2026-10-22T15:00:00Z"));
     remove.mockClear();
     delete bridge.readHistory;
+    bridge.personalSync = false;
   });
   afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -49,7 +50,7 @@ describe("WHOOP workout readings", () => {
     emit(200, first);
     emit(0);
     ref.current.flush();
-    expect(onSave.mock.lastCall[0]).toMatchObject({ count: 2, bpmTotal: 220, peakBpm: 120, lastSampleAt: Date.now(),
+    expect(onSave.mock.lastCall[0]).toMatchObject({ source: "bluetooth", count: 2, bpmTotal: 220, peakBpm: 120, lastSampleAt: Date.now(),
       trace: { segments: [[[0, 100], [1000, 120]]] },
     });
     fireEvent.click(screen.getByRole("button", { name: "Stop recording HR" }));
@@ -95,6 +96,7 @@ describe("WHOOP workout readings", () => {
   });
 
   it("measures a real minute of rest from the lifting runner through history", () => {
+    bridge.personalSync = true;
     const now = Date.now();
     const write = vi.fn();
     const workout = { exercises: { Bench: { sets: [{ weight: "180", reps: "8" }, { weight: "180", reps: "8" }] } } };
@@ -112,6 +114,7 @@ describe("WHOOP workout readings", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: "Stop recording HR" }));
     const record = write.mock.calls.findLast(([path]) => path === "workout.whoopHeartRate.main")[1];
+    expect(record.source).toBe("whoop");
     const bench = write.mock.calls.findLast(([path]) => path === "workout.exercises.Bench")[1];
     expect(record.trace).toMatchObject({ startedAt: now, sets: [{ offset: 0, name: "Bench", index: 0, restMs: 60000 }] });
     expect(pulseSets(record, { Bench: bench })[0].change).toBe(30);
@@ -136,7 +139,7 @@ describe("WHOOP workout readings", () => {
     act(() => observer.onState({ status: "connected" }));
     emit(135);
     fireEvent.click(screen.getByRole("button", { name: "End" }));
-    expect(onSave.mock.lastCall[0]).toMatchObject({ count: 2, trace: { segments: [[[0, 140]], [[2000, 135]]] } });
+    expect(onSave.mock.lastCall[0]).toMatchObject({ source: "bluetooth", count: 2, trace: { segments: [[[0, 140]], [[2000, 135]]] } });
   });
 
   it("opens stored pulse only on request within the selected completed workout", async () => {
@@ -159,11 +162,11 @@ describe("WHOOP workout readings", () => {
     const date = "2026-10-22";
     const workout = { whoopHeartRate: {
       am: { label: "Morning lift", count: 2, bpmTotal: 235, peakBpm: 127 },
-      pm: { label: "Evening lift", count: 1, bpmTotal: 133, peakBpm: 133 },
+      pm: { label: "Evening lift", source: "bluetooth", count: 1, bpmTotal: 133, peakBpm: 133 },
     }};
     render(<DayDetail data={{ [date]: { workout } }} dateKey={date} />);
     expect(screen.getByText(/Morning lift · WHOOP · 118 bpm average · 127 bpm peak/)).toBeTruthy();
-    expect(screen.getByText(/Evening lift · WHOOP · 133 bpm average · 133 bpm peak/)).toBeTruthy();
+    expect(screen.getByText(/Evening lift · Bluetooth HR · 133 bpm average · 133 bpm peak/)).toBeTruthy();
     expect(screen.queryByText(/Nothing was logged/)).toBeNull();
   });
 });

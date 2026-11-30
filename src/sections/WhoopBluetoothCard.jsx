@@ -13,19 +13,22 @@ function freshSample(sample) {
   return Number.isFinite(sample?.bpm) && sample.bpm > 0 && age >= 0 && age < FRESH_MS ? sample : null;
 }
 
-function statusText(state, scanned) {
-  const name = state.device?.name || "WHOOP strap";
+function statusText(state, scanned, personal) {
+  const kind = personal ? "strap" : "monitor";
+  const name = state.device?.name || (personal ? "WHOOP strap" : "Heart-rate monitor");
   switch (state.status) {
     case "scanning": return "Searching nearby…";
     case "connecting": return `Connecting to ${name}…`;
     case "connected": return `Connected to ${name}`;
-    case "disconnected": return state.autoReconnect ? "Waiting for your saved strap" : "Disconnected";
+    case "disconnected": return state.autoReconnect ? `Waiting for your saved ${kind}` : "Disconnected";
     case "unavailable": return "Bluetooth unavailable";
     case "error": return "Connection issue";
     default:
-      if (scanned && !state.devices?.length) return "No straps found. Keep the strap near your iPhone and try again while the light flashes blue.";
+      if (scanned && !state.devices?.length) return personal
+        ? "No straps found. Keep the strap near your iPhone and try again while the light flashes blue."
+        : "No monitors found. Turn on heart-rate broadcasting, keep the monitor near your iPhone, and try again.";
       if (state.savedDevice && state.autoReconnect === false) return "Automatic reconnect paused";
-      return state.savedDevice ? `Saved strap · ${state.savedDevice.name}` : "Ready to pair";
+      return state.savedDevice ? `Saved ${kind} · ${state.savedDevice.name}` : "Ready to pair";
   }
 }
 
@@ -44,7 +47,10 @@ export function WhoopBluetoothCard() {
   const scanning = state.status === "scanning";
   const devices = state.devices || [];
   const plugin = getWhoopBluetooth();
-  const history = state.history;
+  const personal = plugin?.personalSync === true;
+  const kind = personal ? "strap" : "monitor";
+  const fallbackName = personal ? "WHOOP strap" : "Heart-rate monitor";
+  const history = personal ? state.history : null;
   const syncing = history?.status === "syncing";
   useScreenWakeLock(syncing);
 
@@ -71,7 +77,7 @@ export function WhoopBluetoothCard() {
       if (fresh) setLastLiveAt(fresh.timestamp);
       setSample(fresh);
     },
-    onError: () => setError("Couldn’t read the strap connection. Reopen Integrations to try again."),
+    onError: () => setError("Couldn’t read the Bluetooth connection. Reopen Integrations to try again."),
   }), []);
 
   // A connected strap can stop producing measurements when removed. Expire
@@ -85,7 +91,6 @@ export function WhoopBluetoothCard() {
   }, [sample]);
 
   async function action(method, options) {
-    const plugin = getWhoopBluetooth();
     if (!plugin || busy) return;
     setBusy(true);
     setError("");
@@ -97,7 +102,7 @@ export function WhoopBluetoothCard() {
       if (revision.current === before) applyState(result);
     } catch (cause) {
       if (method === "scan") setScanned(false);
-      setError(cause?.message || "Couldn’t reach the strap. Keep it nearby and try again.");
+      setError(cause?.message || `Couldn’t reach the ${kind}. Keep it nearby and try again.`);
     } finally {
       setBusy(false);
     }
@@ -105,47 +110,51 @@ export function WhoopBluetoothCard() {
 
   return (
     <section className="card" aria-labelledby="int-whoop-strap" style={column}>
-      <h2 id="int-whoop-strap" className="t-h">WHOOP Bluetooth</h2>
-      <p className="t-s c2">Connect your WHOOP 4.0 directly to this iPhone for heart rate{history ? " and stored readings" : ""} without a WHOOP membership.</p>
+      <h2 id="int-whoop-strap" className="t-h">{personal ? "WHOOP Bluetooth" : "Bluetooth heart rate"}</h2>
+      <p className="t-s c2">{personal
+        ? "Connect your WHOOP 4.0 to this iPhone for live heart rate and stored readings."
+        : "Connect a heart-rate monitor to record live heart rate during workouts. For WHOOP, turn on Heart Rate Broadcast in the WHOOP app’s device settings."}</p>
       {state.savedDevice && state.autoReconnect === true &&
-        <p className="t-s c2">Your iPhone reconnects to this strap when you open 0VERTRAINED. Disconnect strap pauses automatic reconnect.</p>}
+        <p className="t-s c2">Your iPhone reconnects to this {kind} when you open 0VERTRAINED. Disconnect {kind} pauses automatic reconnect.</p>}
       {state.savedDevice && state.autoReconnect === false &&
-        <p className="t-s c2">Choose Reconnect strap to resume automatic reconnect.</p>}
+        <p className="t-s c2">Choose Reconnect {kind} to resume automatic reconnect.</p>}
       {!connected && !connecting && !state.savedDevice && (
-        <p className="t-s c2">Take the strap off your wrist and tap the sensor until it flashes blue. Choose Find strap, then select yours.</p>
+        <p className="t-s c2">{personal
+          ? "Take the strap off your wrist and tap the sensor until it flashes blue. Choose Find strap, then select yours."
+          : "Wake your monitor, keep it nearby, then choose Find monitor."}</p>
       )}
-      <p role="status" className={connected ? "t-ss good" : "t-ss c2"}>{statusText(state, scanned)}</p>
+      <p role="status" className={connected ? "t-ss good" : "t-ss c2"}>{statusText(state, scanned, personal)}</p>
       {connected && (
         <p className="t-s" aria-label="Live heart rate">
           {sample ? <><span className="n-lg">{sample.bpm}</span> bpm</> : "Waiting for a fresh reading…"}
         </p>
       )}
-      {(state.device || state.savedDevice) && <WhoopReadingStatus batteryPercent={state.batteryPercent}
+      {(state.device || state.savedDevice) && <WhoopReadingStatus showBattery={personal} batteryPercent={state.batteryPercent}
         batteryAt={state.batteryAt} lastReadingAt={Math.max(lastLiveAt || 0, state.lastReadingAt || 0, state.lastSample?.timestamp || 0)} />}
       {state.message && <p className="t-s c2">{state.message}</p>}
       {error && <p role="alert" className="t-s err">{error}</p>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {connecting || connected ? (
           <button type="button" className="btn btn-s btn-sm" disabled={busy} onClick={() => action("disconnect")}>
-            {connecting ? "Cancel connection" : "Disconnect strap"}
+            {connecting ? "Cancel connection" : `Disconnect ${kind}`}
           </button>
         ) : scanning ? (
           <button type="button" className="btn btn-s btn-sm" disabled={busy} onClick={() => action("stopScan")}>Stop scan</button>
         ) : (
           <>
-            {state.savedDevice && <button type="button" className="btn btn-p btn-sm" disabled={busy} onClick={() => action("connect", { id: state.savedDevice.id })}>Reconnect strap</button>}
+            {state.savedDevice && <button type="button" className="btn btn-p btn-sm" disabled={busy} onClick={() => action("connect", { id: state.savedDevice.id })}>Reconnect {kind}</button>}
             {state.savedDevice && state.autoReconnect === true && <button type="button" className="btn btn-s btn-sm" disabled={busy} onClick={() => action("disconnect")}>Pause automatic reconnect</button>}
-            <button type="button" className={state.savedDevice ? "btn btn-s btn-sm" : "btn btn-p btn-sm"} disabled={busy} onClick={() => action("scan")}>Find strap</button>
-            {state.savedDevice && <button type="button" className="btn btn-g btn-sm" disabled={busy} onClick={() => action("disconnect", { forget: true })}>Forget strap</button>}
+            <button type="button" className={state.savedDevice ? "btn btn-s btn-sm" : "btn btn-p btn-sm"} disabled={busy} onClick={() => action("scan")}>Find {kind}</button>
+            {state.savedDevice && <button type="button" className="btn btn-g btn-sm" disabled={busy} onClick={() => action("disconnect", { forget: true })}>Forget {kind}</button>}
           </>
         )}
       </div>
       {!connected && !connecting && devices.length > 0 && (
-        <ul className="rows" aria-label="Nearby straps">
+        <ul className="rows" aria-label={`Nearby ${kind}s`}>
           {devices.map(device => (
             <li key={device.id} className="row" style={{ minHeight: 48, gap: 8 }}>
-              <span className="t-bs grow">{device.name || "WHOOP strap"}</span>
-              <button type="button" className="btn btn-s btn-sm" aria-label={`Connect to ${device.name || "WHOOP strap"}`} disabled={busy} onClick={() => action("connect", { id: device.id })}>Connect</button>
+              <span className="t-bs grow">{device.name || fallbackName}</span>
+              <button type="button" className="btn btn-s btn-sm" aria-label={`Connect to ${device.name || fallbackName}`} disabled={busy} onClick={() => action("connect", { id: device.id })}>Connect</button>
             </li>
           ))}
         </ul>

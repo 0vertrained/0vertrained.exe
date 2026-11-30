@@ -152,12 +152,13 @@ describe("Apple Watch on Integrations", () => {
   });
 });
 
-describe("subscription-free WHOOP Bluetooth on Integrations", () => {
+describe("Bluetooth heart rate on Integrations", () => {
   afterEach(async () => { await setWhoopBluetoothOwner(null); delete window.Capacitor; });
 
   it("offers strap discovery alongside the separate account connection in the iPhone app", async () => {
     const scan = vi.fn();
     window.Capacitor = { isNativePlatform: () => true, Plugins: { WhoopBluetooth: {
+      getCapabilities: vi.fn(async () => ({ personalSync: false })),
       setOwner: vi.fn(async () => {}),
       getState: vi.fn(async () => ({ owner: "athlete", status: "idle", devices: [] })),
       addListener: vi.fn(async () => ({ remove() {} })),
@@ -166,8 +167,8 @@ describe("subscription-free WHOOP Bluetooth on Integrations", () => {
     await setWhoopBluetoothOwner("athlete");
     renderSettings();
     fireEvent.click(screen.getByRole("button", { name: /^Integrations/ }));
-    const strap = await screen.findByRole("region", { name: "WHOOP Bluetooth" });
-    expect(within(strap).getByRole("button", { name: "Find strap" })).toBeTruthy();
+    const strap = await screen.findByRole("region", { name: "Bluetooth heart rate" });
+    expect(within(strap).getByRole("button", { name: "Find monitor" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Connect Whoop" })).toBeTruthy();
     expect(scan).not.toHaveBeenCalled();
   });
@@ -179,5 +180,17 @@ describe("subscription-free WHOOP Bluetooth on Integrations", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Integrations/ }));
     expect(await screen.findByRole("button", { name: "Connect Whoop" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "WHOOP Bluetooth" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Bluetooth heart rate" })).toBeNull();
+  });
+
+  it("explains the update in a legacy iPhone shell without asking it to reconnect", async () => {
+    const setOwner = vi.fn();
+    window.Capacitor = { isNativePlatform: () => true, Plugins: { WhoopBluetooth: { setOwner } } };
+    await setWhoopBluetoothOwner("athlete");
+    renderSettings();
+    fireEvent.click(screen.getByRole("button", { name: /^Integrations/ }));
+    expect(await screen.findByText(/Update the iPhone app to connect a heart-rate monitor/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Find monitor" })).toBeNull();
+    expect(setOwner).not.toHaveBeenCalled();
   });
 });

@@ -8,7 +8,7 @@ function ageText(timestamp, now) {
   return new Date(timestamp).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-export function WhoopReadingStatus({ batteryPercent, batteryAt, lastReadingAt }) {
+export function WhoopReadingStatus({ showBattery, batteryPercent, batteryAt, lastReadingAt }) {
   const [now, setNow] = useState(() => Date.now());
   const hasTimes = Boolean(lastReadingAt || batteryAt);
   useEffect(() => {
@@ -19,9 +19,9 @@ export function WhoopReadingStatus({ batteryPercent, batteryAt, lastReadingAt })
   const battery = Number.isFinite(batteryPercent) && batteryPercent >= 0 && batteryPercent <= 100;
   return (
     <p className="t-s c2" aria-label="Strap status">
-      Battery {battery ? `${Math.round(batteryPercent)}%` : "unknown"}
-      {battery && batteryAt > 0 && now - batteryAt >= 3_600_000 && ` (read ${ageText(batteryAt, now)})`}
-      {" · Last reading "}{lastReadingAt > 0 ? <time dateTime={new Date(lastReadingAt).toISOString()}>{ageText(lastReadingAt, now)}</time> : "unavailable"}
+      {showBattery && <>Battery {battery ? `${Math.round(batteryPercent)}%` : "unknown"}
+        {battery && batteryAt > 0 && now - batteryAt >= 3_600_000 && ` (read ${ageText(batteryAt, now)})`} · </>}
+      Last reading {lastReadingAt > 0 ? <time dateTime={new Date(lastReadingAt).toISOString()}>{ageText(lastReadingAt, now)}</time> : "unavailable"}
     </p>
   );
 }

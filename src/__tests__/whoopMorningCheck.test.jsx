@@ -24,7 +24,7 @@ const example = measureMorningCheck(trace(), startedAt);
 
 beforeEach(() => {
   localStorage.clear();
-  bridge = { owner: "athlete-A" };
+  bridge = { owner: "athlete-A", personalSync: true };
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -137,7 +137,7 @@ describe("WHOOP morning check screen", () => {
     emit("onState", { status: "disconnected" });
     act(() => vi.advanceTimersByTime(MEASURE_MS + SETTLE_MS));
     expect(screen.getByRole("status").textContent).toMatch(/strap disconnected/);
-    bridge = { owner: "athlete-B" };
+    bridge = { owner: "athlete-B", personalSync: true };
     view.rerender(<WhoopMorningCheck />);
     expect(screen.queryByText(/HRV 40 ms/)).toBeNull();
     expect(readMorningChecks("athlete-B")).toEqual([]);

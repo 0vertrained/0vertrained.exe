@@ -93,7 +93,7 @@ function RecoveryHistory({ bridge }) {
   const [history, setHistory] = useState(null);
   const [open, setOpen] = useState(false);
   useEffect(() => subscribeWhoopBluetooth({ onState: state => setHistory(state.history) }), [bridge]);
-  if (!bridge.readHistory || !(history?.lastSyncAt || history?.records > 0)) return null;
+  if (!(history?.lastSyncAt || history?.records > 0)) return null;
   return (
     <section className="card" aria-label="Stored strap readings" style={{ ...stack, padding: 12 }}>
       <button className="row" type="button" onClick={() => setOpen(v => !v)} aria-expanded={open}>
@@ -106,5 +106,5 @@ function RecoveryHistory({ bridge }) {
 
 export function WhoopRecoveryHistory() {
   const bridge = useWhoopBluetooth();
-  return bridge ? <RecoveryHistory key={bridge.owner} bridge={bridge} /> : null;
+  return bridge?.readHistory ? <RecoveryHistory key={bridge.owner} bridge={bridge} /> : null;
 }

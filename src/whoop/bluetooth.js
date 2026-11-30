@@ -3,7 +3,9 @@ import { nativePlugin } from "../native";
 
 let selected = null;
 let bridge = null;
+let needsUpdate = false;
 let lastBinding = Promise.resolve();
+const verifiedModes = new WeakMap();
 const observers = new Set();
 
 function notify() {
@@ -21,10 +23,16 @@ export function useWhoopBluetooth() {
   return useSyncExternalStore(watchBinding, getWhoopBluetooth, () => null);
 }
 
-function accountBridge(binding) {
+export function useBluetoothBuildNotice() {
+  return useSyncExternalStore(watchBinding, () => needsUpdate, () => false);
+}
+
+function accountBridge(binding, personalSync) {
   const { plugin, owner } = binding;
-  const result = { owner };
-  for (const method of ["getState", "scan", "stopScan", "connect", "disconnect", "startHistorySync", "readHistory"]) {
+  const result = { owner, personalSync };
+  const methods = ["getState", "scan", "stopScan", "connect", "disconnect"];
+  if (personalSync) methods.push("startHistorySync", "readHistory");
+  for (const method of methods) {
     if (typeof plugin[method] !== "function") continue;
     result[method] = async options => {
       if (selected !== binding) throw new Error("The strap account changed.");
@@ -46,18 +54,39 @@ export function setWhoopBluetoothOwner(owner) {
   const plugin = import.meta.env.VITE_DEMO_MODE === "true" ? null : nativePlugin("WhoopBluetooth");
   if (!plugin || typeof plugin.setOwner !== "function") {
     selected = null;
-    if (bridge) { bridge = null; notify(); }
+    if (bridge || needsUpdate) { bridge = null; needsUpdate = false; notify(); }
     return Promise.resolve(null);
   }
   if (selected?.plugin === plugin && selected?.owner === owner) return selected.ready;
   const binding = { plugin, owner: owner || null };
   selected = binding;
   bridge = null;
+  needsUpdate = false;
   notify();
   binding.ready = lastBinding.then(async () => {
+    // Older native shells reconnect over the proprietary channel as soon as
+    // setOwner runs. Only bind shells that explicitly declare their build mode.
+    let personalSync = verifiedModes.get(plugin);
+    if (personalSync === undefined) {
+      // The native build mode is fixed for the lifetime of this bridge.
+      const capabilities = await Promise.resolve().then(() => plugin.getCapabilities?.()).catch(() => null);
+      personalSync = capabilities?.personalSync;
+      if (typeof personalSync === "boolean") verifiedModes.set(plugin, personalSync);
+    }
+    if (typeof personalSync !== "boolean") {
+      if (selected === binding) {
+        selected = null;
+        needsUpdate = Boolean(binding.owner);
+        notify();
+      }
+      return null;
+    }
+    // An old account's probe can finish after logout. Still perform queued
+    // sign-outs so the same athlete can sign back in with a clean connection.
+    if (binding.owner && selected !== binding) return null;
     await plugin.setOwner({ owner: binding.owner });
     if (selected === binding && binding.owner) {
-      bridge = accountBridge(binding);
+      bridge = accountBridge(binding, personalSync);
       notify();
       return bridge;
     }

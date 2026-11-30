@@ -3,23 +3,20 @@ import CoreBluetooth
 import UIKit
 import Capacitor
 
-/// Foreground streaming and import for the signed-in athlete's selected strap.
+/// Foreground heart rate from the signed-in athlete’s selected Bluetooth monitor.
 @objc(WhoopBluetoothPlugin)
 public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralManagerDelegate, CBPeripheralDelegate {
     public let identifier = "WhoopBluetoothPlugin"
     public let jsName = "WhoopBluetooth"
-    public let pluginMethods: [CAPPluginMethod] = ["setOwner", "eraseAccount", "getState", "scan", "stopScan", "connect", "disconnect",
+    public let pluginMethods: [CAPPluginMethod] = ["getCapabilities", "setOwner", "eraseAccount", "getState", "scan", "stopScan", "connect", "disconnect",
                                                        "startHistorySync", "readHistory"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
 
-    private let hrService = CBUUID(string: "180D")
+    private let hrService = CBUUID(string: HeartRateBluetoothProfile.heartRateService)
+    private let discoveryServices = HeartRateBluetoothProfile.discoveryServices.map(CBUUID.init(string:))
+    private let deviceName = HeartRateBluetoothProfile.deviceName
     private let hrMeasurement = CBUUID(string: "2A37")
-    private let strapService = CBUUID(string: WhoopLiveProtocol.serviceUUID)
-    private let commandID = CBUUID(string: WhoopLiveProtocol.commandUUID)
-    private let eventID = CBUUID(string: WhoopLiveProtocol.eventUUID)
-    private let dataID = CBUUID(string: WhoopLiveProtocol.dataUUID)
-    private let responseID = CBUUID(string: WhoopLiveProtocol.responseUUID)
     private let pairings = WhoopPairings(defaults: .standard)
     private var pairing: WhoopPairing?
 
@@ -32,26 +29,34 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
     private var reconnectWork: DispatchWorkItem?
     private var reconnectFailures = 0
     private var automaticConnection = false
-    private var automaticHistory = false
-    private var historyNeedsReconnect = false
     private var cancelling: Set<UUID> = []
     private var status = "idle"
     private var message: String?
     private var lastSample: [String: Any]?
     private var timer: DispatchWorkItem?
     private var standardSource: CBCharacteristic?
+    private var discoveredServices: Set<CBUUID> = []
+    private let archiveQueue = DispatchQueue(label: "ot.whoop.history", qos: .userInitiated)
+    private var lastLiveAt: Int64?
+    private var cachedAt: Int64 = 0
+
+    #if PERSONAL_WHOOP_SYNC && DEBUG
+    private let commandID = CBUUID(string: WhoopLiveProtocol.commandUUID)
+    private let eventID = CBUUID(string: WhoopLiveProtocol.eventUUID)
+    private let dataID = CBUUID(string: WhoopLiveProtocol.dataUUID)
+    private let responseID = CBUUID(string: WhoopLiveProtocol.responseUUID)
+    private var automaticHistory = false
+    private var historyNeedsReconnect = false
     private var command: CBCharacteristic?
     private var vendorEvent: CBCharacteristic?
     private var vendorData: CBCharacteristic?
     private var vendorResponse: CBCharacteristic?
-    private var discoveredServices: Set<CBUUID> = []
     private var vendorStarted = false
     private var waitingForPairingWrite = false
     private var requestedVendorStream = false
     private var decoder = WhoopLiveFrameDecoder()
     private var eventDecoder = WhoopLiveFrameDecoder()
     private var responseDecoder = WhoopLiveFrameDecoder()
-    private let archiveQueue = DispatchQueue(label: "ot.whoop.history", qos: .userInitiated)
     private var transfer: WhoopHistoryTransfer?
     private var transferID = UUID()
     private var commitPending = false
@@ -68,15 +73,18 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
     private var lastSyncAt: Int64?
     private var batteryPercent: Int?
     private var batteryAt: Int64?
-    private var lastLiveAt: Int64?
     private var lastImportedAt: Int64?
     private var lastReadingAt: Int64? {
         [lastLiveAt, lastImportedAt].compactMap { $0 }.max()
     }
-    private var cachedAt: Int64 = 0
     private var lastIntervalUptime = -TimeInterval.infinity
     private var sampleSource: CBUUID?
     private var sampleUptime: TimeInterval = 0
+    #endif
+
+    @objc func getCapabilities(_ call: CAPPluginCall) {
+        call.resolve(["personalSync": HeartRateBluetoothProfile.personalSync])
+    }
 
     public override func load() {
         NotificationCenter.default.addObserver(self, selector: #selector(didEnterBackground),
@@ -97,8 +105,10 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
     }
 
     @objc private func becameActive() {
-        if status == "connected" { refreshSavedStrap() }
-        else { resumeSavedStrap() }
+        #if PERSONAL_WHOOP_SYNC && DEBUG
+        if status == "connected" { refreshSavedStrap(); return }
+        #endif
+        resumeSavedStrap()
     }
 
     private func cancelRetry() {
@@ -117,7 +127,7 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
         cancelRetry()
         pendingID = id
         automaticConnection = true
-        setStatus("connecting", "Reconnecting to your WHOOP…")
+        setStatus("connecting", "Reconnecting to your \(deviceName)…")
         prepareBluetooth()
     }
 
@@ -143,23 +153,31 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
     }
 
     private func row(_ id: UUID) -> [String: String] {
-        ["id": id.uuidString, "name": names[id] ?? devices[id]?.name ?? saved?["name"] ?? "WHOOP"]
+        ["id": id.uuidString, "name": names[id] ?? devices[id]?.name ?? saved?["name"] ?? deviceName]
     }
 
     private var snapshot: [String: Any] {
         let device = (active?.identifier ?? pendingID).map(row)
-        return [
+        let live: [String: Any] = [
             "owner": owner as Any? ?? NSNull(), "status": status, "message": message as Any? ?? NSNull(),
             "devices": devices.keys.map(row).sorted { ($0["name"] ?? "", $0["id"] ?? "") < ($1["name"] ?? "", $1["id"] ?? "") },
             "device": device as Any? ?? NSNull(), "savedDevice": saved as Any? ?? NSNull(),
             "autoReconnect": pairing?.reconnect ?? false,
-            "lastSample": lastSample as Any? ?? NSNull(),
-            "batteryPercent": batteryPercent as Any? ?? NSNull(), "batteryAt": batteryAt as Any? ?? NSNull(),
-            "lastReadingAt": lastReadingAt as Any? ?? NSNull(), "lastLiveAt": lastLiveAt as Any? ?? NSNull(),
-            "historyAvailable": historyAvailable,
-            "history": ["status": historyStatus, "message": historyMessage as Any? ?? NSNull(), "records": imported,
-                        "unsupported": unsupported, "lastSyncAt": lastSyncAt as Any? ?? NSNull()] as [String: Any]
+            "lastSample": lastSample as Any? ?? NSNull(), "lastLiveAt": lastLiveAt as Any? ?? NSNull(),
+            "lastReadingAt": lastLiveAt as Any? ?? NSNull(), "historyAvailable": false
         ]
+        #if PERSONAL_WHOOP_SYNC && DEBUG
+        var state = live
+        state["batteryPercent"] = batteryPercent as Any? ?? NSNull()
+        state["batteryAt"] = batteryAt as Any? ?? NSNull()
+        state["lastReadingAt"] = lastReadingAt as Any? ?? NSNull()
+        state["historyAvailable"] = historyAvailable
+        state["history"] = ["status": historyStatus, "message": historyMessage as Any? ?? NSNull(), "records": imported,
+                            "unsupported": unsupported, "lastSyncAt": lastSyncAt as Any? ?? NSNull()] as [String: Any]
+        return state
+        #else
+        return live
+        #endif
     }
 
     private func setStatus(_ value: String, _ detail: String? = nil) {
@@ -180,9 +198,10 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
                 self.pairing = nil
                 self.restoreReadings(id: nil)
             }
-            self.pairings.save(nil, owner: erased)
-            let prefix = "ot.whoopBluetooth." + WhoopHistoryStore.key(erased) + "."
-            for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            self.pairings.erase(owner: erased)
+            let ownerKey = WhoopHistoryStore.key(erased) + "."
+            let prefixes = ["ot.whoopBluetooth." + ownerKey, "ot.heartRateBluetooth." + ownerKey]
+            for key in UserDefaults.standard.dictionaryRepresentation().keys where prefixes.contains(where: key.hasPrefix) {
                 UserDefaults.standard.removeObject(forKey: key)
             }
             self.archiveQueue.async {
@@ -204,10 +223,12 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
                 self.names.removeAll()
                 self.owner = next
                 self.pairing = next.flatMap { self.pairings.load(owner: $0) }
+                #if PERSONAL_WHOOP_SYNC && DEBUG
                 self.historyStatus = "idle"
                 self.historyMessage = nil
                 self.imported = 0
                 self.unsupported = 0
+                #endif
                 self.restoreReadings(id: self.saved?["id"])
                 self.setStatus("idle")
                 self.resumeSavedStrap()
@@ -219,7 +240,7 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
     private func authorized(_ call: CAPPluginCall, _ action: @escaping () -> Void) {
         DispatchQueue.main.async {
             guard let owner = self.owner, call.getString("owner") == owner else {
-                call.reject("Sign in to use the WHOOP connection.")
+                call.reject("Sign in to connect a heart-rate monitor.")
                 return
             }
             action()
@@ -262,7 +283,7 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
         authorized(call) {
             guard let text = call.getString("id"), let id = UUID(uuidString: text),
                   self.devices[id] != nil || id.uuidString == self.saved?["id"] else {
-                call.reject("Scan for your WHOOP and select it from the list.")
+                call.reject("Scan for your \(self.deviceName) and select it from the list.")
                 return
             }
             if let selected = self.active?.identifier ?? self.pendingID {
@@ -279,7 +300,7 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
             self.automaticConnection = false
             self.restoreReadings(id: id.uuidString)
             self.pendingID = id
-            self.setStatus("connecting", "Connecting to your WHOOP…")
+            self.setStatus("connecting", "Connecting to your \(self.deviceName)…")
             self.prepareBluetooth()
             call.resolve(self.snapshot)
         }
@@ -317,6 +338,13 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
         timer?.cancel()
         timer = nil
         cacheReadings()
+        automaticConnection = false
+        active = nil
+        pendingID = nil
+        standardSource = nil
+        discoveredServices.removeAll()
+        lastSample = nil
+        #if PERSONAL_WHOOP_SYNC && DEBUG
         if transfer != nil {
             historyStatus = "interrupted"
             historyMessage = "Sync paused. Saved blocks are on this iPhone."
@@ -324,33 +352,31 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
         resetTransfer()
         automaticHistory = false
         historyNeedsReconnect = false
-        automaticConnection = false
         batterySequence = nil
         responseDecoder = WhoopLiveFrameDecoder()
         eventDecoder = WhoopLiveFrameDecoder()
-        active = nil
-        pendingID = nil
-        standardSource = nil
         command = nil
         vendorEvent = nil
         vendorData = nil
         vendorResponse = nil
-        discoveredServices.removeAll()
         vendorStarted = false
         waitingForPairingWrite = false
         requestedVendorStream = false
         decoder = WhoopLiveFrameDecoder()
-        lastSample = nil
         sampleSource = nil
         lastIntervalUptime = -.infinity
+        #endif
     }
 
     private func endConnection(stopVendor: Bool = false) {
         let peripheral = active
+        #if PERSONAL_WHOOP_SYNC && DEBUG
         let stopCommand = stopVendor && requestedVendorStream ? command : nil
+        #endif
         clearConnection()
         guard let peripheral, peripheral.state != .disconnected, central?.state == .poweredOn else { return }
         cancelling.insert(peripheral.identifier)
+        #if PERSONAL_WHOOP_SYNC && DEBUG
         if let stopCommand, peripheral.state == .connected {
             // Release the per-connection stream even when iOS keeps the
             // physical link up for another app. Allow the write to go out.
@@ -359,9 +385,10 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
                 guard let self, self.cancelling.contains(peripheral.identifier) else { return }
                 self.central?.cancelPeripheralConnection(peripheral)
             }
-        } else {
-            central?.cancelPeripheralConnection(peripheral)
+            return
         }
+        #endif
+        central?.cancelPeripheralConnection(peripheral)
     }
 
     private func failed(_ detail: String) {
@@ -406,32 +433,31 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
 
     private func startScan(_ central: CBCentralManager) {
         // A strap can already be connected to iOS and absent from advertisements.
-        for p in central.retrieveConnectedPeripherals(withServices: [strapService]) {
-            remember(p, advertisedName: nil)
+        for service in discoveryServices {
+            for peripheral in central.retrieveConnectedPeripherals(withServices: [service])
+                where accepts(peripheral, advertisedName: nil, services: [service]) {
+                remember(peripheral, advertisedName: nil)
+            }
         }
-        for p in central.retrieveConnectedPeripherals(withServices: [hrService]) where isWhoop(p, advertisedName: nil) {
-            remember(p, advertisedName: nil)
-        }
-        // Some WHOOP firmware advertises only its name. Restrict displayed
-        // candidates to known WHOOP services/names, then require user selection.
-        central.scanForPeripherals(withServices: nil, options: nil)
+        let filter = HeartRateBluetoothProfile.scanServices?.map(CBUUID.init(string:))
+        central.scanForPeripherals(withServices: filter, options: nil)
         timer?.cancel()
         timer = after(15) { [weak self] in
             guard let self, self.status == "scanning" else { return }
             self.stopScanning()
-            self.setStatus("idle", self.devices.isEmpty ? "No WHOOP found. Wake your strap and scan again." : nil)
+            self.setStatus("idle", self.devices.isEmpty ? HeartRateBluetoothProfile.emptyScanMessage : nil)
         }
         notifyListeners("state", data: snapshot)
     }
 
-    private func isWhoop(_ p: CBPeripheral, advertisedName: String?) -> Bool {
-        [advertisedName, p.name].contains { $0?.localizedCaseInsensitiveContains("whoop") == true } ||
-            p.identifier.uuidString == saved?["id"]
+    private func accepts(_ peripheral: CBPeripheral, advertisedName: String?, services: [CBUUID]) -> Bool {
+        HeartRateBluetoothProfile.accepts(services: services.map(\.uuidString), names: [advertisedName, peripheral.name],
+                                          saved: peripheral.identifier == pairing?.id)
     }
 
     private func remember(_ p: CBPeripheral, advertisedName: String?) {
         devices[p.identifier] = p
-        names[p.identifier] = advertisedName ?? p.name ?? names[p.identifier] ?? "WHOOP"
+        names[p.identifier] = advertisedName ?? p.name ?? names[p.identifier] ?? deviceName
     }
 
     public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
@@ -439,7 +465,8 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
         guard status == "scanning" else { return }
         let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
-        guard services.contains(strapService) || isWhoop(peripheral, advertisedName: advertisedName) else { return }
+        let overflow = advertisementData[CBAdvertisementDataOverflowServiceUUIDsKey] as? [CBUUID] ?? []
+        guard accepts(peripheral, advertisedName: advertisedName, services: services + overflow) else { return }
         remember(peripheral, advertisedName: advertisedName)
         notifyListeners("state", data: snapshot)
     }
@@ -474,9 +501,9 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard peripheral === active else { return }
         startDiscoveryTimeout()
-        setStatus("connecting", automaticConnection ? "Restoring your WHOOP connection…"
+        setStatus("connecting", automaticConnection ? "Restoring your \(deviceName) connection…"
                   : "Waiting for heart rate. Accept the iPhone pairing prompt if shown.")
-        peripheral.discoverServices([hrService, strapService])
+        peripheral.discoverServices(discoveryServices)
     }
 
     private func linkEnded(_ central: CBCentralManager, _ p: CBPeripheral, _ detail: String) {
@@ -492,24 +519,30 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        linkEnded(central, peripheral, "Couldn’t connect to your WHOOP. Bring it near your iPhone and try again.")
+        linkEnded(central, peripheral, "Couldn’t connect to your \(deviceName). Bring it near your iPhone and try again.")
     }
 
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        linkEnded(central, peripheral, "Your WHOOP disconnected. Reconnect when the strap is nearby.")
+        linkEnded(central, peripheral, "Your \(deviceName) disconnected. Reconnect when the strap is nearby.")
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard peripheral === active else { return }
         guard error == nil else { failed("Couldn’t read the strap’s Bluetooth services."); return }
-        let services = (peripheral.services ?? []).filter { $0.uuid == hrService || $0.uuid == strapService }
+        let services = (peripheral.services ?? []).filter { discoveryServices.contains($0.uuid) }
         guard !services.isEmpty else {
             failed("This strap hasn’t exposed a supported live heart-rate service.")
             return
         }
         discoveredServices = Set(services.map(\.uuid))
         for service in services {
-            peripheral.discoverCharacteristics(service.uuid == hrService ? [hrMeasurement] : [commandID, dataID, responseID, eventID], for: service)
+            if service.uuid == hrService {
+                peripheral.discoverCharacteristics([hrMeasurement], for: service)
+                continue
+            }
+            #if PERSONAL_WHOOP_SYNC && DEBUG
+            peripheral.discoverCharacteristics([commandID, dataID, responseID, eventID], for: service)
+            #endif
         }
     }
 
@@ -519,25 +552,32 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard peripheral === active else { return }
-        discoveredServices.remove(service.uuid)
+        guard discoveredServices.remove(service.uuid) != nil else { return }
         if error == nil {
             for c in service.characteristics ?? [] {
+                #if PERSONAL_WHOOP_SYNC && DEBUG
                 if c.uuid == commandID, c.properties.contains(.write) { command = c }
                 if c.uuid == dataID, notifiable(c) { vendorData = c }
                 if c.uuid == eventID, notifiable(c) { vendorEvent = c }
                 if c.uuid == responseID, notifiable(c) { vendorResponse = c }
-                if c.uuid == hrMeasurement, notifiable(c) { standardSource = c }
+                #endif
+                if service.uuid == hrService, c.uuid == hrMeasurement, notifiable(c) { standardSource = c }
             }
         }
         guard discoveredServices.isEmpty else { return }
         if let standardSource {
             peripheral.setNotifyValue(true, for: standardSource)
         }
+        #if PERSONAL_WHOOP_SYNC && DEBUG
         // The proprietary channel also carries R-R, battery and stored history
         // when the standard profile is already broadcasting.
         startVendorIfNeeded()
+        #else
+        if standardSource == nil { failed("No live heart rate found. Enable heart-rate broadcasting on your monitor and try again.") }
+        #endif
     }
 
+    #if PERSONAL_WHOOP_SYNC && DEBUG
     private func startVendorIfNeeded() {
         guard active?.state == .connected, !vendorStarted, let active else { return }
         guard vendorData != nil, let command else {
@@ -550,13 +590,21 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
         waitingForPairingWrite = true
         active.writeValue(WhoopLiveProtocol.pairingRead, for: command, type: .withResponse)
     }
+    #endif
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral === active else { return }
-        if characteristic.uuid == hrMeasurement, error != nil || !characteristic.isNotifying {
+        if characteristic === standardSource, error != nil || !characteristic.isNotifying {
             standardSource = nil
+            #if PERSONAL_WHOOP_SYNC && DEBUG
             startVendorIfNeeded()
-        } else if characteristic.uuid == responseID, error == nil, characteristic.isNotifying {
+            #else
+            failed("Couldn’t subscribe to heart rate. Check that your monitor is broadcasting and try again.")
+            #endif
+            return
+        }
+        #if PERSONAL_WHOOP_SYNC && DEBUG
+        if characteristic.uuid == responseID, error == nil, characteristic.isNotifying {
             requestBatteryIfDue()
             historyReady()
         } else if characteristic.uuid == dataID {
@@ -568,8 +616,10 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
             peripheral.writeValue(WhoopLiveProtocol.setStreaming(true), for: command, type: .withResponse)
             historyReady()
         }
+        #endif
     }
 
+    #if PERSONAL_WHOOP_SYNC && DEBUG
     public func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral === active, characteristic.uuid == commandID else { return }
         if error != nil {
@@ -584,59 +634,71 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
             peripheral.setNotifyValue(true, for: vendorData)
         }
     }
+    #endif
 
     public func peripheral(_ peripheral: CBPeripheral, didModifyServices services: [CBService]) {
-        guard peripheral === active, services.contains(where: { $0.uuid == strapService || $0.uuid == hrService }) else { return }
+        guard peripheral === active, services.contains(where: { discoveryServices.contains($0.uuid) }) else { return }
         failed("The strap restarted its Bluetooth service. Reconnect to resume live heart rate.")
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral === active else { return }
         guard error == nil, let data = characteristic.value else {
+            #if PERSONAL_WHOOP_SYNC && DEBUG
             if [dataID, responseID, eventID].contains(characteristic.uuid), transfer != nil { abortHistory("A history notification was lost. Reconnect and retry.") }
+            #endif
             return
         }
-        if characteristic.uuid == hrMeasurement, let reading = HeartRateMeasurement(data) {
-            received(reading.bpm, rrMs: reading.rrMs, from: characteristic.uuid)
-        } else {
-            let frames: [Data]
-            let discarded: Int
-            switch characteristic.uuid {
-            case dataID:
-                frames = decoder.frames(data)
-                discarded = decoder.discardedBytes
-            case responseID:
-                frames = responseDecoder.frames(data)
-                discarded = responseDecoder.discardedBytes
-            case eventID:
-                frames = eventDecoder.frames(data)
-                discarded = eventDecoder.discardedBytes
-            default: return
-            }
-            if discarded > 0, transfer != nil {
-                abortHistory("A history packet failed its checksum. Reconnect and retry.")
-                return
-            }
-            for frame in frames {
-                guard peripheral === active else { return }
-                switch frame[4] {
-                case 36: handleResponse(frame)
-                case 40:
-                    if let reading = WhoopLiveFrameDecoder.decodeHeartRate(frame) {
-                        received(reading.bpm, rrMs: reading.rrMs.map(Double.init), from: characteristic.uuid)
-                    }
-                case 48 where characteristic.uuid == eventID:
-                    // Real-time battery events can interleave with a disk commit.
-                    if let value = WhoopHistoryReading.batteryEvent(frame) { updateBattery(value) }
-                default:
-                    if transfer != nil { routeHistory(frame, peripheral: peripheral, source: characteristic.uuid) }
+        if characteristic === standardSource {
+            if let reading = HeartRateMeasurement(data) { received(reading.bpm, rrMs: reading.rrMs, from: characteristic.uuid) }
+            return
+        }
+        #if PERSONAL_WHOOP_SYNC && DEBUG
+        receiveVendorValue(data, peripheral: peripheral, characteristic: characteristic)
+        #endif
+    }
+
+    #if PERSONAL_WHOOP_SYNC && DEBUG
+    private func receiveVendorValue(_ data: Data, peripheral: CBPeripheral, characteristic: CBCharacteristic) {
+        let frames: [Data]
+        let discarded: Int
+        switch characteristic.uuid {
+        case dataID:
+            frames = decoder.frames(data)
+            discarded = decoder.discardedBytes
+        case responseID:
+            frames = responseDecoder.frames(data)
+            discarded = responseDecoder.discardedBytes
+        case eventID:
+            frames = eventDecoder.frames(data)
+            discarded = eventDecoder.discardedBytes
+        default: return
+        }
+        if discarded > 0, transfer != nil {
+            abortHistory("A history packet failed its checksum. Reconnect and retry.")
+            return
+        }
+        for frame in frames {
+            guard peripheral === active else { return }
+            switch frame[4] {
+            case 36: handleResponse(frame)
+            case 40:
+                if let reading = WhoopLiveFrameDecoder.decodeHeartRate(frame) {
+                    received(reading.bpm, rrMs: reading.rrMs.map(Double.init), from: characteristic.uuid)
                 }
+            case 48 where characteristic.uuid == eventID:
+                // Real-time battery events can interleave with a disk commit.
+                if let value = WhoopHistoryReading.batteryEvent(frame) { updateBattery(value) }
+            default:
+                if transfer != nil { routeHistory(frame, peripheral: peripheral, source: characteristic.uuid) }
             }
         }
     }
+    #endif
 
     private func received(_ bpm: Int, rrMs: [Double], from source: CBUUID) {
         guard let owner else { return }
+        #if PERSONAL_WHOOP_SYNC && DEBUG
         let now = ProcessInfo.processInfo.systemUptime
         let hasIntervals = rrMs.contains { $0 > 0 }
         if let sampleSource, sampleSource != source, now - sampleUptime < 5 {
@@ -651,6 +713,7 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
         if hasIntervals { lastIntervalUptime = now }
         sampleSource = source
         sampleUptime = now
+        #endif
         let sample: [String: Any] = ["owner": owner, "bpm": bpm, "rrMs": rrMs, "timestamp": Int64(Date().timeIntervalSince1970 * 1000)]
         lastSample = sample
         lastLiveAt = Self.now
@@ -667,15 +730,16 @@ public final class WhoopBluetoothPlugin: CAPPlugin, CAPBridgedPlugin, CBCentralM
 extension WhoopBluetoothPlugin {
     private static var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
+    private func rememberSelection(_ peripheral: CBPeripheral) {
+        let selected = WhoopPairing(id: peripheral.identifier, name: row(peripheral.identifier)["name"] ?? deviceName, reconnect: true)
+        if selected != pairing { savePairing(selected) }
+        reconnectFailures = 0
+    }
+
+    #if PERSONAL_WHOOP_SYNC && DEBUG
     private var historyAvailable: Bool {
         !historyNeedsReconnect && active?.state == .connected && command != nil
             && vendorData?.isNotifying == true && vendorResponse?.isNotifying == true
-    }
-
-    private func rememberSelection(_ peripheral: CBPeripheral) {
-        let selected = WhoopPairing(id: peripheral.identifier, name: row(peripheral.identifier)["name"] ?? "WHOOP", reconnect: true)
-        if selected != pairing { savePairing(selected) }
-        reconnectFailures = 0
     }
 
     private func historyReady() {
@@ -911,4 +975,31 @@ extension WhoopBluetoothPlugin {
             }
         }
     }
+
+    #else
+    private func broadcastReadingKey(owner: String, id: String) -> String {
+        "ot.heartRateBluetooth." + WhoopHistoryStore.key(owner) + "." + id
+    }
+
+    private func restoreReadings(id: String?) {
+        cachedAt = 0
+        lastLiveAt = nil
+        guard let owner, let id else { return }
+        lastLiveAt = (UserDefaults.standard.object(forKey: broadcastReadingKey(owner: owner, id: id)) as? NSNumber)?.int64Value
+    }
+
+    private func cacheReadings() {
+        guard let owner, let id = active?.identifier, let lastLiveAt else { return }
+        UserDefaults.standard.set(NSNumber(value: lastLiveAt), forKey: broadcastReadingKey(owner: owner, id: id.uuidString))
+        cachedAt = Self.now
+    }
+
+    @objc func startHistorySync(_ call: CAPPluginCall) {
+        call.reject("This build supports live Bluetooth heart rate only.")
+    }
+
+    @objc func readHistory(_ call: CAPPluginCall) {
+        call.reject("This build supports live Bluetooth heart rate only.")
+    }
+    #endif
 }

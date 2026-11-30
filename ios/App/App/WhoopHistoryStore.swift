@@ -5,8 +5,6 @@ import SQLite3
 /// A per-athlete archive. A FULL-synchronous SQLite commit includes all raw
 /// frames (also unrecognized layouts), their time index, and the strap cursor.
 final class WhoopHistoryStore {
-    private let db: OpaquePointer
-
     static func key(_ owner: String) -> String {
         SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
     }
@@ -20,6 +18,11 @@ final class WhoopHistoryStore {
             if fm.fileExists(atPath: file.path) { try fm.removeItem(at: file) }
         }
     }
+
+    // Both builds can erase old account data, but only the personal build
+    // may open, create or read a strap archive.
+    #if PERSONAL_WHOOP_SYNC && DEBUG
+    private let db: OpaquePointer
 
     init(owner: String, directory: URL? = nil) throws {
         let fm = FileManager.default
@@ -157,4 +160,5 @@ final class WhoopHistoryStore {
             cursor = sqlite3_column_int64(q, 0)
         }
     }
+    #endif
 }

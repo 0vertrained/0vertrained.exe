@@ -19,7 +19,7 @@ import { nativePlugin } from "./native";
 import { AppleWatchCard } from "./sections/AppleWatchCard";
 import { WhoopBluetoothCard } from "./sections/WhoopBluetoothCard";
 import { WhoopMorningCheck } from "./whoop/WhoopMorningCheck";
-import { useWhoopBluetooth } from "./whoop/bluetooth";
+import { useBluetoothBuildNotice, useWhoopBluetooth } from "./whoop/bluetooth";
 import { AppleHealthCard } from "./sections/AppleHealthCard";
 import { useNavTransition } from "./ui/navTransition";
 import { useMediaQuery, BROADSHEET_QUERY } from "./ui/useMediaQuery";
@@ -126,6 +126,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
   // Runs on the Apple Watch: only in an iPhone app build that has them.
   const strap = useWhoopBluetooth();
+  const bluetoothBuildNotice = useBluetoothBuildNotice();
   const watchRuns = owner !== null && Boolean(nativePlugin("OTRuns"));
   // Daily numbers from Apple Health: only in a build that reads them.
   const healthDaily = owner !== null && Boolean(nativePlugin("OTHealth"));
@@ -643,7 +644,11 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
         ),
       }} />
       {strap && <WhoopBluetoothCard key={strap.owner} />}
-      {strap && <WhoopMorningCheck key={`morning-${strap.owner}`} />}
+      {bluetoothBuildNotice && <section className="card" aria-label="Bluetooth heart rate" style={{ ...column(8), padding: 12 }}>
+        <h2 className="t-h">Bluetooth heart rate</h2>
+        <p className="t-s c2">Update the iPhone app to connect a heart-rate monitor. For an Xcode installation, rebuild the iPhone app.</p>
+      </section>}
+      {strap?.personalSync && <WhoopMorningCheck key={`morning-${strap.owner}`} />}
       <ProviderCard onSync={onSync} {...{
         id: "whoop", name: "Whoop", on: whoopOn, status: whoopStatus, lastSynced: whoopStatus?.lastSynced,
         about: "Connect your WHOOP account to sync recovery, sleep, strain cycles and workouts. The strap supplies the signals and the recovery score is still computed by the app.",

@@ -127,7 +127,7 @@ export function DayDetail({ unit = "lb", owner, onRaceClimb, data, dateKey, prog
       {empty && <p className="t-b c2">Nothing was logged on this day.</p>}
 
       {pulse.length > 0 && (
-        <section aria-label="WHOOP workout heart rate" style={column(4)}>
+        <section aria-label="Workout heart rate" style={column(4)}>
           <h3 className="t-h">Workout heart rate</h3>
           {pulse.map(([id, summary]) => <WorkoutPulseTimeline unit={unit} key={id} summary={summary} workout={day.workout} data={data} dateKey={dateKey} />)}
         </section>

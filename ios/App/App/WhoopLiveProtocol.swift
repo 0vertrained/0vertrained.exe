@@ -1,3 +1,4 @@
+#if PERSONAL_WHOOP_SYNC && DEBUG
 import Foundation
 
 // WHOOP 4.0 Harvard BLE wire facts (firmware-dependent):
@@ -128,3 +129,4 @@ struct WhoopLiveFrameDecoder {
         return WhoopLiveReading(bpm: bpm, rrMs: intervals)
     }
 }
+#endif

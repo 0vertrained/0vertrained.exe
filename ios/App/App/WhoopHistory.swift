@@ -1,3 +1,4 @@
+#if PERSONAL_WHOOP_SYNC && DEBUG
 import Foundation
 
 // WHOOP 4 frame layouts and transfer boundaries observed on 41.17.6.0.
@@ -133,3 +134,4 @@ struct WhoopHistoryTransfer {
         return .none
     }
 }
+#endif
