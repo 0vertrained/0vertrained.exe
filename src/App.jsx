@@ -14,6 +14,8 @@ import { DEFAULT_PROGRAM, defaultDay, getTodayKey, getDayName, presetProgram } f
 import { recoveryVerdictFromLoad } from "./sharedCall";
 import { shiftDate } from "./coachWindows";
 import { changeHybridRacePlan } from "./hybridRaceAlignment";
+import { ProContext, useProSubscription } from "./billing/useProSubscription";
+import { trainingProgramForAccess } from "./billing/subscription";
 import { liveTrainingWeek, snapshotOnTrainingWrite } from "./customTrainingDay";
 import { detectDayZero, isOnboarded } from "./dayZero";
 import { hasActualWorkout, withWorkoutReceipt } from "./workoutActivation";
@@ -260,6 +262,8 @@ function AppInner({ onThemeChange }) {
   }, [accountOwner, offlineIdentity]);
   const localAccountReady = accountReady && !demoMode && Boolean(accountOwner) && loadedOwner === accountOwner;
   const integrationAccountReady = localAccountReady && !offlineIdentity;
+  const pro = useProSubscription(localAccountReady ? accountOwner : null, integrationAccountReady, demoMode);
+  const trainingProgram = useMemo(() => trainingProgramForAccess(program, pro.allowed), [program, pro.allowed]);
   const hasWorkoutHistory = useMemo(() => Object.values(data).some(hasActualWorkout), [data]);
   useEffect(() => {
     if (!integrationAccountReady) return;
@@ -699,9 +703,9 @@ function AppInner({ onThemeChange }) {
       yesterdayKey: shiftDate(currentDayKey, -1), settings });
     return { capped: "moderate", easy: "pull_back", recover: "rest" }[verdict?.call];
   }, [program, currentLoad, data, settings, currentDayKey]);
-  const liveProgram = useMemo(() => liveTrainingWeek({ program, data, dateKey: todayKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness }),
-    [program, data, todayKey, currentDayKey, ouraRecovery, customReadiness]);
-  const recoveryProgram = todayKey === currentDayKey ? liveProgram : liveTrainingWeek({ program, data, dateKey: currentDayKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness });
+  const liveProgram = useMemo(() => liveTrainingWeek({ program: trainingProgram, data, dateKey: todayKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness }),
+    [trainingProgram, data, todayKey, currentDayKey, ouraRecovery, customReadiness]);
+  const recoveryProgram = todayKey === currentDayKey ? liveProgram : liveTrainingWeek({ program: trainingProgram, data, dateKey: currentDayKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness });
 
   const scheduleSave = (dateKey, dayPayload) => {
     if (localAccountReady) entryQueue.stage(accountOwner, { [dateKey]: dayPayload });
@@ -752,7 +756,7 @@ function AppInner({ onThemeChange }) {
   const updateEntryAtDate = (dateKey, path, value, source = "manual") => {
     setData(prev => {
       const current = prev[dateKey] || defaultDay();
-      const beforeEdit = snapshotOnTrainingWrite({ entry: current, program, data: prev, dateKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, path });
+      const beforeEdit = snapshotOnTrainingWrite({ entry: current, program: trainingProgram, data: prev, dateKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, path });
       const updated = withWorkoutReceipt(current, setPath(beforeEdit, path, value), { source });
       const next = { ...prev, [dateKey]: updated };
       // Reserve storage for the unsynced edit before refreshing the disposable
@@ -837,11 +841,11 @@ function AppInner({ onThemeChange }) {
       return workout === day.workout ? day : { ...day, workout };
     });
   };
-  useWatchBridge({ owner: accountOwner, weightUnit: settings?.weightUnit, builderPreferences: settings?.programBuilder, ready: integrationAccountReady, data, program, wearableScore: ouraRecovery, readiness: customReadiness, updateEntryAtDate: (date, path, value) => updateEntryAtDate(date, path, value, "watch"), stageDays: stageWatchLifts });
+  useWatchBridge({ owner: accountOwner, weightUnit: settings?.weightUnit, builderPreferences: settings?.programBuilder, ready: integrationAccountReady, data, program: trainingProgram, wearableScore: ouraRecovery, readiness: customReadiness, updateEntryAtDate: (date, path, value) => updateEntryAtDate(date, path, value, "watch"), stageDays: stageWatchLifts });
   const updateImportedEntry = (date, path, value) => updateEntryAtDate(date, path, value, "import");
   useWatchRuns({ owner: accountOwner, ready: integrationAccountReady, data, program, updateEntryAtDate: updateImportedEntry, showToast, stageDays: stageWatchDays });
   useHealthDaily({ owner: accountOwner, ready: integrationAccountReady, data, wearables: Boolean(settings?.ouraConnected || settings?.whoopConnected), updateEntryAtDate: updateImportedEntry });
-  useWidgetCards({ ready: accountReady && !demoMode && Boolean(user?.id), data, program, wearableScore: ouraRecovery, readiness: customReadiness });
+  useWidgetCards({ ready: accountReady && !demoMode && Boolean(user?.id), data, program: trainingProgram, wearableScore: ouraRecovery, readiness: customReadiness });
   useHealthWrite({ owner: accountOwner, ready: integrationAccountReady, data });
   useMorningPlan({ owner: demoMode ? null : accountOwner, authReady, ready: integrationAccountReady, program });
   // The app's light taps on controls follow the runner's haptics setting.
@@ -1341,7 +1345,7 @@ function AppInner({ onThemeChange }) {
     : null;
 
   return (
-    <div className={`ot ovt-app-shell${isDesktop ? "" : " has-tabs"}`}>
+    <ProContext.Provider value={pro}><div className={`ot ovt-app-shell${isDesktop ? "" : " has-tabs"}`}>
       <a className="skip" href="#main">Skip to content</a>
       {showTutorial && (demoMode || localAccountReady) && (
         <Suspense fallback={null}>
@@ -1418,7 +1422,7 @@ function AppInner({ onThemeChange }) {
             <TrainTab
               key={(accountOwner || "demo") + (trainLanding || "home")} initialView={trainLanding} initialHealthRun={trainLanding === "climb" && climbHistoryRequest?.owner === accountOwner ? climbHistoryRequest?.run : null}
               watchQueueOwner={localAccountReady ? accountOwner : null}
-              owner={demoMode ? "demo" : integrationAccountReady ? accountOwner : null} onSaveClimbAttempt={saveClimbAttempt} onSaveRehearsalAttempt={saveRehearsalAttempt}
+              owner={demoMode ? "demo" : localAccountReady ? accountOwner : null} onSaveClimbAttempt={saveClimbAttempt} onSaveRehearsalAttempt={saveRehearsalAttempt}
               program={program} liveProgram={recoveryProgram} entries={data} settings={settings}
               onSaveProgram={handleSaveProgram} onApplyGeneratedProgram={handleApplyGeneratedProgram}
               onStartToday={() => { setLogDate(null); navigateTo("Today"); setTodayIntent({ kind: "workout", nonce: Date.now() }); }}
@@ -1487,7 +1491,7 @@ function AppInner({ onThemeChange }) {
       {importOpen && importOpen === accountOwner && <ImportModal busy={importing?.owner === accountOwner} onImport={importFromText} onClose={() => setImportOpen(false)} />}
       {/* Remounting the chat resets permission and attachment selections. */}
       {coachEnabled && coachOpen && <Suspense fallback={null}><Coach key={user?.id} data={data} settings={settings} todayKey={todayKey} userId={user?.id} open={coachOpen} onClose={() => setCoachOpen(false)} /></Suspense>}
-    </div>
+    </div></ProContext.Provider>
   );
 }
 

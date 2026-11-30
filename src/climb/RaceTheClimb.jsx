@@ -1,3 +1,5 @@
+import { ProOffer } from "../billing/ProOffer";
+import { usePro } from "../billing/useProSubscription";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getTodayKey } from "../constants";
 import { useConfirm } from "../ui/ConfirmDialog";
@@ -173,6 +175,7 @@ function CourseSetup({ course, owner, unit, profile, onProfile, treadmill, resul
 
 function AthleteClimb({ owner, courses = empty, results = empty, checks = empty, onSaveCheck, onDeleteCheck, active, onUpdateActive, onSaveCourse, onDeleteCourse, onSaveResult, onScheduleCourse, initialCourse,
   initialSetup, initialHealthRun, scheduledSlot, getScheduleSlots, todayKey, watchReading, onConnectWatch, courseSources, storageError, missingCourse }) {
+  const pro = usePro();
   const [selected, setSelected] = useState(validCourse(initialCourse) ? initialCourse : SAMPLE_COURSE);
   const [unit, setUnit] = useState(() => { try { return owner && localStorage.getItem("0vt.climb.units."+owner)==="mi" ? "mi" : "km"; } catch { return "km"; } });
   const [profile, setProfile] = useState(() => Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
@@ -207,8 +210,8 @@ function AthleteClimb({ owner, courses = empty, results = empty, checks = empty,
       {library.length > 1 && <label className="field"><span className="lbl">Course library</span><select className="input" value={selected.revision}
         onChange={e => setSelected(library.find(c => c.revision === e.target.value) || SAMPLE_COURSE)}>
         {library.map(c => <option value={c.revision} key={c.revision}>{c.name}{c.ghostName ? " · " + c.ghostName : ""} · {distanceText(c.distanceMeters,unit)}</option>)}</select></label>}
-      <CourseSetup key={selected.revision} course={selected} {...{ owner, unit, profile, onProfile:setProfile, treadmill, results:history,
-        initialSetup:initialCourse?.revision === selected.revision ? initialSetup : null, scheduledSlot, todayKey, getScheduleSlots, onScheduleCourse, onUpdateActive, onSaveCheck, watchReading }} onCourse={saveCourse} />
+      {pro.allowed ? <CourseSetup key={selected.revision} course={selected} {...{ owner, unit, profile, onProfile:setProfile, treadmill, results:history,
+        initialSetup:initialCourse?.revision === selected.revision ? initialSetup : null, scheduledSlot, todayKey, getScheduleSlots, onScheduleCourse, onUpdateActive, onSaveCheck, watchReading }} onCourse={saveCourse} /> : <ProOffer />}
       <SessionReplay course={selected} unit={unit} checks={checks} onDelete={onDeleteCheck} confirm={confirm}/>
       <ClimbImports initialHealthRun={initialHealthRun} selectedName={selected.name} onGhost={selected.source === "sample" ? null : recorded => saveCourse(withRecordedGhost(selected, recorded))}
         onCourse={saveCourse} owner={owner} courseSources={courseSources} />

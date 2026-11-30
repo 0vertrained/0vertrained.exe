@@ -24,6 +24,7 @@ class AppViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(HealthWritePlugin())
         bridge?.registerPluginInstance(PhotosPlugin())
         bridge?.registerPluginInstance(WhoopBluetoothPlugin())
+        bridge?.registerPluginInstance(StoreSubscriptionPlugin())
 
         // Until the page paints, show the launch colour for the phone's
         // appearance, so a dark launch doesn't flash white.

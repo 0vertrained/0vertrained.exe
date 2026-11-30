@@ -1,5 +1,7 @@
 import { useId, useState } from "react";
 
+import { PreviewProOffer } from "../billing/ProOffer";
+
 export function NextSessionPreview({ build, onOpen }) {
   const [preview, setPreview] = useState(undefined);
   const id = useId();
@@ -24,6 +26,7 @@ export function NextSessionPreview({ build, onOpen }) {
           <span className="t-s">{line.reason}</span>
         </li>)}</ul>
         {preview.provisional && <p className="t-s c2">Your check-in on this training day can adjust these targets.</p>}
+        <PreviewProOffer />
       </> : <p className="t-s">No upcoming session in the next two weeks. Check your training calendar or build a plan.</p>}
     </section>}
   </div>;

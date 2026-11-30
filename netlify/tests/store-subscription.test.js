@@ -1,0 +1,58 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from "vitest";
+import { Environment, Status, Type } from "@apple/app-store-server-library";
+import { bestEntitlement, belongsTo, currentAppleStatus, environmentFor } from "../functions/_store-subscription";
+import { PRO_MONTHLY } from "../../src/billing/products";
+
+const owner = "a02cd4bb-0000-4000-a000-000000000001";
+const bundleId = "com.ramimartinez.overtrained";
+const expiresDate = Date.now() + 120_000;
+const original = "10000000001";
+const tx = { bundleId, appAccountToken: owner.toUpperCase(), productId: PRO_MONTHLY, originalTransactionId: original,
+  type: Type.AUTO_RENEWABLE_SUBSCRIPTION, expiresDate, environment: Environment.PRODUCTION };
+function apple(status, change = {}, renewal = {}) {
+  return { environment: Environment.PRODUCTION, api: { getAllSubscriptionStatuses: vi.fn(async () => ({
+    data: [{ lastTransactions: [{ status, originalTransactionId: original, signedTransactionInfo: "tx", signedRenewalInfo: "renewal" }] }],
+  })) }, verifier: {
+    verifyAndDecodeTransaction: vi.fn(async () => ({ ...tx, ...change })),
+    verifyAndDecodeRenewalInfo: vi.fn(async () => ({ originalTransactionId: original, gracePeriodExpiresDate: expiresDate + 99_000, ...renewal })),
+  } };
+}
+describe("Apple-verified Pro access", () => {
+  it("binds every entitlement to the bundle, SKU, environment and authenticated athlete", () => {
+    expect(belongsTo(tx, owner, Environment.PRODUCTION)).toBe(true);
+    for (const delta of [{ appAccountToken: null }, { appAccountToken: owner.replace("0001", "0002") }, { bundleId: "test" },
+      { type: Type.CONSUMABLE }, { productId: "another.subscription" }, { environment: Environment.SANDBOX }]) {
+      expect(belongsTo({ ...tx, ...delta }, owner, Environment.PRODUCTION)).toBe(false);
+    }
+    expect(environmentFor(owner, {})).toBe(Environment.PRODUCTION);
+    expect(environmentFor(owner, { PRO_SANDBOX_ATHLETES: owner })).toBe(Environment.SANDBOX);
+  });
+  it("resolves present status with Apple before accepting even a verified purchase", async () => {
+    const store = apple(Status.ACTIVE);
+    expect((await currentAppleStatus(store, owner, original)).p_active_until).toBe(new Date(expiresDate).toISOString());
+    expect(store.api.getAllSubscriptionStatuses).toHaveBeenCalledWith(original);
+    expect(store.verifier.verifyAndDecodeTransaction).toHaveBeenCalledWith("tx");
+    for (const state of [Status.REVOKED, Status.EXPIRED, Status.BILLING_RETRY]) {
+      expect((await currentAppleStatus(apple(state), owner, original)).p_active_until).toBeNull();
+    }
+    expect((await currentAppleStatus(apple(Status.ACTIVE, { revocationDate: Date.now() }), owner, original)).p_active_until).toBeNull();
+    expect((await currentAppleStatus(apple(Status.ACTIVE, { isUpgraded: true }), owner, original)).p_active_until).toBeNull();
+  });
+  it("only extends grace through a verified renewal for this purchase chain", async () => {
+    expect((await currentAppleStatus(apple(Status.BILLING_GRACE_PERIOD), owner, original)).p_active_until).toBe(new Date(expiresDate + 99_000).toISOString());
+    expect((await currentAppleStatus(apple(Status.BILLING_GRACE_PERIOD, {}, { originalTransactionId: "16" }), owner, original)).p_active_until).toBeNull();
+  });
+  it("fails closed on bad signatures, mismatched chains or athlete changes", async () => {
+    const store = apple(Status.ACTIVE);
+    store.verifier.verifyAndDecodeTransaction.mockRejectedValue(new Error("Signature"));
+    await expect(currentAppleStatus(store, owner, original)).rejects.toThrow();
+    await expect(currentAppleStatus(apple(Status.ACTIVE), owner, "wrong")).rejects.toThrow();
+    await expect(currentAppleStatus(apple(Status.ACTIVE, { appAccountToken: null }), owner, original)).rejects.toThrow();
+  });
+  it("can expire or refund an entitlement while allowing a separate active subscription", () => {
+    const active = { active_until: new Date(expiresDate).toISOString(), product_id: PRO_MONTHLY };
+    expect(bestEntitlement([{ ...active, active_until: null }, active]).productId).toBe(PRO_MONTHLY);
+    expect(bestEntitlement([active], expiresDate).activeUntil).toBeNull();
+  });
+});

@@ -66,7 +66,7 @@ async function eraseOwnerData(owner) {
       const { photos } = await listPhotos(owner);
       await Promise.all(photos.map(photo => removePhoto(owner, photo.id)));
     })());
-    for (const name of ["OTWatch", "WhoopBluetooth"]) {
+    for (const name of ["OTWatch", "WhoopBluetooth", "OTSubscriptions"]) {
       const bridge = nativePlugin(name);
       if (bridge) jobs.push(Promise.resolve().then(() => bridge.eraseAccount({ owner })));
     }

@@ -1,0 +1,91 @@
+import { AppStoreServerAPIClient, Environment, SignedDataVerifier, Status, Type } from "@apple/app-store-server-library";
+import { Buffer } from "node:buffer";
+import { PRO_PRODUCTS } from "../../src/billing/products.js";
+
+export const result = (status, body) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+export const environmentFor = (owner, env = process.env) => {
+  const reviewers = (env.PRO_SANDBOX_ATHLETES || "").toLowerCase().split(",").map(value => value.trim());
+  return reviewers.includes(owner.toLowerCase()) ? Environment.SANDBOX : Environment.PRODUCTION;
+};
+
+// Configure two App Store notification URLs, one per environment. The router
+// chooses a pinned verifier; neither a claim nor a notification chooses its trust roots.
+export function appleStore(environment, env = process.env) {
+  const bundle = "com.ramimartinez.overtrained";
+  const appId = Number(env.APPLE_STORE_APP_ID);
+  const roots = (env.APPLE_STORE_ROOTS_BASE64 || "").split(",").filter(Boolean).map(root => Buffer.from(root.trim(), "base64"));
+  if (!roots.length || !Number.isSafeInteger(appId) || appId < 1 || !env.APPLE_STORE_PRIVATE_KEY ||
+      !env.APPLE_STORE_ISSUER_ID || !env.APPLE_STORE_KEY_ID) throw Error("Incomplete store configuration");
+  const verifier = new SignedDataVerifier(roots, true, environment, bundle, appId);
+  const api = new AppStoreServerAPIClient(env.APPLE_STORE_PRIVATE_KEY.replace(/\\n/g, "\n"),
+    env.APPLE_STORE_KEY_ID, env.APPLE_STORE_ISSUER_ID, bundle, environment);
+  return { verifier, api, environment };
+}
+
+export function belongsTo(tx, owner, environment) {
+  return Boolean(tx && tx.environment === environment && tx.bundleId === "com.ramimartinez.overtrained" &&
+    typeof owner === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(owner) &&
+    tx.appAccountToken?.toLowerCase() === owner.toLowerCase() && /^\d+$/.test(tx.originalTransactionId) &&
+    tx.type === Type.AUTO_RENEWABLE_SUBSCRIPTION && PRO_PRODUCTS.includes(tx.productId));
+}
+
+// Resolve current state with Apple even when an old signed purchase is replayed.
+// The original purchase alone cannot establish continued access after a refund.
+export async function currentAppleStatus(store, owner, original) {
+  const checkedAt = new Date().toISOString();
+  const response = await store.api.getAllSubscriptionStatuses(original);
+  const rows = (response.data || []).flatMap(group => group.lastTransactions || []);
+  const item = rows.find(row => row.originalTransactionId === original);
+  if (!item?.signedTransactionInfo) throw Error("Transaction not found in subscription group");
+  const tx = await store.verifier.verifyAndDecodeTransaction(item.signedTransactionInfo);
+  if (!belongsTo(tx, owner, store.environment) || tx.originalTransactionId !== original) throw Error("Purchase ownership mismatch");
+  let until = null;
+  if (!tx.revocationDate && !tx.isUpgraded) {
+    if (item.status === Status.ACTIVE) until = tx.expiresDate;
+    if (item.status === Status.BILLING_GRACE_PERIOD && item.signedRenewalInfo) {
+      const renewal = await store.verifier.verifyAndDecodeRenewalInfo(item.signedRenewalInfo);
+      if (renewal.originalTransactionId === original) until = renewal.gracePeriodExpiresDate;
+    }
+  }
+  return { p_environment: store.environment, p_original: original, p_owner: owner,
+    p_product: tx.productId, p_active_until: Number.isFinite(until) ? new Date(until).toISOString() : null, p_checked_at: checkedAt };
+}
+
+export function storeDatabase(env = process.env) {
+  const url = env.SUPABASE_URL, key = env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw Error("Store database unavailable");
+  const base = url.replace(/\/$/, "") + "/rest/v1/";
+  const headers = { apikey: key, authorization: "Bearer " + key, "content-type": "application/json" };
+  async function rows(filter) {
+    const response = await fetch(base + "store_subscriptions?" + new URLSearchParams({
+      select: "user_id,original_transaction_id,product_id,active_until,checked_at", ...filter,
+    }), { headers });
+    if (!response.ok) throw Error("Could not read subscription");
+    return response.json();
+  }
+  return { rows, async admitted(owner) {
+    const response = await fetch(base + "profiles?" + new URLSearchParams({ select: "id", id: "eq." + owner, limit: 1 }), { headers });
+    if (!response.ok) throw Error("Could not check athlete profile");
+    return (await response.json())[0]?.id === owner;
+  }, async apply(state) {
+    const response = await fetch(base + "rpc/apply_store_status", { method: "POST", headers, body: JSON.stringify(state) });
+    if (!response.ok) throw Error("Could not store subscription");
+  } };
+}
+
+export async function verifyAthlete(req) {
+  const authorization = req.headers.get("authorization") || "";
+  if (!/^Bearer [^\s]+$/i.test(authorization)) return null;
+  const response = await fetch(process.env.SUPABASE_URL + "/auth/v1/user", {
+    headers: { authorization, apikey: process.env.SUPABASE_ANON_KEY },
+  });
+  if (response.status === 401 || response.status === 403) return null;
+  if (!response.ok) throw Error("Identity unavailable");
+  return (await response.json()).id;
+}
+
+export function bestEntitlement(rows, date = Date.now()) {
+  const current = rows.filter(row => Date.parse(row.active_until) > date && PRO_PRODUCTS.includes(row.product_id))
+    .sort((a, b) => Date.parse(b.active_until) - Date.parse(a.active_until))[0];
+  return { activeUntil: current?.active_until || null, productId: current?.product_id || null };
+}

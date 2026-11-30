@@ -1,4 +1,6 @@
 import { openProvider } from "./integrations/openProvider";
+import { ProOffer } from "./billing/ProOffer";
+import { usePro } from "./billing/useProSubscription";
 import { weightUnit } from "./weightUnits";
 import { Fragment, useState, useEffect, useRef } from "react";
 import { THEMES, PRIMARY_THEMES } from "./theme";
@@ -109,7 +111,7 @@ function ProviderCard({ id, name, on, status, lastSynced, about, extra = null, b
 // Settings is one page (targets, training cues, theme) with its own screens
 // for these. A section the app opens Settings at (Recovery's links and the
 // wearable sign-in return name "integrations") lands on its screen.
-const SETTINGS_PAGES = ["supps", "diet", "integrations", "account", "about"];
+const SETTINGS_PAGES = ["subscription", "supps", "diet", "integrations", "account", "about"];
 const column = (gap) => ({ display: "flex", flexDirection: "column", gap });
 const NBSP = "\u00a0";
 
@@ -124,6 +126,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  const pro = usePro();
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
   // Runs on the Apple Watch: only in an iPhone app build that has them.
   const strap = useWhoopBluetooth();
@@ -511,7 +514,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
   const ouraOn = connectionShown(ouraStatus, settings.ouraConnected);
   const stravaOn = connectionShown(stravaStatus, settings.stravaConnected);
   const whoopOn = connectionShown(whoopStatus, settings.whoopConnected);
-  const titles = { home: "Settings", supps: "Supplements", diet: "Dietary restrictions", integrations: "Integrations", account: "Account", about: "Help and about" };
+  const titles = { home: "Settings", subscription: "Subscription", supps: "Supplements", diet: "Dietary restrictions", integrations: "Integrations", account: "Account", about: "Help and about" };
 
   const foot = (
     <div className="foot" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -572,6 +575,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
         <li><LinkRow label="Supplements" sub={supps.length ? supps.join(", ") : "None yet"} onClick={() => setSection("supps")} /></li>
         <li><LinkRow label="Dietary restrictions" sub={dietary.length ? DIETARY_TAGS.filter((tag) => dietary.includes(tag.key)).map((tag) => tag.label).join(", ") : "None"} onClick={() => setSection("diet")} /></li>
         <li><LinkRow label="Integrations" sub={healthDaily ? "Apple Watch, Apple Health, Oura, Whoop and Strava" : watchRuns ? "Apple Watch, Oura, Whoop and Strava" : "Oura, Whoop and Strava"} onClick={() => setSection("integrations")} /></li>
+        {pro.required && <li><LinkRow label="Subscription" sub="Pro access, purchases and billing" onClick={() => setSection("subscription")} /></li>}
         <li><LinkRow label="Account" sub="Change your recovery phrase" onClick={() => setSection("account")} /></li>
         <li><LinkRow label="Help and about" sub="Version, support and feedback" onClick={() => setSection("about")} /></li>
       </ul>
@@ -738,7 +742,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
     </>
   );
 
-  const body = { home, supps: suppsPage, diet: dietPage, integrations: integrationsPage, account: accountPage, about: aboutPage }[page] || home;
+  const body = { home, subscription: pro.required ? <ProOffer /> : home, supps: suppsPage, diet: dietPage, integrations: integrationsPage, account: accountPage, about: aboutPage }[page] || home;
   const drafts = page === "home" || page === "supps" || page === "diet";
   return (
     <Flow label={titles[page] || "Settings"} onClose={onClose} data-testid="settings">

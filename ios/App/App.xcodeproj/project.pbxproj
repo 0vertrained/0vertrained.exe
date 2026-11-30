@@ -79,6 +79,7 @@
 		3AA895BD754AD29B2117139C /* HealthWritePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20ACE88AF6AF5BA4FE107ED1 /* HealthWritePlugin.swift */; };
 		6063706D63D6A61AEC2A4DB7 /* PhotosPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286CEAEFBB05B50256A1A78A /* PhotosPlugin.swift */; };
 		97EC0E254FF2419EADD9F9A3 /* WhoopBluetoothPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9278E1F6A626480B8F88A239 /* WhoopBluetoothPlugin.swift */; };
+		B13CAB20510400010010AAD1 /* StoreSubscriptionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13CAB20510400010010AAD2 /* StoreSubscriptionPlugin.swift */; };
 		577F010B1B01427680D52087 /* HeartRateMeasurement.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFD33DA199B042D2A4392373 /* HeartRateMeasurement.swift */; };
 		B776AACB700B452CBAC47B47 /* WhoopLiveProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = AADE0048A9764A078CA8AB67 /* WhoopLiveProtocol.swift */; };
 		867C83895985512BB353DD7E /* WhoopPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A9879DFA8C453EAAFC341D5 /* WhoopPairing.swift */; };
@@ -223,6 +224,7 @@
 		20ACE88AF6AF5BA4FE107ED1 /* HealthWritePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthWritePlugin.swift; sourceTree = "<group>"; };
 		286CEAEFBB05B50256A1A78A /* PhotosPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosPlugin.swift; sourceTree = "<group>"; };
 		9278E1F6A626480B8F88A239 /* WhoopBluetoothPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopBluetoothPlugin.swift; sourceTree = "<group>"; };
+		B13CAB20510400010010AAD2 /* StoreSubscriptionPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreSubscriptionPlugin.swift; sourceTree = "<group>"; };
 		AFD33DA199B042D2A4392373 /* HeartRateMeasurement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartRateMeasurement.swift; sourceTree = "<group>"; };
 		AADE0048A9764A078CA8AB67 /* WhoopLiveProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopLiveProtocol.swift; sourceTree = "<group>"; };
 		8A9879DFA8C453EAAFC341D5 /* WhoopPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopPairing.swift; sourceTree = "<group>"; };
@@ -319,6 +321,7 @@
 				20ACE88AF6AF5BA4FE107ED1 /* HealthWritePlugin.swift */,
 				286CEAEFBB05B50256A1A78A /* PhotosPlugin.swift */,
 				9278E1F6A626480B8F88A239 /* WhoopBluetoothPlugin.swift */,
+				B13CAB20510400010010AAD2 /* StoreSubscriptionPlugin.swift */,
 				AFD33DA199B042D2A4392373 /* HeartRateMeasurement.swift */,
 				AADE0048A9764A078CA8AB67 /* WhoopLiveProtocol.swift */,
 				8A9879DFA8C453EAAFC341D5 /* WhoopPairing.swift */,
@@ -611,6 +614,7 @@
 				3AA895BD754AD29B2117139C /* HealthWritePlugin.swift in Sources */,
 				6063706D63D6A61AEC2A4DB7 /* PhotosPlugin.swift in Sources */,
 				97EC0E254FF2419EADD9F9A3 /* WhoopBluetoothPlugin.swift in Sources */,
+				B13CAB20510400010010AAD1 /* StoreSubscriptionPlugin.swift in Sources */,
 				577F010B1B01427680D52087 /* HeartRateMeasurement.swift in Sources */,
 				B776AACB700B452CBAC47B47 /* WhoopLiveProtocol.swift in Sources */,
 				867C83895985512BB353DD7E /* WhoopPairing.swift in Sources */,
