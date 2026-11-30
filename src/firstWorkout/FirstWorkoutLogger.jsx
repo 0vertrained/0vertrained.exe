@@ -17,7 +17,7 @@ function Field({ label, value, onChange, ...props }) {
 
 const dayLabel = date => new Date(date + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
-export default function FirstWorkoutLogger({ todayKey, unit: initialUnit = "lb", initialKind = "lift", entries = {}, onSave, onClose, onPlan, isOnline = true }) {
+export default function FirstWorkoutLogger({ renderNextSession, todayKey, unit: initialUnit = "lb", initialKind = "lift", entries = {}, onSave, onClose, onPlan, isOnline = true }) {
   const listID = useId();
   const [unit, setUnit] = useState(initialUnit);
   const [draft, setDraft] = useState(() => ({
@@ -101,6 +101,7 @@ export default function FirstWorkoutLogger({ todayKey, unit: initialUnit = "lb",
         {!isOnline && <p role="status" className="t-s c2">Saved on this device. It will sync when you’re online.</p>}
         {saved.kind === "lift" && <button className="btn btn-p btn-b" onClick={addAnother}>Add another set</button>}
         <button className="btn btn-s btn-b" onClick={edit}>Edit log</button>
+        {renderNextSession?.(saved)}
         {onPlan && <button className="btn btn-s btn-b" onClick={onPlan}>Set up my plan</button>}
         <button className="btn btn-s btn-b" onClick={close}>Done</button>
       </div> : <form className="main first-workout-content" onSubmit={submit} noValidate>

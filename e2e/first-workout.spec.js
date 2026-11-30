@@ -148,3 +148,35 @@ test("a returning athlete can log a first set from the baseline checklist while 
   await expect.poll(() => firstLift()?.sets).toMatchObject([{ done: true, reps: "5", weight: "95" }]);
   expect(entries.size).toBe(1);
 });
+
+test("an athlete previews a real running target and completes it on a later visit", async ({ page }) => {
+  const { username, entries } = await localAccount(page);
+  const current = new Date();
+  const earlier = new Date(current);
+  earlier.setDate(earlier.getDate() - 1);
+  await page.clock.setFixedTime(earlier);
+  await page.goto("/#signin");
+  await page.getByLabel("Username", { exact: true }).fill(username);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(chooser(page)).toBeVisible();
+  await page.getByRole("button", { name: /^Run or cardio\b/ }).click();
+  await page.getByLabel("Duration (minutes)").fill("18");
+  await page.getByRole("button", { name: "Save cardio" }).click();
+  const receipt = page.getByRole("dialog", { name: "Log a workout" });
+  await receipt.getByRole("button", { name: "Preview my next session" }).click();
+  const preview = receipt.getByRole("region", { name: "Next session preview" });
+  await expect(preview).toContainText("18 min");
+  await expect(preview).toContainText("baseline");
+  const origins = () => [...entries.values()].find(entry => entry.nextSessionPreviews)?.nextSessionPreviews;
+  await expect.poll(() => origins()?.opened.length).toBe(1);
+  expect(origins().completed).toEqual([null]);
+  await page.clock.setFixedTime(current);
+  await page.reload();
+  await page.getByRole("button", { name: "Log a workout", exact: true }).click();
+  await page.getByRole("dialog", { name: "Log a workout" }).getByRole("button", { name: /^Run or cardio\b/ }).click();
+  await page.getByLabel("Duration (minutes)").fill("18");
+  await page.getByRole("button", { name: "Save cardio" }).click();
+  await expect.poll(() => Date.parse(origins()?.completed[0])).toBeGreaterThan(Date.parse(origins().opened[0]));
+  expect(origins().opened).toHaveLength(1);
+});

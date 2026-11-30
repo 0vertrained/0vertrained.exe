@@ -84,6 +84,8 @@ The report prints aggregate counts for new signups and existing accounts that re
 It counts a second workout on a different training date, using the time the athlete logged it for the 24-hour and seven-day windows.
 Only accounts old enough for each window enter its denominator. Older entries without a recorded log time do not contribute historical milestones.
 
+The recommendations section counts distinct session previews that athletes opened during the observation window and how many they subsequently completed. It also reports the number of athletes in each group. Opening the same recommendation again counts once. A planned lift must have logged working sets, and a planned run must have a result in the matching slot. Without a program, a matching workout in the following 14 days can complete the suggested baseline. Reporting reads only the two timestamp arrays from the training entries. Offline receipts appear after those entries sync.
+
 The chooser and logger counts use `supabase/migration_add_events.sql`. Apply `supabase/migration_v38_workout_receipts.sql`
 to preserve a day's earliest save time across concurrent updates and older app versions.
 

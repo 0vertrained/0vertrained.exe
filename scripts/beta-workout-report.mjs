@@ -7,6 +7,26 @@ const SHOWN = "first_workout_choice_shown";
 const STARTED = "first_workout_logger_started";
 const instant = value => typeof value === "string" ? Date.parse(value) : NaN;
 
+// These two positional arrays contain timestamps only. Session identifiers,
+// exercises, targets and the matching rules stay out of the reporting query.
+export function previewReport(rows, since, until) {
+  const accounts = new Set(), finishers = new Set();
+  let opened = 0, completed = 0;
+  for (const { user_id, opens, completions } of rows || []) {
+    if (!Array.isArray(opens)) continue;
+    opens.forEach((value, index) => {
+      const at = instant(value);
+      if (!(at >= instant(since) && at <= instant(until))) return;
+      accounts.add(user_id);
+      opened++;
+      const done = instant(completions?.[index]);
+      if (done >= at && done <= instant(until)) { completed++; finishers.add(user_id); }
+    });
+  }
+  return { distinctPreviewsOpened: opened, recommendedSessionsCompleted: completed,
+    athletesWhoPreviewed: accounts.size, athletesWhoCompleted: finishers.size };
+}
+
 export function activationReport(profiles, entries, events, since, until) {
   const start = instant(since), end = instant(until);
   if (!(start <= end)) throw Error("Provide a valid cohort start and observation end.");
@@ -98,12 +118,15 @@ async function main() {
   const token = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!origin || !token) throw Error("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the operator environment.");
   if (new URL(origin).protocol !== "https:" && !["localhost", "127.0.0.1"].includes(new URL(origin).hostname)) throw Error("Use HTTPS for the Supabase project.");
-  const [profiles, entries, events] = await Promise.all([
+  const [profiles, entries, events, previews] = await Promise.all([
     collect(origin, token, "profiles", { select: "id,created_at", created_at: "lte." + until, order: "id.asc" }),
     collect(origin, token, "entries", { select: "user_id,entry_date,at:payload->>workoutLoggedAt", "payload->>workoutLoggedAt": "not.is.null", order: "id.asc" }),
     collect(origin, token, "events", { select: "user_id,name,client_at", name: "in.(" + SHOWN + "," + STARTED + ")", created_at: "gte." + since, order: "id.asc" }, true),
+    collect(origin, token, "entries", { select: "user_id,opens:payload->nextSessionPreviews->opened,completions:payload->nextSessionPreviews->completed",
+      "payload->nextSessionPreviews": "not.is.null", order: "id.asc" }),
   ]);
-  console.log(JSON.stringify(activationReport(profiles, entries, events, since, until), null, 2));
+  console.log(JSON.stringify({ ...activationReport(profiles, entries, events, since, until),
+    recommendations: previewReport(previews, since, until) }, null, 2));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

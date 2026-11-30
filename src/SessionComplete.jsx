@@ -84,7 +84,7 @@ function EffortRating({ value, onChange }) {
   );
 }
 
-export function SessionComplete({ unit = "lb", partialSetCount = null, boxScore, finisher, onDismiss, dateKey = "", sessionName = "", effort = "", onEffort = null, pulse, workout, data }) {
+export function SessionComplete({ nextPreview, unit = "lb", partialSetCount = null, boxScore, finisher, onDismiss, dateKey = "", sessionName = "", effort = "", onEffort = null, pulse, workout, data }) {
   const b = boxScore || {};
   const lifts = b.lifts || [];
   const compare = b.tonnageCompare || null;
@@ -176,6 +176,7 @@ export function SessionComplete({ unit = "lb", partialSetCount = null, boxScore,
               </section>
             )}
 
+            {nextPreview}
             {onEffort && <EffortRating value={effort} onChange={onEffort} />}
 
             {finisher && (

@@ -53,6 +53,7 @@ import { describeRoadTrailWeek } from "./plans/roadTrailHybrid";
 import { formatPlanDate, RaceWeekLine } from "./RaceWeekLine";
 import { SessionSchedule } from "./MoveSession";
 import { TodaySessionTimeline } from "./TodaySessionTimeline";
+import { recentQuickSet } from "./firstWorkout/quickWorkout";
 import { cardioLabel, cardioModality, cardioResultText, hasCardioResult, isRunCardio, legacyCardioSessionId } from "./cardioLog";
 import { paceCheck, paceCheckText } from "./runPaceCheck";
 import { tomorrowSummary } from "./tomorrowLine";
@@ -225,7 +226,7 @@ function QuickEdit({ lifting, unit, workout, allData, todayKey, updateToday, onP
   );
 }
 
-export function TodayTab({ owner, reminderOwner, onOpenClimb, onLogWorkout, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, storageRisk = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
+export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb, onLogWorkout, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, storageRisk = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
   // Broadsheet: below 1440px every wrapper is display:contents and
   // this component lays out as before.
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
@@ -653,6 +654,7 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, onLogWorkout, inte
         {running && <PaceCheck cardio={cardio} logged={logged} />}
         {running && <RunSplits cardio={logged} />}
         {running && raceLine(path, logged, cardio)}
+        {hasCardioResult(logged) && renderNextSession?.({ kind: "cardio", date: todayKey, block: { ...cardio, ...logged } })}
       </div>
     );
   };
@@ -682,6 +684,10 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, onLogWorkout, inte
           partialSetCount={endedEarly(activeLiftingSession) ? activeLiftingSession.lifting.reduce((count, exercise) =>
             count + completedSetCount(exercise, wo.exercises[exercise.name] || {}), 0) : null}
           pulse={wo.whoopHeartRate?.[activeLiftingSession.id || "main"]} workout={wo} data={allData}
+          nextPreview={(() => {
+            const result = recentQuickSet({ [todayKey]: todayData }, "", todayKey);
+            return result && renderNextSession?.({ ...result, kind: "lift" });
+          })()}
           effort={wo.rpe}
           onEffort={(score) => updateToday("workout.rpe", String(score))}
           finisher={pendingCardio ? {
@@ -853,6 +859,7 @@ export function TodayTab({ owner, reminderOwner, onOpenClimb, onLogWorkout, inte
               <span className="kv grow"><span className="t-bs">{unplannedLogged ? cardioLabel(wo.cardio) : hasPlannedCardio ? "Another run" : "Run"}</span><span className="t-s c2">{unplannedLogged ? cardioResultText(wo.cardio) : "Not logged"}</span></span>
               <button type="button" className="btn btn-s btn-sm" aria-expanded={runOpen} onClick={() => setRunOpen((open) => !open)}>{runOpen ? "Hide" : unplannedLogged ? "Edit" : "Log run"}</button>
             </div>
+            {unplannedLogged && renderNextSession?.({ kind: "cardio", date: todayKey, block: wo.cardio })}
             {runOpen && (
               <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingBottom: 8 }}>
                 <CardioFields logged={wo.cardio || {}} running={plainRunning} onChange={(field, value) => logCardioField("workout.cardio", null, field, value)} />
