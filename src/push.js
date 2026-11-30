@@ -1,3 +1,4 @@
+import { appApiFetch } from "./appApi";
 // src/push.js
 // Web Push client. Registers the notification-only service worker,
 // subscribes with the public VAPID key, and stores the subscription server-
@@ -39,7 +40,7 @@ async function authedFetch(path, body) {
   const { data: sess } = await supabase.auth.getSession();
   const token = sess?.session?.access_token;
   if (!token) throw new Error("Not logged in");
-  const res = await fetch(path, {
+  const res = await appApiFetch(path, {
     method: "POST",
     headers: { "content-type": "application/json", "authorization": `Bearer ${token}` },
     body: JSON.stringify(body),

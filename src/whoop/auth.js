@@ -1,3 +1,4 @@
+import { appApiFetch } from "../appApi";
 // src/whoop/auth.js
 // Whoop Auth & Connection Management
 //
@@ -34,7 +35,7 @@ export async function getWhoopAuthUrl() {
   const token = await getAccessToken();
   if (!token) return null;
   try {
-    const r = await fetch("/api/whoop/auth", {
+    const r = await appApiFetch("/api/whoop/auth", {
       headers: {
         "accept": "application/json",
         "authorization": `Bearer ${token}`,
@@ -107,7 +108,7 @@ export async function getWhoopSyncCounts() {
   try {
     const token = await getAccessToken();
     if (!token) return { ...zero };
-    const r = await fetch("/api/whoop/counts", {
+    const r = await appApiFetch("/api/whoop/counts", {
       headers: {
         "accept": "application/json",
         "authorization": `Bearer ${token}`,
@@ -141,7 +142,7 @@ export async function getWhoopSyncEvents(limit = 20) {
     const token = await getAccessToken();
     if (!token) return { events: [], error: "Not authenticated" };
     const qs = Number.isFinite(Number(limit)) ? `?limit=${encodeURIComponent(Math.min(50, Math.max(1, Math.round(Number(limit)))))}` : "";
-    const r = await fetch(`/api/whoop/events${qs}`, {
+    const r = await appApiFetch(`/api/whoop/events${qs}`, {
       headers: {
         "accept": "application/json",
         "authorization": `Bearer ${token}`,

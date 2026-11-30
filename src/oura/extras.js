@@ -1,3 +1,4 @@
+import { appApiFetch } from "../appApi";
 // src/oura/extras.js
 // Oura's daytime stress, resilience and bedtime window (/api/oura/extras),
 // and tags with the mornings after them (/api/oura/tags). The server reads
@@ -20,7 +21,7 @@ function cachedRead(path, ttlMs) {
     if (!userId || !token) return null;
     if (cache && cache.userId === userId && cache.expiresAt > Date.now()) return cache.value;
     if (inFlight && inFlight.userId === userId) return inFlight.promise;
-    const promise = fetch(path, { headers: { accept: "application/json", authorization: `Bearer ${token}` } })
+    const promise = appApiFetch(path, { headers: { accept: "application/json", authorization: `Bearer ${token}` } })
       .then(async (response) => {
         // Not connected, or Oura said no: remembered as nothing, for a while.
         const value = response.ok ? await response.json() : null;

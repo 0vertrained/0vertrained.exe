@@ -1,3 +1,4 @@
+import { appApiFetch } from "../appApi";
 // src/oura/auth.js
 // Oura Auth & Connection Management
 //
@@ -29,7 +30,7 @@ export async function getOuraAuthUrl() {
   const token = session?.access_token;
   if (!token) return null;
 
-  const r = await fetch("/api/oura/auth", {
+  const r = await appApiFetch("/api/oura/auth", {
     headers: {
       "accept": "application/json",
       "authorization": `Bearer ${token}`,
@@ -69,7 +70,7 @@ export async function getOuraSyncEvents(limit = 20) {
     const token = session?.access_token;
     if (!token) return { events: [], error: "Not authenticated" };
     const qs = Number.isFinite(Number(limit)) ? `?limit=${encodeURIComponent(Math.min(50, Math.max(1, Math.round(Number(limit)))))}` : "";
-    const r = await fetch(`/api/oura/events${qs}`, {
+    const r = await appApiFetch(`/api/oura/events${qs}`, {
       headers: {
         "accept": "application/json",
         "authorization": `Bearer ${token}`,
@@ -136,7 +137,7 @@ export async function getOuraSyncCounts() {
     const { data: { session } } = await supabase.auth.getSession();
     const token = session?.access_token;
     if (!token) return { ...zero };
-    const r = await fetch("/api/oura/counts", {
+    const r = await appApiFetch("/api/oura/counts", {
       headers: {
         "accept": "application/json",
         "authorization": `Bearer ${token}`,

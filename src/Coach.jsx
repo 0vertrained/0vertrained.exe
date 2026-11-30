@@ -1,3 +1,4 @@
+import { appApiFetch } from "./appApi";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { useMediaQuery, BROADSHEET_QUERY } from "./ui/useMediaQuery";
 import { supabase } from "./supabaseClient";
@@ -320,7 +321,7 @@ export function Coach({ data, settings, program, todayKey, todayName, userId, op
         .slice(-8)
         .map((message) => ({ role: message.role, text: message.text }));
 
-      const res = await fetch("/api/coach", {
+      const res = await appApiFetch("/api/coach", {
         method: "POST",
         headers: { "content-type": "application/json", "authorization": `Bearer ${token}` },
         body: JSON.stringify({ question, slice, evidencePacket, conversation }),
@@ -352,7 +353,7 @@ export function Coach({ data, settings, program, todayKey, todayName, userId, op
       const { data: sess } = await supabase.auth.getSession();
       const token = sess?.session?.access_token;
       if (!token) return;
-      await fetch("/api/coach-feedback", {
+      await appApiFetch("/api/coach-feedback", {
         method: "POST",
         headers: { "content-type": "application/json", "authorization": `Bearer ${token}` },
         body: JSON.stringify({ runId: message.runId, rating: value }),

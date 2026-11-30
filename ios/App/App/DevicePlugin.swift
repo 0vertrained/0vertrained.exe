@@ -1,10 +1,12 @@
 import UIKit
+import AuthenticationServices
 import Capacitor
 
 /// Haptics, keeping the screen on during a session, and reloading the site
 /// from the offline page. The page reaches it as Capacitor.Plugins.OTDevice.
 @objc(DevicePlugin)
-public class DevicePlugin: CAPPlugin, CAPBridgedPlugin {
+public class DevicePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPresentationContextProviding {
+    private var authorization: ASWebAuthenticationSession?
     private var activationObserver: NSObjectProtocol?
 
     override public func load() {
@@ -23,10 +25,53 @@ public class DevicePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "DevicePlugin"
     public let jsName = "OTDevice"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "authorizeProvider", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "haptic", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepAwake", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "retry", returnType: CAPPluginReturnPromise)
     ]
+
+    public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        bridge?.viewController?.viewIfLoaded?.window ?? ASPresentationAnchor()
+    }
+
+    @objc func authorizeProvider(_ call: CAPPluginCall) {
+        let providerHosts = ["oura": "cloud.ouraring.com", "strava": "www.strava.com", "whoop": "api.prod.whoop.com"]
+        guard let provider = call.getString("provider"), let expected = providerHosts[provider],
+              let raw = call.getString("url"), let target = URLComponents(string: raw),
+              target.scheme == "https", target.host == expected,
+              let redirect = target.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
+              let callback = URLComponents(string: redirect), callback.scheme == "https",
+              let host = callback.host, ["0vertrained.netlify.app", "ios--0vertrained.netlify.app"].contains(host),
+              callback.path == "/api/" + provider + "/callback" else {
+            call.reject("The provider authorization address is invalid.")
+            return
+        }
+        var entry = URLComponents()
+        entry.scheme = "https"
+        entry.host = host
+        entry.path = "/api/ios-provider"
+        entry.queryItems = [URLQueryItem(name: "provider", value: provider), URLQueryItem(name: "authorize", value: raw)]
+        guard let url = entry.url else { call.reject("Could not start authorization."); return }
+        DispatchQueue.main.async { [self] in
+            guard self.authorization == nil, self.bridge?.viewController?.viewIfLoaded?.window != nil else {
+                call.reject("Return to the app before starting another connection.")
+                return
+            }
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "ovt-provider") { [weak self] returned, _ in
+                self?.authorization = nil
+                guard let returned, returned.scheme == "ovt-provider", returned.host == "completed",
+                      let query = returned.query else { call.reject("Provider authorization closed."); return }
+                call.resolve(["search": query])
+            }
+            session.presentationContextProvider = self
+            self.authorization = session
+            if !session.start() {
+                self.authorization = nil
+                call.reject("Could not open the provider authorization session.")
+            }
+        }
+    }
 
     /// kind: "tap" for a logged set, "done" for the end of a rest,
     /// "error" when a set can't be logged, "select" when a control changes.

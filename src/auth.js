@@ -1,3 +1,4 @@
+import { appApiFetch } from "./appApi";
 import { supabase, usernameToInternalId } from "./supabaseClient";
 import { deriveRecoveryHash } from "./recoveryKdf";
 
@@ -263,7 +264,7 @@ export async function ensureProfileExists(client = supabase) {
 
 export async function resetPasswordWithRecovery({ username, recoveryPhrase, newPassword }) {
   try {
-    const response = await fetch("/api/account-recovery", {
+    const response = await appApiFetch("/api/account-recovery", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ username, recoveryPhrase, newPassword }),

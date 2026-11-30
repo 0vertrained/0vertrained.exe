@@ -1,5 +1,5 @@
 export function registerAppServiceWorker() {
-  if (!("serviceWorker" in navigator)) return;
+  if (window.location.protocol === "capacitor:" || !("serviceWorker" in navigator)) return;
   window.addEventListener("load", async () => {
     const hadController = Boolean(navigator.serviceWorker.controller);
     let announced = false;

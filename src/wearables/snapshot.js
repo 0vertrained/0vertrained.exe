@@ -1,3 +1,4 @@
+import { appApiFetch } from "../appApi";
 // src/wearables/snapshot.js
 // Client helpers for the DB-first wearable snapshot slice.
 //
@@ -53,7 +54,7 @@ export async function fetchServerSnapshot() {
   try {
     const token = await getAccessToken();
     if (!token) return emptySnapshotResult();
-    const r = await fetch("/api/wearable/snapshot", {
+    const r = await appApiFetch("/api/wearable/snapshot", {
       headers: {
         "accept": "application/json",
         "authorization": `Bearer ${token}`,
@@ -81,7 +82,7 @@ export async function fetchServerSnapshotStatus() {
   try {
     const token = await getAccessToken();
     if (!token) return { hasSnapshot: false, status: "empty", updatedAt: null, source: null };
-    const r = await fetch("/api/wearable/status", {
+    const r = await appApiFetch("/api/wearable/status", {
       headers: {
         "accept": "application/json",
         "authorization": `Bearer ${token}`,
@@ -118,7 +119,7 @@ export async function postServerSnapshot(snapshot, { source = null, owner, signa
     const token = await getAccessToken(owner);
     if (!token || signal?.aborted) return { skipped: true };
     const safe = toDisplaySafeSnapshot(snapshot);
-    const r = await fetch("/api/wearable/snapshot", {
+    const r = await appApiFetch("/api/wearable/snapshot", {
       method: "POST",
       signal,
       headers: {

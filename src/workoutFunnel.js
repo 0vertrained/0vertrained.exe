@@ -1,3 +1,4 @@
+import { appApiFetch } from "./appApi";
 import { supabase } from "./supabaseClient";
 
 const steps = { shown: "first_workout_choice_shown", started: "first_workout_logger_started" };
@@ -15,7 +16,7 @@ async function deliver(owner, step) {
   const { data } = await supabase.auth.getSession();
   const session = data?.session;
   if (session?.user?.id !== owner || !session.access_token) return;
-  const response = await fetch("/api/log-event", {
+  const response = await appApiFetch("/api/log-event", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: "Bearer " + session.access_token },
     body: JSON.stringify({ name: steps[step], at: record.at }),

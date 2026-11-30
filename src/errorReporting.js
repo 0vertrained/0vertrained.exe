@@ -1,3 +1,4 @@
+import { appApiFetch } from "./appApi";
 // src/errorReporting.js
 // Beta error visibility. Captures uncaught errors, unhandled promise
 // rejections, and ErrorBoundary catches, and reports them to
@@ -71,7 +72,7 @@ async function send(normalized) {
       if (state.queue.length < MAX_REPORTS_PER_SESSION) state.queue.push(normalized);
       return;
     }
-    await fetch("/api/log-error", {
+    await appApiFetch("/api/log-error", {
       method: "POST",
       headers: { "content-type": "application/json", "authorization": `Bearer ${token}` },
       body: JSON.stringify(normalized),

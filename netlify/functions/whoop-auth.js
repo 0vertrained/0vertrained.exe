@@ -1,3 +1,4 @@
+import { finishNativeProvider } from "./_ios-provider.js";
 // netlify/functions/whoop-auth.js
 import { PROVIDERS, consumeProviderOAuthState, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 
@@ -979,7 +980,7 @@ export default async (req) => {
   if (url.pathname.endsWith("/api/whoop/auth")) {
     return await handleAuth(req);
   } else if (url.pathname.endsWith("/api/whoop/callback")) {
-    return await handleCallback(req);
+    return finishNativeProvider(req, await handleCallback(req), "whoop");
   } else if (url.pathname.endsWith("/api/whoop/status")) {
     return await handleStatus(req);
   } else if (url.pathname.endsWith("/api/whoop/sync")) {

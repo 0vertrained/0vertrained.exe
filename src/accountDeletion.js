@@ -1,3 +1,4 @@
+import { appApiFetch } from "./appApi";
 import { supabase } from "./supabaseClient";
 import { clearCache } from "./appDataCache";
 import { clearPendingSaves } from "./pendingSavesStore";
@@ -16,7 +17,7 @@ export async function requestDeletion(owner, password, current) {
   if (error || !current() || data?.session?.user?.id !== owner || !data.session.access_token) throw new Error("Your sign-in changed. Open your profile again.");
   let response;
   try {
-    response = await fetch("/api/account-delete", {
+    response = await appApiFetch("/api/account-delete", {
       method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + data.session.access_token },
       cache: "no-store", body: JSON.stringify({ expectedOwner: owner, password }),
     });

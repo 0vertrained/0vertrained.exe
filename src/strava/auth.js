@@ -1,3 +1,4 @@
+import { appApiFetch } from "../appApi";
 import { supabase } from "../supabaseClient";
 import { createCloudProvider } from "../integrations/cloudProvider";
 import { isDemoMode } from "../demoData";
@@ -17,7 +18,7 @@ async function getAccessToken() {
 async function authedJson(path, options = {}) {
   const token = await getAccessToken();
   if (!token) return { error: "Not authenticated" };
-  const r = await fetch(path, {
+  const r = await appApiFetch(path, {
     ...options,
     headers: { "accept": "application/json", "authorization": `Bearer ${token}`, ...(options.headers || {}) },
   });

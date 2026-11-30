@@ -27,7 +27,7 @@ function clientCalls() {
   const calls = new Map();
   for (const file of sourceFiles(join(root, "src"))) {
     const text = readFileSync(file, "utf8");
-    for (const m of text.matchAll(/["'`](\/api\/[-A-Za-z0-9_/.]*)/g)) {
+    for (const m of text.matchAll(/["'`](\/api\/[-A-Za-z0-9_/.]+)/g)) {
       const path = m[1].replace(/\/$/, "");
       if (!calls.has(path)) calls.set(path, relative(root, file));
     }

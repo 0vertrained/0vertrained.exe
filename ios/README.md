@@ -2,7 +2,7 @@
 
 The iPhone and watchOS apps for 0VERTRAINED.
 
-- `App/` is the iPhone app: a web view that opens the site, plus the native
+- `App/` is the iPhone app: the app’s web UI and the native
   pieces a web page can't do: haptics, a rest-over notification when the phone
   is locked, keeping the screen on during a session, the link to the watch,
   planned runs scheduled in the watch's Workout app, recorded runs with their
@@ -22,7 +22,7 @@ The iPhone and watchOS apps for 0VERTRAINED.
   WorkoutKit workout, the rest timer's data, and the day cards the widgets
   show.
 
-The project opens in Xcode as it is. You don't need Node or the command line.
+The personal scheme opens in Xcode without Node. For the public App scheme, complete the one-time build setup below before pressing Run or Archive.
 
 ## Run it on your iPhone and watch
 
@@ -157,25 +157,18 @@ To use the public build on the same phone, select **App** and press **Run**. Its
   Developer Program and work on the server; the Home Screen web app gets them
   today.
 
-## The site the app opens
+## Public iPhone build setup
 
-`server.url` in `capacitor.config.json` at the repository root says which
-address the app loads. While this branch is being tested it is the `ios`
-branch's Netlify deploy, so the app gets the code that talks to the watch.
-Netlify builds that address only because `ios` is listed under Project
-configuration > Continuous deployment > Branches and deploy contexts >
-Branch deploys. A branch added there is built on its next push.
-Once that code is on the production branch, point it at the production
-address, then run `npx cap copy ios` to update `App/App/capacitor.config.json`
-(or edit that file the same way). Put the new address in `WKAppBoundDomains`
-in `App/App/Info.plist` too, in place of the `ios--` one: the app only runs
-the site's offline cache for the domains listed there.
+1. From the repository root, use Node 22.12 or newer and run `npm ci`. For a Node installation outside Homebrew's usual directories, set the Xcode build setting `NODE_BINARY` to the absolute path of that Node executable.
+2. Create an ignored `.env.ios.local` at the repository root. Copy the production site's **public client** values for `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (Supabase publishable key or the legacy JWT with the anon role). Copy any configured public client settings such as `VITE_AUTH_EMAIL_DOMAIN` and `VITE_USDA_API_KEY` from the same environment. Keep service keys and provider secrets exclusively on the server.
+3. The default API origin is `https://0vertrained.netlify.app`. Deploy this revision’s Netlify functions to that origin before submitting. For a branch-backed test archive, set `VITE_IOS_API_ORIGIN=https://ios--0vertrained.netlify.app` at build time. The provider redirect URI registered with each service must point at its deployed `/api/{provider}/callback`. Deploy the iOS provider handoff function on that callback origin as well.
+4. Select **App** and your iPhone to Run, or select **Product → Archive** for distribution. Xcode builds the UI directly from this checkout and packages the pages, styles, fonts, media and offline workout screens inside the app. Missing client configuration fails the build. Save the archive submitted to App Review.
 
-After the first launch the app opens without a connection: the site's
-service worker keeps the app on the phone, and entries logged offline are
-saved once the connection is back. If the site can't load and there's
-nothing kept yet, the app shows `native-shell/offline.html`, and tries again
-when the connection comes back.
+The public UI opens without a connection on its first launch. Creating or signing into an account requires a connection. After sign-in, the existing offline journal keeps workouts on that iPhone until the next sync. New native versions replace the packaged UI. API records continue to sync online.
+
+**Upgrading a beta installation:** the earlier iPhone shell stored its web session and pending saves under the Netlify site's origin. Open that version online and finish any pending sync, or export a backup before switching to the bundled App. Sign back into the same athlete account in the public app. The native photo and WHOOP archives remain on the iPhone. If the old build has unsynced edits, the **App Personal** scheme can still open that origin’s data on the same installation.
+
+**Personal development:** **App Personal → Run** continues to use the `ios` branch deployment and its offline cache. Both schemes archive a public Release with the reviewed UI inside it.
 
 ## Not in this build
 

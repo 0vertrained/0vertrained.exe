@@ -1,3 +1,4 @@
+import { appApiFetch } from "./appApi";
 // src/funnel.js
 // First-party funnel events for the beta go/no-go call.
 //
@@ -28,7 +29,7 @@ export async function logFunnelEvent(name) {
     const { data } = await supabase.auth.getSession();
     const token = data?.session?.access_token;
     if (!token) return; // pre-auth surfaces have no funnel steps; drop, don't queue
-    await fetch("/api/log-event", {
+    await appApiFetch("/api/log-event", {
       method: "POST",
       headers: { "content-type": "application/json", "authorization": `Bearer ${token}` },
       body: JSON.stringify({ name: String(name).slice(0, 64), at: new Date().toISOString() }),

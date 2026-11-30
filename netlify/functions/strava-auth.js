@@ -1,3 +1,4 @@
+import { finishNativeProvider } from "./_ios-provider.js";
 import {
   PROVIDERS,
   buildConnectedAccountRecord,
@@ -519,7 +520,7 @@ export default async (req) => {
   const webhook = path.match(/\/api\/strava\/webhook(?:\/([^/]+))?\/?$/);
   if (webhook) return await handleWebhook(req, webhook[1] || "");
   if (path.endsWith("/api/strava/auth")) return await handleAuth(req);
-  if (path.endsWith("/api/strava/callback")) return await handleCallback(req);
+  if (path.endsWith("/api/strava/callback")) return finishNativeProvider(req, await handleCallback(req), "strava");
   if (path.endsWith("/api/strava/status")) return await handleStatus(req);
   if (path.endsWith("/api/strava/sync")) return await handleSync(req);
   if (path.endsWith("/api/strava/counts")) return await handleCounts(req);

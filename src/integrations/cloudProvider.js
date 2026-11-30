@@ -1,3 +1,4 @@
+import { appApiFetch } from "../appApi";
 // A provider's status endpoint can rotate OAuth tokens. Share those reads across
 // Settings, dashboards and foreground sync, and finish pending writes before unlinking.
 import { supabase } from "../supabaseClient";
@@ -12,7 +13,7 @@ export async function currentCloudSession() {
 }
 
 async function request(path, session, method = "GET") {
-  const response = await fetch(path, {
+  const response = await appApiFetch(path, {
     method,
     cache: "no-store",
     headers: { accept: "application/json", authorization: `Bearer ${session.access_token}` },

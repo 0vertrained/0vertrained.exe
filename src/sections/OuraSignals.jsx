@@ -1,3 +1,4 @@
+import { openProvider } from "../integrations/openProvider";
 // src/sections/OuraSignals.jsx
 // What Oura measures beyond sleep and readiness (src/oura/extras.js):
 // daytime stress on Today, which also fills an unanswered check-in stress;
@@ -93,7 +94,7 @@ function TagsCard({ tags }) {
     setOpening(true);
     forgetOuraExtras();
     const url = await getOuraAuthUrl().catch(() => null);
-    if (url) window.location.href = url;
+    if (url) await openProvider(url, "oura").catch(() => setOpening(false));
     else setOpening(false);
   };
   const { effects, few, needed } = tagEffects(tags);

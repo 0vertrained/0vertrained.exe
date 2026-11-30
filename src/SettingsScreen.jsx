@@ -1,3 +1,4 @@
+import { openProvider } from "./integrations/openProvider";
 import { weightUnit } from "./weightUnits";
 import { Fragment, useState, useEffect, useRef } from "react";
 import { THEMES, PRIMARY_THEMES } from "./theme";
@@ -307,7 +308,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
   const handleStravaConnect = async () => {
     setStravaMsg("");
     const url = await getStravaAuthUrl();
-    if (url) window.location.href = url;
+    if (url) await openProvider(url, "strava").catch(() => setStravaMsg("Connection closed. You can try again."));
     else setStravaMsg("Could not start Strava connection.");
   };
 
@@ -346,7 +347,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
   const handleWhoopConnect = async () => {
     setWhoopMsg("");
     const url = await getWhoopAuthUrl();
-    if (url) window.location.href = url;
+    if (url) await openProvider(url, "whoop").catch(() => setWhoopMsg("Connection closed. You can try again."));
     else setWhoopMsg("Could not start Whoop connection.");
   };
 
@@ -408,7 +409,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
   const handleOuraConnect = async () => {
     setOuraMsg("");
     const url = await getOuraAuthUrl();
-    if (url) window.location.href = url;
+    if (url) await openProvider(url, "oura").catch(() => setOuraMsg("Connection closed. You can try again."));
     else setOuraMsg("Could not start Oura connection.");
   };
 

@@ -1,3 +1,4 @@
+import { finishNativeProvider } from "./_ios-provider.js";
 // netlify/functions/oura-auth.js
 import { PROVIDERS, storeProviderOAuthState, consumeProviderOAuthState, randomState, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 import { shapeBedtime, shapeMornings, shapeResilience, shapeStress, shapeTags } from "./_oura-extras.js";
@@ -992,7 +993,7 @@ export default async (req) => {
   if (url.pathname.endsWith("/api/oura/auth")) {
     return await handleAuth(req);
   } else if (url.pathname.endsWith("/api/oura/callback")) {
-    return await handleCallback(req);
+    return finishNativeProvider(req, await handleCallback(req), "oura");
   } else if (url.pathname.endsWith("/api/oura/status")) {
     return await handleStatus(req);
   } else if (url.pathname.endsWith("/api/oura/counts")) {
