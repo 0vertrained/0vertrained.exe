@@ -47,13 +47,14 @@ The table stores only operational metadata and user feedback. It does not store 
 
 ## Verification after deploy
 
-1. Ask “How much protein do I have left today?” and verify a concise evidence-backed answer.
-2. Ask an exercise-specific question and verify it does not become an oversized monthly analysis.
-3. Ask a twelve-week intervention question and verify deeper analysis with evidence IDs.
-4. Confirm that evidence details expand below the response.
-5. Mark one response useful and confirm the feedback endpoint returns success.
-6. Temporarily set the fast model to an invalid name in a staging environment and verify fallback behavior.
-7. Confirm no model name is returned unless `COACH_EXPOSE_MODEL=true`.
+1. Open Coach under an invited account. Opening it must not contact Ollama. Allow your typed question, select nutrition totals and ask “How much protein do I have left today?” Test the same question with nutrition unchecked. Closing and reopening the chat resets sharing choices.
+2. Sign in as an uninvited athlete and confirm the Coach entry is absent and the endpoint refuses the request.
+3. Opt in to sharing logged lifting sets, ask an exercise-specific question and verify it does not become an oversized monthly analysis.
+4. Ask a twelve-week intervention question and verify deeper analysis with evidence IDs.
+5. Confirm that evidence details expand below the response.
+6. Mark one response useful and confirm the feedback endpoint returns success.
+7. Temporarily set the fast model to an invalid name in a staging environment and verify fallback behavior.
+8. Confirm no model name is returned unless `COACH_EXPOSE_MODEL=true`.
 
 ## Immediate single-model rollback
 

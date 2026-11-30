@@ -83,7 +83,6 @@
       <h1>Privacy Policy</h1>
       <p class="updated">0VERTRAINED — Last updated: November 29, 2026</p>
       <p>This Privacy Policy explains how 0VERTRAINED ("0VERTRAINED," "we," "us," or "the App") collects, uses, discloses, stores, and protects information when you use the App, connect supported wearables, use AI coaching, or enable notifications.</p>
-      <p>This policy is written for the current app architecture. It is not a substitute for legal advice, and the policy should be reviewed by counsel before a commercial launch or expansion into new jurisdictions.</p>
     </div>
 
     <section>
@@ -109,7 +108,7 @@
         <li>Username and account identifiers.</li>
         <li>Password credentials managed through Supabase authentication.</li>
         <li>Recovery phrase hash. The recovery phrase itself is not stored in plain text.</li>
-        <li>Signup status and account metadata needed to operate the limited beta.</li>
+        <li>Signup status and account metadata needed to operate the account signup.</li>
       </ul>
 
       <h3>Training, recovery, nutrition, and program data</h3>
@@ -120,6 +119,10 @@
         <li>Program Builder choices, generated programs, schedule, training goals, equipment, experience level, session length, cardio preference, deload settings, and edits.</li>
       </ul>
 
+      <h3>iPhone, Apple Watch and courses</h3>
+      <p>If you turn on Apple Health, the app asks for the specific data it needs, including workouts, routes you choose, steps, weight, sleep, heart rate and heart rate variability. Imported entries you choose to log can sync to your athlete account. With separate write permission, the app can save logged workouts, weight and nutrition to Apple Health. Change access in Apple Health at any time.</p>
+      <p>Apple Watch uses motion for optional rep counting and HealthKit during a workout. Confirmed sets and workouts transfer to your iPhone. Progress photos you take or choose are kept in the iPhone’s protected album. If you export a backup, you control where to save it.</p>
+      <p>A saved rehearsal course can contain exact coordinates. The map requests tiles for the area you view from <a href="https://osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>. Tapping Locate requests your permission to center the map on your position.</p>
       <h3>Connected wearable data</h3>
       <p>For cloud integrations, you choose a provider and authorize access to your account. For a Bluetooth heart-rate monitor, you allow Bluetooth access on your iPhone and select the device.</p>
       <ul>
@@ -132,11 +135,13 @@
         <li>Wearable sync event metadata, such as source, event type, status, counts, days covered, and timestamps. Sync events do not include raw payloads or tokens.</li>
       </ul>
 
+      <h3>Purchases from Apple</h3>
+      <p>If you buy Pro, Apple processes the payment. To provide and restore access, 0vertrained links the purchase to your athlete account and processes Apple transaction identifiers, the product, the subscription status and the expiration date. We do not receive your payment card number. Apple also handles cancellations and refund requests.</p>
       <h3>AI Coach</h3>
       <ul>
-        <li>When you use AI Coach, the App sends a compact, sanitized training/recovery context and your coach message to the server-side AI provider. We do not include OAuth tokens, passwords, recovery phrases, service keys, or unnecessary account identifiers.</li>
-        <li>Strava-sourced data is excluded from AI Coach by default.</li>
-        <li>Coach usage counts may be stored to enforce daily or monthly beta limits.</li>
+        <li>When you allow an AI Coach question to be sent, our server forwards the text you enter to Ollama Cloud. You can separately include recent logged lifting sets (dates, names, weights and reps), today’s nutrition totals and macro targets, or saved clinician instructions. All choices start off when you open the chat. Clear a checkbox to withdraw permission for subsequent sends.</li>
+        <li>The App does not attach imported wearable readings, provider activity summaries, health scores, or previous chat messages to these requests.</li>
+        <li>Coach usage counts may be stored to enforce daily or monthly limits.</li>
       </ul>
 
       <h3>Notifications, diagnostics, and device storage</h3>
@@ -144,6 +149,7 @@
         <li>Push notification subscription data, including endpoint, p256dh key, auth key, reminder preference, and timezone offset, if you enable browser notifications.</li>
         <li>Client error reports such as error message, stack trace, component stack, source, path, app version, user agent, and timestamp.</li>
         <li>First-party product events tied to your account, such as which first-run screens you saw, which first-step buttons you tapped, whether a wearable connected, and when your first readiness verdict appeared, each with a timestamp. These are stored in our own database, are not shared with analytics or advertising services, and are used only to understand whether the App works for new users.</li>
+        <li>Opening a next-session preview saves the recommendation and its opening time in your training log. A matching workout adds a completion time. The activation report counts these openings and completions from timestamps.</li>
         <li>Browser localStorage data used for offline-first performance, including recent entries, program/settings cache, coach conversation history, and local UI preferences.</li>
       </ul>
     </section>
@@ -155,7 +161,7 @@
         <li>Display dashboards for Today, Recovery, Fuel, Progress, Profile, and related app views.</li>
         <li>Generate readiness, recovery, load, nutrition, program, trend, and coaching insights.</li>
         <li>Operate optional wearable sync, optional push notifications, and optional AI Coach.</li>
-        <li>Debug crashes, prevent abuse, enforce beta limits, maintain security, and improve reliability.</li>
+        <li>Debug crashes, prevent abuse, enforce signup and usage limits, maintain security, and improve reliability.</li>
         <li>Respond to privacy, support, deletion, export, or security requests.</li>
         <li>Comply with applicable law, including data-security and breach-notification obligations.</li>
       </ul>
@@ -180,8 +186,8 @@
         <li><strong>Supabase:</strong> authentication, database, row-level security, and backend storage.</li>
         <li><strong>Netlify:</strong> hosting, serverless functions, wearable sync endpoints, notification endpoints, and API routing.</li>
         <li><strong>Oura, Whoop, and Strava:</strong> authorization and data syncing only when you connect those services. Their own terms, privacy policies, API rules, and account controls apply to their services.</li>
-        <li><strong>Strava API data:</strong> Strava data is displayed back to the connected user and used for activity import/sync features. We do not disclose Strava-sourced activity data to other users, and it is excluded from AI Coach by default.</li>
-        <li><strong>Ollama Cloud:</strong> server-side AI Coach processing when you use the coach feature. The App's server sends a sanitized coaching context and your coach message to models hosted by Ollama Cloud.</li>
+        <li><strong>Strava API data:</strong> Strava data is displayed back to the connected user and used for activity import/sync features. We do not disclose Strava-sourced activity data to other users, and the App excludes it from AI Coach attachments.</li>
+        <li><strong>Ollama Cloud:</strong> server-side AI Coach processing when you use the coach feature. The App’s server sends the question and the optional attachments you select to models hosted by Ollama Cloud.</li>
         <li><strong>Browser push services:</strong> push notifications are routed through browser/platform notification infrastructure if you enable notifications.</li>
         <li><strong>Other users:</strong> none. The App does not show your data to other users.</li>
         <li><strong>Legal and safety:</strong> if necessary to comply with law, respond to lawful requests, protect rights and safety, investigate abuse, or enforce the Terms.</li>
@@ -212,7 +218,7 @@
         <li>Disconnecting an Oura, WHOOP, or Strava cloud account deletes provider tokens and provider-derived data stored by the App for that source from active app tables, subject to backups, audit logs, legal obligations, and fraud/security retention.</li>
         <li>Disconnecting a Bluetooth monitor pauses automatic reconnection. Forgetting it removes the saved pairing. Workout recordings you chose to sync remain in your training log. Strap history and morning checks previously saved by a personal build remain on that iPhone.</li>
         <li>Push subscriptions are retained while reminders are enabled and are removed when you unsubscribe or delete your account.</li>
-        <li>Client error reports, product events, and coach usage counters are retained only as long as reasonably needed for reliability, abuse prevention, and beta operations.</li>
+        <li>Client error reports, product events, and coach usage counters are retained only as long as reasonably needed for reliability, abuse prevention, and service operations.</li>
         <li>Deletion requests will be completed within 30 days unless a shorter period is legally required or retention is necessary for security, fraud prevention, legal compliance, or dispute resolution.</li>
       </ul>
       <p>To delete your account in the app, open Profile, select Your data, and choose Delete my account. For assistance with deletion or export, email <a href="mailto:0vertrained.exe@gmail.com">0vertrained.exe@gmail.com</a>.</p>

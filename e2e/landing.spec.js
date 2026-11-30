@@ -31,7 +31,7 @@ test("on a 320px screen the Friday and Watch examples work with the keyboard", a
   const move = day.getByRole("button", { name: "Move PM run to Saturday" });
   const confirm = watch.getByRole("button", { name: "Confirm set" });
   await expect(move).toBeVisible();
-  await expectFits(page, 320, [move, confirm, page.getByRole("link", { name: "Join the beta" }).first()]);
+  await expectFits(page, 320, [move, confirm, page.getByRole("link", { name: "Create an account" }).first()]);
 
   // Option+Tab includes links and buttons in WebKit's default focus cycle.
   await page.keyboard.press("Alt+Tab");
@@ -64,7 +64,7 @@ test("a wide signed-out landing page links into demo, signup and sign in", async
   await mockAdmissions(page);
   await page.goto("/");
   const demo = page.getByRole("link", { name: "Try the demo", exact: true }).first();
-  const join = page.getByRole("link", { name: "Join the beta", exact: true }).first();
+  const join = page.getByRole("link", { name: "Create an account", exact: true }).first();
   const signIn = page.getByRole("link", { name: "Sign in", exact: true }).first();
   await expect(join).toBeVisible();
   await expectFits(page, 1280, [demo, join, signIn]);
@@ -84,11 +84,11 @@ test("a failed availability check can recover to a paused beta without offering 
   await page.goto("/");
   const retry = page.getByRole("button", { name: "Retry availability check" }).first();
   await expect(retry).toBeVisible();
-  await expect(page.getByRole("link", { name: "Join the beta" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Create an account" })).toHaveCount(0);
   state.available = true;
   await retry.click();
   await expect(page.getByText(/signup is paused/i).first()).toBeVisible();
-  await expect(page.getByRole("link", { name: "Join the beta" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Create an account" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Try the demo" }).first()).toBeVisible();
 });
 

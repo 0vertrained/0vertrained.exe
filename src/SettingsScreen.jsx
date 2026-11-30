@@ -170,7 +170,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
 
   // Load-path diagnostics (About section). Read once per Settings
   // open; the Clear button empties both storage and the local list.
-  // Beta feedback note lives under About (it was on the Profile hub).
+  // App feedback note lives under About (it was on the Profile hub).
   const [feedbackNote, setFeedbackNote] = useState("");
   const [feedbackFallback, setFeedbackFallback] = useState(null);
   const [feedbackCopied, setFeedbackCopied] = useState(false);
@@ -573,7 +573,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
         <li><LinkRow label="Dietary restrictions" sub={dietary.length ? DIETARY_TAGS.filter((tag) => dietary.includes(tag.key)).map((tag) => tag.label).join(", ") : "None"} onClick={() => setSection("diet")} /></li>
         <li><LinkRow label="Integrations" sub={healthDaily ? "Apple Watch, Apple Health, Oura, Whoop and Strava" : watchRuns ? "Apple Watch, Oura, Whoop and Strava" : "Oura, Whoop and Strava"} onClick={() => setSection("integrations")} /></li>
         <li><LinkRow label="Account" sub="Change your recovery phrase" onClick={() => setSection("account")} /></li>
-        <li><LinkRow label="Help and about" sub="Version, support and beta feedback" onClick={() => setSection("about")} /></li>
+        <li><LinkRow label="Help and about" sub="Version, support and feedback" onClick={() => setSection("about")} /></li>
       </ul>
     </>
   );
@@ -719,19 +719,20 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
 
   const aboutPage = (
     <>
-      <p className="t-b">0VERTRAINED {APP_VERSION}, private beta.</p>
+      <p className="t-b">0VERTRAINED {APP_VERSION}</p>
       <a className="btn btn-s btn-b" href={buildSupportMailto({ subject: "0VERTRAINED support" })}>Email support</a>
       <p className="t-s c2">{SUPPORT_EMAIL}</p>
+      <p className="t-s"><a href="/legal/privacy-policy.html">Privacy policy</a> · <a href="/legal/terms-of-service.html">Terms of service</a></p>
       <hr className="hr" />
       <section aria-labelledby="set-feedback" style={column(8)}>
-        <h2 id="set-feedback" className="t-h">Beta feedback</h2>
+        <h2 id="set-feedback" className="t-h">App feedback</h2>
         <p className="t-s c2">Copies the app version, this screen, how many days you have logged, your setup goal and mode, and your browser. No entries and no account details.</p>
         <label className="field">
           <span className="lbl">What worked, what was confusing, what you would change</span>
-          <textarea className="input area" rows={3} value={feedbackNote} aria-label="Beta feedback note" onChange={(event) => { setFeedbackNote(event.target.value); setFeedbackCopied(false); }} />
+          <textarea className="input area" rows={3} value={feedbackNote} aria-label="App feedback note" onChange={(event) => { setFeedbackNote(event.target.value); setFeedbackCopied(false); }} />
         </label>
-        <button type="button" className="btn btn-s btn-b" onClick={copyBetaFeedback}>{feedbackCopied ? "Copied. Paste it into an email." : "Copy beta feedback note"}</button>
-        {feedbackFallback && <textarea className="input area" readOnly rows={7} value={feedbackFallback} aria-label="Beta feedback note text" onFocus={(event) => event.target.select()} />}
+        <button type="button" className="btn btn-s btn-b" onClick={copyBetaFeedback}>{feedbackCopied ? "Copied. Paste it into an email." : "Copy app feedback note"}</button>
+        {feedbackFallback && <textarea className="input area" readOnly rows={7} value={feedbackFallback} aria-label="App feedback note text" onFocus={(event) => event.target.select()} />}
       </section>
       <a className="t-s" href="#/demo" style={{ minHeight: 44, display: "inline-flex", alignItems: "center", textDecoration: "underline" }}>See or share the demo</a>
     </>

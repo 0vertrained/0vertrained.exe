@@ -1,31 +1,12 @@
 import { appApiFetch } from "./appApi";
-import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useMediaQuery, BROADSHEET_QUERY } from "./ui/useMediaQuery";
 import { supabase } from "./supabaseClient";
-import { calcWeeklyReview, calcRecoveryScore } from "./recovery";
-import { loadOuraData, isOuraConnected } from "./oura";
-import { isWhoopConnected, loadWhoopData } from "./whoop";
-import { buildCoachContext } from "./coachContextBuilder";
-import { buildDailyLoads, computeRollingLoads } from "./loadModel";
-import { buildDecisionContext, getDailyRecommendation, summarizeRecommendationForCoach } from "./decisionEngine";
+import { buildSlice, COACH_SHARING_VERSION } from "./coachSharing";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { Icon } from "./ui/ledger";
 import { useSheetDrag } from "./ui/sheetDrag";
-import { buildCoachEvidencePacket } from "./coachEvidence";
-
-//  Coach — embedded AI assistant (mobile-first floating button + slide-up sheet)
-//
-//  Visibility gate: only renders when the logged-in user's id matches
-//  VITE_COACH_USER_ID. This is a CONVENIENCE/visibility flag only — the real
-//  security gate is enforced server-side in netlify/functions/coach.js, which
-//  re-verifies the Supabase JWT and the allowed user id. Never rely on this
-//  client flag for security.
-
-// Visibility gate now lives in coachEnabled.js so the app shell can check it
-// without importing this (lazy-loaded) module. Re-exported here so existing
-// importers keep working.
-import { isCoachEnabled } from "./coachEnabled";
-export { isCoachEnabled };
+export { buildSlice } from "./coachSharing";
 
 // Persisted conversation cap — keep the thread useful without unbounded growth.
 const HISTORY_LIMIT = 40;
@@ -49,163 +30,16 @@ function saveHistory(userId, msgs) {
   } catch {}
 }
 
-// Build the minimal data slice sent to the coach. Summarized numbers only —
-// no raw nested payloads, no usernames, no other users' data.
-export function buildSlice({ data, settings, program, todayKey, todayName }) {
-  const daySummary = (dateKey, d) => {
-    if (!d) return null;
-    const n = (v) => (v === "" || v === undefined || v === null || isNaN(+v)) ? null : +v;
-    return {
-      date: dateKey,
-      calories: n(d.nutrition?.calories),
-      protein:  n(d.nutrition?.protein),
-      carbs:    n(d.nutrition?.carbs),
-      fats:     n(d.nutrition?.fats),
-      water:    n(d.nutrition?.water),
-      weight:   n(d.body?.weight),
-      sleep:    n(d.body?.sleep),
-      miles:    n(d.workout?.cardio?.miles),
-      workoutDone: !!(d.workout?.completed) ||
-        Object.keys(d.workout?.exercises || {}).length > 0 ||
-        (+(d.workout?.cardio?.miles) > 0),
-    };
-  };
+const suggestions = ["How should I choose a working weight?", "How do I balance a long run with leg day?", "How am I doing against my nutrition targets?"];
 
-  // Last 14 calendar days
-  const days = [];
-  const today = new Date(todayKey + "T12:00:00");
-  for (let i = 13; i >= 0; i--) {
-    const dt = new Date(today);
-    dt.setDate(today.getDate() - i);
-    const key = `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,"0")}-${String(dt.getDate()).padStart(2,"0")}`;
-    const s = daySummary(key, data[key]);
-    if (s) days.push(s);
-  }
-
-  // Yesterday for recovery
-  const y = new Date(today); y.setDate(today.getDate() - 1);
-  const yKey = `${y.getFullYear()}-${String(y.getMonth()+1).padStart(2,"0")}-${String(y.getDate()).padStart(2,"0")}`;
-  let recovery = null;
-  try {
-    const rec = calcRecoveryScore(data[yKey], data, yKey);
-    if (rec) recovery = { score: rec.score, read: rec.read };
-  } catch {}
-
-  // Weekly review
-  let weekly = null;
-  try {
-    const wr = calcWeeklyReview(data, settings?.goals);
-    if (wr) weekly = {
-      weekScore: wr.weekScore, workoutsDone: wr.workoutsDone, totalMiles: wr.totalMiles,
-      avgCalories: wr.avgCalories, avgProtein: wr.avgProtein, avgSleep: wr.avgSleep,
-      avgWeight: wr.avgWeight, proteinDays: wr.proteinDays,
-    };
-  } catch {}
-
-  const todayData = data[todayKey];
-  const todaySlice = todayData ? {
-    ...daySummary(todayKey, todayData),
-    workoutType: program?.[todayName]?.type || null,
-  } : { date: todayKey, workoutType: program?.[todayName]?.type || null };
-
-  let intelligenceSummary = null;
-  try {
-    const dailyLoads = computeRollingLoads(buildDailyLoads(data, 28));
-    const recommendation = getDailyRecommendation(buildDecisionContext({
-      todayProgram: program?.[todayName] || null,
-      entries: data,
-      settings,
-      trainingLoad: dailyLoads,
-      todayKey,
-      recovery,
-    }));
-    intelligenceSummary = summarizeRecommendationForCoach(recommendation);
-  } catch {}
-
-  let coachingSystem = null;
-  try {
-    const guardrails = settings?.coachingSystem?.clinicianGuardrails || null;
-    coachingSystem = {
-      phase: settings?.coachingPhase?.phase || settings?.coachingSystem?.phase || null,
-      clinicianGuardrails: guardrails?.enabled === true ? {
-        enabled: true,
-        exerciseHeartRateGuidance: guardrails.exerciseHeartRateGuidance || null,
-        stopRules: guardrails.stopRules || null,
-        trainingRestrictions: guardrails.trainingRestrictions || null,
-        emergencyInstructions: guardrails.emergencyInstructions || null,
-      } : { enabled: false },
-    };
-  } catch {}
-
-  return {
-    goals: settings?.goals || null,
-    days,
-    today: todaySlice,
-    recovery,
-    weekly,
-    wearableSummary: null, // populated asynchronously by Coach component
-    intelligenceSummary,
-    coachingSystem,
-  };
-}
-
-// Suggested prompts grounded in today's actual state, so the empty thread shows
-// the user what the coach is *for* and that it already knows their data.
-function buildSuggestions({ data, settings, program, todayKey, todayName }) {
-  const out = [];
-  try {
-    const y = new Date(todayKey + "T12:00:00"); y.setDate(y.getDate() - 1);
-    const yKey = `${y.getFullYear()}-${String(y.getMonth()+1).padStart(2,"0")}-${String(y.getDate()).padStart(2,"0")}`;
-    let recovery = null;
-    try { const r = calcRecoveryScore(data[yKey], data, yKey); if (r) recovery = { score: r.score, read: r.read }; } catch {}
-    let readiness = null;
-    try {
-      const rec = getDailyRecommendation(buildDecisionContext({
-        todayProgram: program?.[todayName] || null,
-        entries: data, settings,
-        trainingLoad: computeRollingLoads(buildDailyLoads(data, 28)),
-        todayKey, recovery,
-      }));
-      readiness = rec?.readiness || null;
-    } catch {}
-
-    if (readiness === "pull_back" || readiness === "rest") {
-      out.push("Why are you recommending I pull back today?");
-    } else if (readiness === "push") {
-      out.push("Recovery looks strong — where should I push today?");
-    } else {
-      out.push("How's my recovery — push or hold today?");
-    }
-
-    // Protein gap for today
-    const t = data[todayKey]?.nutrition || {};
-    const goalP = +(settings?.goals?.protein) || 0;
-    const haveP = +(t.protein) || 0;
-    const remP = Math.max(0, Math.round(goalP - haveP));
-    if (goalP && remP >= 20) {
-      out.push(`What should I eat to hit my last ${remP}g of protein?`);
-    } else {
-      out.push("What should I eat tonight to recover well?");
-    }
-
-    out.push("Am I on track for fat loss this week?");
-    out.push("Analyze my weight trend.");
-  } catch {
-    return [
-      "How's my recovery — push or rest today?",
-      "What should I eat tonight to hit my protein?",
-      "Am I on track for fat loss this week?",
-      "Analyze my weight trend.",
-    ];
-  }
-  return out.slice(0, 4);
-}
-
-export function Coach({ data, settings, program, todayKey, todayName, userId, open, onClose }) {
+export function Coach({ data, settings, todayKey, userId, open, onClose }) {
+  const [permission, setPermission] = useState(false);
+  const [strength, setStrength] = useState(false);
+  const [nutrition, setNutrition] = useState(false);
+  const [restrictions, setRestrictions] = useState(false);
   const [input, setInput]     = useState("");
-  const [msgs, setMsgs]       = useState([]);   // { role:'user'|'coach'|'error', text }
+  const [msgs, setMsgs]       = useState(() => loadHistory(userId));   // { role:'user'|'coach'|'error', text }
   const [busy, setBusy]       = useState(false);
-  const [hydrated, setHydrated] = useState(false);
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY); // slide-over
   const panelRef = useRef(null);
   const inputRef = useRef(null);
@@ -241,30 +75,12 @@ export function Coach({ data, settings, program, todayKey, todayName, userId, op
 
   const scrollRef = useRef(null);
 
-  // Visibility gate — render nothing unless this is the allowed coach user.
-  const enabled = isCoachEnabled(userId);
-
-  // Restore prior conversation once we know who the user is.
-  useEffect(() => {
-    if (!enabled) return;
-    setMsgs(loadHistory(userId));
-    setHydrated(true);
-  }, [enabled, userId]);
-
-  // Persist the conversation as it grows (after the initial restore).
-  useEffect(() => {
-    if (!enabled || !hydrated) return;
-    saveHistory(userId, msgs);
-  }, [enabled, hydrated, userId, msgs]);
+  // The parent remounts this conversation for each owner and each new opening.
+  useEffect(() => { if (userId) saveHistory(userId, msgs); }, [userId, msgs]);
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [msgs, busy, open]);
-
-  const suggestions = useMemo(
-    () => buildSuggestions({ data, settings, program, todayKey, todayName }),
-    [data, settings, program, todayKey, todayName]
-  );
 
   const clearThread = useCallback(() => {
     setMsgs([]);
@@ -273,7 +89,7 @@ export function Coach({ data, settings, program, todayKey, todayName, userId, op
 
   const send = useCallback(async (text) => {
     const question = (text ?? input).trim();
-    if (!question || busy) return;
+    if (!question || busy || !permission) return;
     setInput("");
     setMsgs(m => [...m, { role: "user", text: question }]);
     setBusy(true);
@@ -281,50 +97,17 @@ export function Coach({ data, settings, program, todayKey, todayName, userId, op
       // Attach the Supabase access token so the function can verify identity.
       const { data: sess } = await supabase.auth.getSession();
       const token = sess?.session?.access_token;
-      if (!token) {
+      if (!token || sess.session.user?.id !== userId) {
         setMsgs(m => [...m, { role: "error", text: "Not logged in. Please sign in again." }]);
         setBusy(false);
         return;
       }
-      const slice = buildSlice({ data, settings, program, todayKey, todayName });
-
-      // Inject AI-eligible unified recovery context. When both Oura and Whoop are connected
-      // the resolver layers Whoop strain/respiratory-rate + mixed-signal
-      // flags on top of the canonical Oura summary; Oura-only gives the plain
-      // Oura summary. Never averages sources, never re-scores recovery.
-      try {
-        const ouraConnected = await isOuraConnected();
-        const whoopConnected = await isWhoopConnected().catch(() => false);
-        if (ouraConnected || whoopConnected) {
-          const ouraData = ouraConnected ? await loadOuraData(7) : null;
-          const whoopData = whoopConnected ? await loadWhoopData(7) : null;
-          const manualBody = data?.[todayKey]?.body || null;
-          const summary = buildCoachContext({ ouraData, whoopData, manualData: manualBody, settings });
-          if (summary) slice.wearableSummary = summary;
-        }
-      } catch {
-        // Wearables unavailable — proceed without biometric context
-      }
-
-      const evidencePacket = buildCoachEvidencePacket({
-        question,
-        data,
-        settings,
-        program,
-        todayKey,
-        todayName,
-        wearableSummary: slice.wearableSummary,
-        intelligenceSummary: slice.intelligenceSummary,
-      });
-      const conversation = msgs
-        .filter((message) => message?.role === "user" || message?.role === "coach")
-        .slice(-8)
-        .map((message) => ({ role: message.role, text: message.text }));
-
+      const sharing = { version: COACH_SHARING_VERSION, strength, nutrition, restrictions };
+      const attachments = buildSlice({ data, settings, todayKey, sharing });
       const res = await appApiFetch("/api/coach", {
         method: "POST",
         headers: { "content-type": "application/json", "authorization": `Bearer ${token}` },
-        body: JSON.stringify({ question, slice, evidencePacket, conversation }),
+        body: JSON.stringify({ question, sharing, attachments }),
       });
       const out = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -343,7 +126,7 @@ export function Coach({ data, settings, program, todayKey, todayName, userId, op
     } finally {
       setBusy(false);
     }
-  }, [input, busy, data, settings, program, todayKey, todayName, msgs]);
+  }, [input, busy, permission, strength, nutrition, restrictions, data, settings, todayKey, userId]);
 
   const submitFeedback = useCallback(async (messageIndex, value) => {
     const message = msgs[messageIndex];
@@ -361,7 +144,7 @@ export function Coach({ data, settings, program, todayKey, todayName, userId, op
     } catch { /* feedback is best-effort */ }
   }, [msgs]);
 
-  if (!enabled || !open) return null;
+  if (!userId || !open) return null;
   // Phone: a sheet from the bottom. Wide screens: a panel down the right side.
   const panelStyle = {
     display: "flex",
@@ -385,18 +168,18 @@ export function Coach({ data, settings, program, todayKey, todayName, userId, op
         <div ref={scrollRef} role="log" aria-label="Conversation" style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 16, paddingBottom: 4 }}>
           {msgs.length === 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <p className="t-b c2">Ask about today, your training, food, recovery or longer-term progress.</p>
+              <p className="t-b c2">Ask a training question or choose a starting point.</p>
               <ul className="rows" style={{ margin: 0, padding: 0, listStyle: "none" }}>
                 {suggestions.map((ex) => (
                   <li key={ex}>
-                    <button type="button" className="row" onClick={() => send(ex)}>
+                    <button type="button" className="row" onClick={() => { setInput(ex); inputRef.current?.focus(); }}>
                       <span className="t-b grow" style={{ textAlign: "left" }}>{ex}</span>
                       <Icon name="next" size="s" className="c2" />
                     </button>
                   </li>
                 ))}
               </ul>
-              <p className="t-s c2">For each question the coach gets the numbers that answer it and the last few messages. Never your password, anyone else's data or raw wearable data, and the AI key stays on the server.</p>
+
             </div>
           )}
           {msgs.map((m, i) => {
@@ -435,13 +218,20 @@ export function Coach({ data, settings, program, todayKey, todayName, userId, op
           {busy && <p className="t-s c2" role="status">The coach is thinking…</p>}
         </div>
 
-        <p className="t-s c2">The coach can't change your plan or targets.</p>
+        <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend className="t-bs">Share with Ollama Cloud</legend>
+          <label className="t-s"><input type="checkbox" checked={permission} disabled={busy} onChange={e => setPermission(e.target.checked)} /> Allow sending the question I type to Ollama Cloud for an AI reply.</label>
+          <label className="t-s"><input type="checkbox" checked={strength} disabled={!permission || busy} onChange={e => setStrength(e.target.checked)} /> Include recent logged lifting sets (dates, exercise names, weights and reps)</label>
+          <label className="t-s"><input type="checkbox" checked={nutrition} disabled={!permission || busy} onChange={e => setNutrition(e.target.checked)} /> Include today’s logged nutrition totals and macro targets</label>
+          {settings?.coachingSystem?.clinicianGuardrails?.enabled && <label className="t-s"><input type="checkbox" checked={restrictions} disabled={!permission || busy} onChange={e => setRestrictions(e.target.checked)} /> Include my saved clinician instructions</label>}
+          <p className="t-ss c2">These choices apply to each send while this chat is open. Your chat history stays on this device. <a href="/legal/privacy-policy.html">Privacy policy</a></p>
+        </fieldset>
         <form onSubmit={(e) => { e.preventDefault(); send(); }} style={{ display: "flex", alignItems: "flex-end", gap: 8 }}>
           <label className="field grow">
             <span className="lbl">Ask the coach</span>
             <input ref={inputRef} className="input" autoComplete="off" enterKeyHint="send" value={input} onChange={(e) => setInput(e.target.value)} />
           </label>
-          <button type="submit" className="btn btn-p" aria-disabled={busy || !input.trim() || undefined}>Send</button>
+          <button type="submit" className="btn btn-p" disabled={busy || !permission || !input.trim()}>Send</button>
         </form>
       </section>
     </>

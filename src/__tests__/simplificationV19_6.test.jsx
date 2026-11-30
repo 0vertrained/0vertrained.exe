@@ -121,11 +121,11 @@ describe("Settings", () => {
     expect(screen.queryByText(/Load diagnostics/i)).toBeNull();
     expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
     expect(screen.getByText("See or share the demo").getAttribute("href")).toBe("#/demo");
-    fireEvent.change(screen.getByLabelText("Beta feedback note"), { target: { value: "The Recovery tab was long." } });
-    fireEvent.click(screen.getByRole("button", { name: "Copy beta feedback note" }));
+    fireEvent.change(screen.getByLabelText("App feedback note"), { target: { value: "The Recovery tab was long." } });
+    fireEvent.click(screen.getByRole("button", { name: "Copy app feedback note" }));
     await screen.findByText(/Copied/);
     const text = writeText.mock.calls[0][0];
-    expect(text).toMatch(/^0vertrained beta feedback — V\d+\.\d+\.\d+/);
+    expect(text).toMatch(/^0vertrained app feedback — V\d+\.\d+\.\d+/);
     expect(text).toContain("Current tab: Progress");
     expect(text).toContain("Logged days: 12");
     expect(text).toContain("The Recovery tab was long.");
@@ -140,7 +140,7 @@ describe("Profile hub", () => {
   it("lost the duplicate Theme row, the feedback form and the demo link", () => {
     mount();
     expect(screen.queryByText(/Theme & preferences/i)).toBeNull();
-    expect(screen.queryByText(/Copy beta feedback note/i)).toBeNull();
+    expect(screen.queryByText(/Copy app feedback note/i)).toBeNull();
     expect(screen.queryByText(/share demo page/i)).toBeNull();
     expect(screen.getByText("Settings")).toBeTruthy();
     expect(screen.getByText("Log out")).toBeTruthy();

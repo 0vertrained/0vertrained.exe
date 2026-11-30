@@ -44,13 +44,13 @@ describe("Home page", () => {
     await openAt("");
     expect(document.querySelector('a[href="#signup"]')).toBeNull();
     await act(async () => { resolveStatus({ open: true, current: 3, max: 25 }); });
-    expect(screen.getByRole("link", { name: "Join the beta" }).getAttribute("href")).toBe("#signup");
+    expect(screen.getByRole("link", { name: "Create an account" }).getAttribute("href")).toBe("#signup");
   });
 
   it.each([
     [{ open: false, locked: true }, /signup is paused/i],
-    [{ open: false, current: 25, max: 25 }, /beta is full/i],
-    [{ open: null }, /check beta availability/i],
+    [{ open: false, current: 25, max: 25 }, /registration is full/i],
+    [{ open: null }, /check signup availability/i],
   ])("keeps the demo available when signup status is %o", async (status, explanation) => {
     auth.getSignupStatus.mockResolvedValue(status);
     await openAt("");
@@ -194,7 +194,7 @@ describe("Create an account", () => {
   it("ends somewhere useful when the beta is full", async () => {
     auth.getSignupStatus.mockResolvedValue({ open: false, current: 5, max: 5 });
     await openAt("#signup");
-    expect(await screen.findByText("The beta is full for now")).toBeTruthy();
+    expect(await screen.findByText("Registration is full for now")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Try the demo" }).getAttribute("href")).toBe("#/demo");
     expect(screen.getByRole("link", { name: "Email us" }).getAttribute("href")).toMatch(/^mailto:/);
   });

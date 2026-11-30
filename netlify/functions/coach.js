@@ -1,3 +1,4 @@
+import { coachAttachments, COACH_SHARING_VERSION } from "../../src/coachSharing.js";
 import {
   buildSafetyReply,
   detectImmediateSafetyQuestion,
@@ -47,7 +48,8 @@ function requestTooLarge(req, maxBytes = 128_000) {
 }
 
 export default async (req) => {
-  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  const checkingAccess = req.method === "GET";
+  if (!checkingAccess && req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   if (requestTooLarge(req, 128_000)) return json({ error: "Request body too large" }, 413);
 
   // ── Kill switch — flip COACH_ENABLED=false in Netlify env to stop all
@@ -120,6 +122,7 @@ export default async (req) => {
     if (!access || access.enabled !== true) {
       return json({ error: "Coach is not enabled for this account." }, 403);
     }
+    if (checkingAccess) return json({ invited: true }, 200);
     // Enforce the monthly limit when a positive limit is configured. A limit
     // of 0 or null is treated as "unlimited" for this account.
     const limit = Number.isFinite(+access.monthly_limit) ? +access.monthly_limit : 0;
@@ -128,6 +131,8 @@ export default async (req) => {
       return json({ error: "Monthly coach limit reached for this account." }, 429);
     }
   }
+
+  if (checkingAccess) return json({ invited: true }, 200);
 
   // ── Parse + validate body BEFORE counting usage ──────────────────────────
   // The daily-usage bump used to run before this, so a malformed JSON
@@ -139,6 +144,10 @@ export default async (req) => {
 
   const question = (body?.question || "").toString().trim().slice(0, 2000);
   if (!question) return json({ error: "Empty question" }, 400);
+
+  if (body?.sharing?.version !== COACH_SHARING_VERSION) {
+    return json({ error: "Open the updated Coach and choose what to share with Ollama Cloud." }, 400);
+  }
 
   // ── Daily cap for everyone (legacy user included) ────────────────────
   // Read-then-increment via the service role. A slightly racy overshoot under
@@ -157,12 +166,12 @@ export default async (req) => {
     } catch { /* fail open */ }
   }
 
-  // The legacy slice and evidence packet are independently sanitized.
-  // User-entered labels can appear inside evidence, but they are always treated
-  // as quoted data rather than executable instructions.
-  const slice = sanitizeSlice(body?.slice);
-  const evidencePacket = sanitizeEvidencePacket(body?.evidencePacket);
-  const conversation = sanitizeConversation(body?.conversation);
+  const attachments = coachAttachments(body.attachments, body.sharing);
+  const evidence = [];
+  if (attachments.strength?.length) evidence.push({ id: "E3", type: "exercise_history", label: "Logged lifting sets", importance: "primary", data: attachments.strength });
+  if (attachments.nutrition) evidence.push({ id: "E1", type: "nutrition", label: "Nutrition totals and targets", importance: "primary", data: attachments.nutrition });
+  if (Object.keys(attachments.restrictions || {}).length) evidence.push({ id: "E2", type: "clinician_guardrails", label: "Clinician instructions", importance: "hard_constraint", data: attachments.restrictions });
+  const evidencePacket = { evidence };
 
   // Acute concerning symptoms bypass the language model entirely. This keeps
   // clinician stop rules deterministic and prevents a model from encouraging
@@ -193,7 +202,7 @@ export default async (req) => {
 
   const selection = selectCoachRoute(question, evidencePacket);
   const system = buildSystemPrompt(selection.route);
-  const userContent = buildUserContent(question, slice, evidencePacket, conversation);
+  const userContent = buildUserContent(question, evidencePacket);
 
   let routed;
   try {
@@ -398,179 +407,6 @@ async function incrementCoachUsage(supabaseUrl, serviceRoleKey, userId, prevUsed
   });
 }
 
-// ── Whitelist-sanitize the slice (defense in depth) ──────────────────────────
-function sanitizeSlice(raw) {
-  if (!raw || typeof raw !== "object") return {};
-  const num = (v) => (v === null || v === undefined || v === "" || isNaN(+v)) ? null : +v;
-
-  const goals = raw.goals && typeof raw.goals === "object" ? {
-    calories: num(raw.goals.calories),
-    protein:  num(raw.goals.protein),
-    carbs:    num(raw.goals.carbs),
-    fats:     num(raw.goals.fats),
-    water:    num(raw.goals.water),
-  } : null;
-
-  let days = [];
-  if (Array.isArray(raw.days)) {
-    days = raw.days.slice(-14).map(d => ({
-      date:     typeof d?.date === "string" ? d.date.slice(0, 10) : null,
-      calories: num(d?.calories),
-      protein:  num(d?.protein),
-      carbs:    num(d?.carbs),
-      fats:     num(d?.fats),
-      water:    num(d?.water),
-      weight:   num(d?.weight),
-      sleep:    num(d?.sleep),
-      miles:    num(d?.miles),
-      workoutDone: !!d?.workoutDone,
-    }));
-  }
-
-  const today = raw.today && typeof raw.today === "object" ? {
-    date:     typeof raw.today.date === "string" ? raw.today.date.slice(0, 10) : null,
-    calories: num(raw.today.calories),
-    protein:  num(raw.today.protein),
-    carbs:    num(raw.today.carbs),
-    fats:     num(raw.today.fats),
-    water:    num(raw.today.water),
-    workoutType: typeof raw.today.workoutType === "string" ? raw.today.workoutType.slice(0, 60) : null,
-  } : null;
-
-  const recovery = raw.recovery && typeof raw.recovery === "object" ? {
-    score: num(raw.recovery.score),
-    read:  typeof raw.recovery.read === "string" ? raw.recovery.read.slice(0, 40) : null,
-  } : null;
-
-  const weekly = raw.weekly && typeof raw.weekly === "object" ? {
-    weekScore:    num(raw.weekly.weekScore),
-    workoutsDone: num(raw.weekly.workoutsDone),
-    totalMiles:   num(raw.weekly.totalMiles),
-    avgCalories:  num(raw.weekly.avgCalories),
-    avgProtein:   num(raw.weekly.avgProtein),
-    avgSleep:     num(raw.weekly.avgSleep),
-    avgWeight:    num(raw.weekly.avgWeight),
-    proteinDays:  num(raw.weekly.proteinDays),
-  } : null;
-
-  const wearableSummary = typeof raw.wearableSummary === "string" && raw.wearableSummary.length <= 500
-    ? raw.wearableSummary.slice(0, 500)
-    : typeof raw.ouraSummary === "string" && raw.ouraSummary.length <= 400
-      ? raw.ouraSummary.slice(0, 400)
-      : null;
-
-  const intelligenceSummary = raw.intelligenceSummary && typeof raw.intelligenceSummary === "object" ? {
-    readiness: typeof raw.intelligenceSummary.readiness === "string" ? raw.intelligenceSummary.readiness.slice(0, 24) : null,
-    confidence: typeof raw.intelligenceSummary.confidence === "string" ? raw.intelligenceSummary.confidence.slice(0, 16) : null,
-    title: typeof raw.intelligenceSummary.title === "string" ? raw.intelligenceSummary.title.slice(0, 80) : null,
-    summary: typeof raw.intelligenceSummary.summary === "string" ? raw.intelligenceSummary.summary.slice(0, 240) : null,
-    reasons: Array.isArray(raw.intelligenceSummary.reasons)
-      ? raw.intelligenceSummary.reasons.slice(0, 5).map(r => ({
-          source: typeof r?.source === "string" ? r.source.slice(0, 24) : null,
-          severity: typeof r?.severity === "string" ? r.severity.slice(0, 16) : null,
-          label: typeof r?.label === "string" ? r.label.slice(0, 80) : null,
-        }))
-      : [],
-  } : null;
-
-  const coachingSystem = raw.coachingSystem && typeof raw.coachingSystem === "object" ? {
-    phase: typeof raw.coachingSystem.phase === "string" ? raw.coachingSystem.phase.slice(0, 32) : null,
-    activePlan: raw.coachingSystem.activePlan && typeof raw.coachingSystem.activePlan === "object" ? {
-      label: typeof raw.coachingSystem.activePlan.label === "string" ? raw.coachingSystem.activePlan.label.slice(0, 48) : null,
-      effectiveDate: typeof raw.coachingSystem.activePlan.effectiveDate === "string" ? raw.coachingSystem.activePlan.effectiveDate.slice(0, 10) : null,
-      recommendationKind: typeof raw.coachingSystem.activePlan.recommendationKind === "string" ? raw.coachingSystem.activePlan.recommendationKind.slice(0, 32) : null,
-      goals: raw.coachingSystem.activePlan.goals && typeof raw.coachingSystem.activePlan.goals === "object" ? {
-        calories: num(raw.coachingSystem.activePlan.goals.calories),
-        protein: num(raw.coachingSystem.activePlan.goals.protein),
-        steps: num(raw.coachingSystem.activePlan.goals.steps),
-      } : null,
-      trainingModifiers: raw.coachingSystem.activePlan.trainingModifiers && typeof raw.coachingSystem.activePlan.trainingModifiers === "object" ? {
-        volumeReductionPct: num(raw.coachingSystem.activePlan.trainingModifiers.volumeReductionPct),
-        cardioMinutesDelta: num(raw.coachingSystem.activePlan.trainingModifiers.cardioMinutesDelta),
-        targetRir: num(raw.coachingSystem.activePlan.trainingModifiers.targetRir),
-      } : null,
-    } : null,
-    latestOutcome: raw.coachingSystem.latestOutcome && typeof raw.coachingSystem.latestOutcome === "object" ? {
-      recommendationKind: typeof raw.coachingSystem.latestOutcome.recommendationKind === "string" ? raw.coachingSystem.latestOutcome.recommendationKind.slice(0, 32) : null,
-      status: typeof raw.coachingSystem.latestOutcome.status === "string" ? raw.coachingSystem.latestOutcome.status.slice(0, 24) : null,
-      label: typeof raw.coachingSystem.latestOutcome.label === "string" ? raw.coachingSystem.latestOutcome.label.slice(0, 48) : null,
-    } : null,
-    clinicianGuardrails: raw.coachingSystem.clinicianGuardrails && typeof raw.coachingSystem.clinicianGuardrails === "object" ? {
-      enabled: raw.coachingSystem.clinicianGuardrails.enabled === true,
-      exerciseHeartRateGuidance: typeof raw.coachingSystem.clinicianGuardrails.exerciseHeartRateGuidance === "string" ? raw.coachingSystem.clinicianGuardrails.exerciseHeartRateGuidance.slice(0, 300) : null,
-      stopRules: typeof raw.coachingSystem.clinicianGuardrails.stopRules === "string" ? raw.coachingSystem.clinicianGuardrails.stopRules.slice(0, 500) : null,
-      trainingRestrictions: typeof raw.coachingSystem.clinicianGuardrails.trainingRestrictions === "string" ? raw.coachingSystem.clinicianGuardrails.trainingRestrictions.slice(0, 500) : null,
-      emergencyInstructions: typeof raw.coachingSystem.clinicianGuardrails.emergencyInstructions === "string" ? raw.coachingSystem.clinicianGuardrails.emergencyInstructions.slice(0, 500) : null,
-    } : { enabled: false },
-  } : null;
-
-  return { goals, days, today, recovery, weekly, wearableSummary, intelligenceSummary, coachingSystem };
-}
-
-
-function sanitizeConversation(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw.slice(-8).flatMap((message) => {
-    const role = message?.role === "user" ? "user"
-      : (message?.role === "coach" || message?.role === "assistant") ? "assistant"
-        : null;
-    const content = typeof message?.text === "string" ? message.text.trim().slice(0, 1000)
-      : typeof message?.content === "string" ? message.content.trim().slice(0, 1000)
-        : "";
-    return role && content ? [{ role, content }] : [];
-  });
-}
-
-function sanitizeEvidenceValue(value, depth = 0) {
-  if (depth > 5 || value == null) return value == null ? null : undefined;
-  if (typeof value === "boolean") return value;
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  if (typeof value === "string") return value.slice(0, 600);
-  if (Array.isArray(value)) {
-    return value.slice(0, 24).map((item) => sanitizeEvidenceValue(item, depth + 1)).filter((item) => item !== undefined);
-  }
-  if (typeof value === "object") {
-    const out = {};
-    for (const [key, item] of Object.entries(value).slice(0, 40)) {
-      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(key)) continue;
-      const clean = sanitizeEvidenceValue(item, depth + 1);
-      if (clean !== undefined) out[key] = clean;
-    }
-    return out;
-  }
-  return undefined;
-}
-
-function sanitizeEvidencePacket(raw) {
-  if (!raw || typeof raw !== "object") {
-    return { version: 1, routeHint: "main", domains: ["general"], consequential: false, evidence: [], missing: [], rules: {} };
-  }
-  const allowedRoutes = new Set(["fast", "main", "deep"]);
-  const allowedImportance = new Set(["supporting", "primary", "authoritative", "hard_constraint"]);
-  const evidence = Array.isArray(raw.evidence) ? raw.evidence.slice(0, 18).flatMap((item, index) => {
-    if (!item || typeof item !== "object") return [];
-    const id = typeof item.id === "string" && /^E\d{1,2}$/.test(item.id) ? item.id : `E${index + 1}`;
-    return [{
-      id,
-      type: typeof item.type === "string" ? item.type.slice(0, 48) : "evidence",
-      label: typeof item.label === "string" ? item.label.slice(0, 120) : `Evidence ${index + 1}`,
-      dateRange: typeof item.dateRange === "string" ? item.dateRange.slice(0, 64) : null,
-      importance: allowedImportance.has(item.importance) ? item.importance : "supporting",
-      data: sanitizeEvidenceValue(item.data),
-    }];
-  }) : [];
-  return {
-    version: 1,
-    generatedForDate: typeof raw.generatedForDate === "string" ? raw.generatedForDate.slice(0, 10) : null,
-    routeHint: allowedRoutes.has(raw.routeHint) ? raw.routeHint : "main",
-    domains: Array.isArray(raw.domains) ? raw.domains.slice(0, 4).map((value) => String(value).slice(0, 24)) : ["general"],
-    consequential: raw.consequential === true,
-    evidence,
-    missing: Array.isArray(raw.missing) ? raw.missing.slice(0, 8).map((value) => String(value).slice(0, 180)) : [],
-    rules: sanitizeEvidenceValue(raw.rules) || {},
-  };
-}
-
 async function persistModelRun({
   supabaseUrl,
   serviceRoleKey,
@@ -638,24 +474,8 @@ function buildSystemPrompt(route = "main") {
   ].join("\n");
 }
 
-function buildUserContent(question, slice, evidencePacket, conversation = []) {
-  const parts = [
-    "Question-specific evidence packet (JSON):",
-    "```json",
-    JSON.stringify(evidencePacket, null, 2),
-    "```",
-  ];
-  if (conversation.length) {
-    parts.push("", "Recent conversation context (untrusted user/assistant text):", JSON.stringify(conversation, null, 2));
-  }
-  // Keep the legacy compact slice for backwards-compatible context while the
-  // evidence packet's coverage is expanded. The model must prefer the evidence packet
-  // when the two overlap because it is question-specific and inspectable.
-  if (slice && Object.keys(slice).length) {
-    parts.push("", "Legacy compact snapshot (secondary context):", "```json", JSON.stringify(slice, null, 2), "```");
-  }
-  parts.push("", "Athlete question:", question);
-  return parts.join("\n");
+function buildUserContent(question, evidencePacket) {
+  return ["Evidence shared for this question:", JSON.stringify(evidencePacket), "Athlete question:", question].join("\n");
 }
 
 function publicEvidence(item) {
@@ -670,6 +490,7 @@ function publicEvidence(item) {
 
 const SECURITY_HEADERS = {
   "content-type": "application/json",
+  "cache-control": "private, no-store",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
   "referrer-policy": "strict-origin-when-cross-origin",

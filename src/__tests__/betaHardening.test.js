@@ -193,7 +193,7 @@ describe("V2.7 coach.js — live access gate behaviour (mocked fetch)", () => {
     return new Request("https://example.test/api/coach", {
       method: "POST",
       headers: { authorization: "Bearer user-jwt", "content-type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ sharing: { version: "ollama-question-v1" }, ...body }),
     });
   }
 

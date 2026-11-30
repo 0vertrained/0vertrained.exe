@@ -152,7 +152,7 @@ export function ProfileScreen({ owner, view = "home", onView, username = null, d
           <li><LinkRow label="Settings" sub="Targets, supplements, diet, training cues, theme, account" onClick={() => onSettings?.()} /></li>
           <li><LinkRow label="Integrations" sub="Oura, Whoop and Strava" onClick={() => onSettings?.("integrations")} /></li>
           <li><LinkRow label="Your data" sub="Export a backup or stats, or import" onClick={() => onView?.("data")} /></li>
-          <li><LinkRow label="Help and about" sub="Version, support and beta feedback" onClick={() => onSettings?.("about")} /></li>
+          <li><LinkRow label="Help and about" sub="Version, support and feedback" onClick={() => onSettings?.("about")} /></li>
         </ul>
         <p className="t-s c2">Your training plan is in Train.</p>
         {typeof onLogout === "function" && (

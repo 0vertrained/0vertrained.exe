@@ -14,7 +14,7 @@ import { PublicFooter } from "./landing/PublicFooter";
 const VIEWS = { "#signin": "signin", "#signup": "signup", "#reset": "reset" };
 const USERNAME_RULE = "Letters, numbers, dots, dashes and underscores.";
 const PASSWORD_RULE = "8 to 72 characters, with at least one number or symbol.";
-const PLACE_MAILTO = buildSupportMailto({ subject: "0VERTRAINED beta place" });
+const PLACE_MAILTO = buildSupportMailto({ subject: "0VERTRAINED account availability" });
 
 function viewFromHash() {
   if (typeof window === "undefined") return "home";
@@ -148,7 +148,7 @@ function SignIn({ username, setUsername, notice, signupOpen, paused = false, onA
           <LinkRow href="#reset" title="Forgot your password?" sub="Reset it with your recovery phrase" />
           {signupOpen
             ? <LinkRow href="#signup" title="New here?" sub="Create an account. No email needed." />
-            : <LinkRow href={PLACE_MAILTO} title="New here?" sub={paused ? "Sign-ups are paused. Email us to ask for a place." : "The beta is full for now. Email us to ask for a place."} />}
+            : <LinkRow href={PLACE_MAILTO} title="New here?" sub={paused ? "Sign-ups are paused. Email us to ask for a place." : "Registration is full for now. Email us to ask for a place."} />}
           <LinkRow href="#/demo" title="Just looking?" sub="Try the demo. No account needed." />
         </ul>
       </main>
@@ -163,7 +163,7 @@ function SignupClosed({ paused }) {
       <TopBar title="Create an account" back="Sign in" onBack={() => go("#signin")} />
       <main className="main" style={{ gap: 16, paddingTop: 12 }}>
         <section className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2 className="t-title">{paused ? "Sign-ups are paused" : "The beta is full for now"}</h2>
+          <h2 className="t-title">{paused ? "Sign-ups are paused" : "Registration is full for now"}</h2>
           <p className="t-b c2">You can try the demo now, or email us to ask for a place.</p>
           <a className="btn btn-p btn-b" href="#/demo">Try the demo</a>
           <a className="btn btn-s btn-b" href={PLACE_MAILTO}>Email us</a>
@@ -241,6 +241,7 @@ function SignUp({ username, setUsername, onAuthed, capacity, retryCapacity, onUn
             <p className="t-b c2">No email needed. Next, you save a recovery phrase.</p>
           </div>
           <form id="signup-account" noValidate onSubmit={toPhrase} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <p className="t-s c2">By creating an account you confirm you are at least 16 and agree to the <a href="/legal/terms-of-service.html">terms of service</a>. See how we handle your information in the <a href="/legal/privacy-policy.html">privacy policy</a>.</p>
             <TextField id="signup-username" label="Username" hint={USERNAME_RULE} autoComplete="username" value={username} onChange={setUsername} error={errors.username} />
             <PasswordField id="signup-password" label="Password" hint={PASSWORD_RULE} autoComplete="new-password" value={password} onChange={setPassword} error={errors.password} />
           </form>

@@ -150,20 +150,20 @@ function FirstWeekCard({ settings, entries, program, ouraConnected, setTab, onLo
 
       <div style={{ borderTop: "1px solid var(--line)", paddingTop: 4, display: "flex", flexDirection: "column", gap: 8 }}>
         {!feedbackOpen ? (
-          <button type="button" className="btn btn-g btn-sm" onClick={() => setFeedbackOpen(true)} style={{ alignSelf: "flex-start", paddingLeft: 0 }}>Write a beta feedback note</button>
+          <button type="button" className="btn btn-g btn-sm" onClick={() => setFeedbackOpen(true)} style={{ alignSelf: "flex-start", paddingLeft: 0 }}>Write an app feedback note</button>
         ) : (
           <>
             <label className="field" style={{ paddingTop: 6 }}>
-              <span className="lbl">Beta feedback note</span>
+              <span className="lbl">App feedback note</span>
               <span className="hint">Copies a plain-text note: app version, tab, logged days, setup goal and mode, browser. No personal logs or account details.</span>
               <textarea className="input area" value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="What worked, what was confusing, what you’d change" />
             </label>
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" className="btn btn-s btn-sm" onClick={copyFeedback}>Copy beta feedback note</button>
+              <button type="button" className="btn btn-s btn-sm" onClick={copyFeedback}>Copy app feedback note</button>
               <button type="button" className="btn btn-g btn-sm" onClick={() => { setFeedbackOpen(false); setFallbackText(null); }}>Close</button>
             </div>
             {fallbackText && (
-              <textarea className="input area n" readOnly aria-label="Beta feedback note to copy" value={fallbackText} onFocus={(e) => e.target.select()} rows={6} />
+              <textarea className="input area n" readOnly aria-label="App feedback note to copy" value={fallbackText} onFocus={(e) => e.target.select()} rows={6} />
             )}
           </>
         )}

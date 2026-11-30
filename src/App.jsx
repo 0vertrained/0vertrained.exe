@@ -47,7 +47,7 @@ import { scoreForRecoveryDay } from "./recovery/verdictResolver";
 import { readWearableSnapshot } from "./wearableSnapshotCache";
 import { editionWindow } from "./editionWindow";
 import { perfStart, perfMark } from "./perf";
-import { isCoachEnabled } from "./coachEnabled";
+import { useCoachInvitation } from "./coachEnabled";
 import { DEMO_USER, DEMO_SETTINGS, buildDemoEntries, buildDemoOuraData, getDemoWhoopData, isDemoMode } from "./demoData";
 import { Header } from "./AppHeader";
 import { BottomNav, QuickActionSheet, QUICK_ACTIONS, COACH_ACTION, TABS_ORDER } from "./AppBottomNav";
@@ -108,6 +108,7 @@ function AppInner({ onThemeChange }) {
   // A screen one level down names itself and its Back here (see ui/shell).
   const screenBar = useShellBar();
   const [user, setUser]           = useState(undefined);
+  const coachEnabled = useCoachInvitation(demoMode ? null : user?.id);
   const [tab, setTab]             = useState("Today");
   const [appUpdateReady, setAppUpdateReady] = useState(false);
   const tabScrollPositions = useRef({ Today: 0 });
@@ -1313,7 +1314,7 @@ function AppInner({ onThemeChange }) {
   const handleLogout = async () => { if (!demoMode) { const id = user?.id || hasLoadedRef.current; await logOut(); void setWhoopBluetoothOwner(null); clearCache(id); clearRecoveryDashboardCache(id); clearAlertHistory(id); } setUser(demoMode ? DEMO_USER : null); hasLoadedRef.current = null; };
   const firstWeek = loaded && isFirstWeekUser(settings, data);
   const appLoadState = resolveLoadState({ loaded, refreshing });
-  const coachEnabled = isCoachEnabled(user?.id);
+
 
   const isPastDay = Boolean(logDate) && logDate !== getTodayKey();
   const shortDay = (d) => d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
@@ -1484,11 +1485,8 @@ function AppInner({ onThemeChange }) {
       {restorePreview?.owner === accountOwner && restorePreview?.current() && <RestorePreview backup={restorePreview.backup}
         busy={importing?.owner === accountOwner} onConfirm={confirmRestore} onClose={() => !restoreLock.current && setRestorePreview(null)} />}
       {importOpen && importOpen === accountOwner && <ImportModal busy={importing?.owner === accountOwner} onImport={importFromText} onClose={() => setImportOpen(false)} />}
-      {/* Coach stays always-mounted (it manages its own open/close animation and
-          in-flight request state); lazy just moves its code out of the entry
-          chunk. coachEnabled gates whether it can ever open, so skip the chunk
-          fetch entirely for accounts that will never see it. */}
-      {coachEnabled && <Suspense fallback={null}><Coach data={data} settings={settings} program={liveProgram} todayKey={todayKey} todayName={todayName} userId={user?.id} open={coachOpen} onClose={() => setCoachOpen(false)} /></Suspense>}
+      {/* Remounting the chat resets permission and attachment selections. */}
+      {coachEnabled && coachOpen && <Suspense fallback={null}><Coach key={user?.id} data={data} settings={settings} todayKey={todayKey} userId={user?.id} open={coachOpen} onClose={() => setCoachOpen(false)} /></Suspense>}
     </div>
   );
 }

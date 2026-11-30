@@ -13,7 +13,7 @@ const FEATURES = [
   ["Train", "Build your lifting week around your race plan, from a 5K to a half marathon."],
   ["Fuel", "Track protein and calories, then find a meal that fits what you have left."],
   ["Progress", "Follow your strength, running and body trends over weeks and months."],
-  ["Coach", "Ask an AI coach about your own training. Access is by invitation during the beta."],
+  ["Coach", "Ask an AI coach about your own training. Access is by invitation."],
 ];
 
 const SOURCES = [
@@ -23,10 +23,10 @@ const SOURCES = [
 ];
 
 const AVAILABILITY = {
-  checking: "Checking beta availability…",
-  paused: "Beta signup is paused.",
-  closed: "The beta is full.",
-  unavailable: "Couldn’t check beta availability.",
+  checking: "Checking signup availability…",
+  paused: "Signup is paused.",
+  closed: "Registration is full.",
+  unavailable: "Couldn’t check signup availability.",
 };
 
 function EntryLinks({ capacity, onRetryCapacity }) {
@@ -34,7 +34,7 @@ function EntryLinks({ capacity, onRetryCapacity }) {
     <div className="ld-entry">
       <div className="ld-actions">
         <a className="btn btn-p ld-demo-link" href="#/demo">Try the demo <span aria-hidden="true">→</span></a>
-        {capacity === "open" && <a className="btn btn-s ld-signup-link" href="#signup">Join the beta</a>}
+        {capacity === "open" && <a className="btn btn-s ld-signup-link" href="#signup">Create an account</a>}
         {capacity === "unavailable" && onRetryCapacity && (
           <button type="button" className="ld-retry" onClick={onRetryCapacity}>Retry availability check</button>
         )}

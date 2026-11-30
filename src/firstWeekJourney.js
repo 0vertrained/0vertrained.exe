@@ -3,7 +3,7 @@
 //
 // Deterministic, side-effect-free helpers that shape a stronger first-week
 // experience for new beta users: a setup checklist, new-account empty states,
-// conservative baseline-building coach copy, and a privacy-safe beta feedback
+// conservative baseline-building coach copy, and a privacy-safe app feedback
 // note. The App.jsx UI reads these; nothing here writes, fetches, or reaches for
 // a clock (callers inject `now`), so every branch is unit-testable.
 //
@@ -11,7 +11,7 @@
 //   - No writes, no network, no localStorage, no scoring-algorithm changes.
 //   - Only reshape values the app already has. Manual recovery is FIRST-CLASS —
 //     never treated as "incomplete" or as an error.
-//   - The beta feedback note NEVER includes entries, biometric/video payloads,
+//   - The app feedback note NEVER includes entries, biometric/video payloads,
 //     tokens, usernames, or other account identifiers — only whitelisted,
 //     non-identifying setup metadata plus what the user typed themselves.
 
@@ -19,7 +19,7 @@ import { hasActualWorkout } from "./workoutActivation";
 import { ONBOARDING_GOALS, ONBOARDING_DATA_MODES } from "./onboardingSetup";
 import { summarizeProgramForHub } from "./moreHub";
 
-// Public version label surfaced in UI copy and the beta feedback note.
+// Public version label surfaced in UI copy and the app feedback note.
 export const APP_VERSION_LABEL = "V2.8";
 
 // A "first week" is seven logged days; Progress becomes reviewable at three.
@@ -399,7 +399,7 @@ export function buildFirstWeekCoachCopy({ loggedDays = 0, setupGoal, dataMode } 
   };
 }
 
-// Beta feedback note
+// App feedback note
 // Builds a plain-text report the user can copy/share. It contains ONLY
 // whitelisted, non-identifying setup metadata plus what the user typed. It must
 // never include entries, biometric/video payloads, tokens, usernames, or any
@@ -422,7 +422,7 @@ export function buildBetaFeedbackText({ tab, settings, loggedDays, userAgent, no
   const ver = nonEmptyString(version) ? version.trim().slice(0, 16) : APP_VERSION_LABEL;
 
   const lines = [
-    `0vertrained beta feedback — ${ver}`,
+    `0vertrained app feedback — ${ver}`,
     "----------------------------------------",
     `App version: ${ver}`,
     `Current tab: ${currentTab}`,
