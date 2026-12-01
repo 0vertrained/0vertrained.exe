@@ -97,7 +97,9 @@ export function buildTrainWeek({ program, entries, todayKey }) {
 export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onSaveClimbAttempt, onSaveRehearsalAttempt, program, liveProgram, entries, settings, onSaveProgram, onApplyGeneratedProgram, onStartToday, onOpenDay, initialView = null, homeRequest = 0 }) {
   // "home", or one of its screens: program, edit, build, race, block, history.
   const [historyRun, setHistoryRun] = useState(initialHealthRun || null);
-  const [view, setView] = useState(initialView === "climb" ? "climb" : initialView === "block" ? "block" : "home");
+  // Today and Progress can open Train on Race the Climb, the block, or an
+  // open race rehearsal.
+  const [view, setView] = useState(["climb", "block", "rehearsal"].includes(initialView) ? initialView : "home");
   const [editDay, setEditDay] = useState(null);
   const [selectedDay, setSelectedDay] = useState(null);
   const [moveOpen, setMoveOpen] = useState(false);

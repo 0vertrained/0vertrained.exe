@@ -1,5 +1,9 @@
-import { validCourseId, checkpointKinds } from "./course";
+import { buildCourse, validCourseDate, validCourseId, checkpointKinds } from "./course";
 import { readZoneReplay } from "../watch/zoneReplay";
+
+// A phone rehearsal stays on this device, running or waiting to be saved or
+// discarded, under one key per athlete.
+export const openRehearsalKey = owner => "0vt.rehearsal.current.v1." + owner;
 
 const name = value => typeof value === "string" && value.trim().length > 0 && value.length <= 120;
 const nonnegative = value => Number.isFinite(value) && value >= 0;
@@ -36,4 +40,19 @@ export function rehearsalAttempt(raw) {
   const zoneReplay = readZoneReplay(raw.zoneReplay, Math.ceil((end - start) / 1000));
   return { id: raw.id, courseId: raw.courseId, name: raw.name, startedAt: raw.startedAt, endedAt: raw.endedAt, distanceMeters: raw.distanceMeters, marks,
     ...(zoneReplay && { zoneReplay }) };
+}
+
+// The athlete's open phone rehearsal on this device, or null. Only a copy
+// that still matches its course snapshot counts, so Today offers to resume
+// exactly what the rehearsal screen will open.
+export function readOpenRehearsal(owner) {
+  if (!owner) return null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(openRehearsalKey(owner)));
+    if (!saved?.attempt || !validCourseDate(saved.dateKey)) return null;
+    const snapshot = buildCourse(saved.course);
+    const checked = rehearsalAttempt({ ...saved.attempt, endedAt: saved.attempt.endedAt || new Date().toISOString() });
+    if (!checked || checked.courseId !== snapshot.id || checked.marks.some((mark, i) => mark.checkpointId !== snapshot.checkpoints[i]?.id)) return null;
+    return { course: snapshot, dateKey: saved.dateKey, attempt: { ...checked, endedAt: saved.attempt.endedAt ?? null } };
+  } catch { return null; }
 }

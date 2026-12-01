@@ -6,7 +6,7 @@ import { formatWeight, toDisplayWeight, toStoredWeight, weightField, weightText,
 // screen (FirstWeekCard, CardioFields, QuickEdit, DailyLog, CardioNotes,
 // ExerciseLogger) live below it.
 import { entryFieldPath } from "./entryPath";
-import { useState, useEffect, useRef, memo, lazy, Suspense } from "react";
+import { useState, useEffect, useMemo, useRef, memo, lazy, Suspense } from "react";
 import { useMediaQuery, BROADSHEET_QUERY } from "./ui/useMediaQuery";
 import { buildWhoopSummary } from "./whoop";
 import { perfStart, perfMark } from "./perf";
@@ -64,6 +64,7 @@ import { normalizeRace, personalBests, raceBestKey, raceLabel, raceMiles, racePa
 import { formatDuration, formatPace, parseRunTime } from "./runPaces";
 import { isRunPlanSpec } from "./runPlanGenerator";
 import { datedSessionEdits, movedFrom } from "./weekMoves";
+import { readOpenRehearsal } from "./rehearsal/attempts";
 
 // SessionMode is lazy — it only loads when a session actually starts,
 // keeping it out of the initial bundle.
@@ -242,7 +243,13 @@ function useActiveClimb(owner, enabled) {
   return owner && enabled ? climb : null;
 }
 
-export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb, onLogWorkout, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, storageRisk = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
+// A phone race rehearsal still open on this device, running or waiting to be
+// saved, so Today can offer to resume it.
+function useOpenRehearsal(owner, enabled) {
+  return useMemo(() => (owner && enabled ? readOpenRehearsal(owner) : null), [owner, enabled]);
+}
+
+export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb, onOpenRehearsal, onLogWorkout, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, storageRisk = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
   // Broadsheet: below 1440px every wrapper is display:contents and
   // this component lays out as before.
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
@@ -260,6 +267,7 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
   const todayKey  = logDate || realToday;
   const isLoggingPast = logDate && logDate !== realToday;
   const activeClimb = useActiveClimb(owner, Boolean(onOpenClimb));
+  const openRehearsal = useOpenRehearsal(owner, Boolean(onOpenRehearsal));
   // Load grouped Oura + Whoop data for the aggregation model. Only
   // fetches when both wearables are connected; otherwise the aggregated
   // context is null and the decision engine runs its existing Oura-only path.
@@ -802,6 +810,7 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
         {!isLoggingPast && onOpenClimb && (activeClimb
           ? <LinkRow label="Resume climb" sub={activeClimb.name || "Race the Climb"} onClick={onOpenClimb} />
           : baseProgram?.__climbs?.[todayKey] && <LinkRow label="Race the Climb" sub={baseProgram.__climbs[todayKey].name} onClick={onOpenClimb} />)}
+        {!isLoggingPast && onOpenRehearsal && openRehearsal && <LinkRow label="Resume rehearsal" sub={openRehearsal.attempt.name} onClick={onOpenRehearsal} />}
         <RaceWeekLine program={activeProgram} dateKey={todayKey} />
         {movedFrom(baseProgram || activeProgram, todayKey) && <p className="t-s c2">Moved here from {movedFrom(baseProgram || activeProgram, todayKey)} this week.</p>}
 
