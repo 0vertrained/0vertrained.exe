@@ -346,25 +346,27 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from oldState: HKWorkoutSessionState, date: Date) {
-        if toState == .paused || (oldState == .paused && toState == .running) {
-            DispatchQueue.main.async {
-                guard self.session === workoutSession else { return }
+        // HealthKit calls this on its own queue. session and builder belong
+        // to the main queue, where clear() resets them.
+        DispatchQueue.main.async {
+            guard self.session === workoutSession else { return }
+            if toState == .paused || (oldState == .paused && toState == .running) {
                 self.acceptZonesSince = max(date, self.acceptZonesSince)
                 self.zoneCoach = WorkoutZoneCoach()
                 self.liveZone = nil
                 self.persist()
             }
-        }
-        guard workoutSession === session, toState == .ended, let builder else { return }
-        builder.endCollection(withEnd: date) { _, error in
-            guard error == nil else { DispatchQueue.main.async { if self.session === workoutSession { self.clear(error) } }; return }
-            builder.finishWorkout { _, error in
-                DispatchQueue.main.async {
-                    guard self.session === workoutSession else { return }
-                    if error == nil, let record = self.record, record.spec.sessionId?.hasPrefix("rehearsal:") != true {
-                        SessionStore.shared.finishedActionCardio(record.spec, owner: record.owner)
+            guard toState == .ended, let builder = self.builder else { return }
+            builder.endCollection(withEnd: date) { _, error in
+                guard error == nil else { DispatchQueue.main.async { if self.session === workoutSession { self.clear(error) } }; return }
+                builder.finishWorkout { _, error in
+                    DispatchQueue.main.async {
+                        guard self.session === workoutSession else { return }
+                        if error == nil, let record = self.record, record.spec.sessionId?.hasPrefix("rehearsal:") != true {
+                            SessionStore.shared.finishedActionCardio(record.spec, owner: record.owner)
+                        }
+                        self.clear(error)
                     }
-                    self.clear(error)
                 }
             }
         }

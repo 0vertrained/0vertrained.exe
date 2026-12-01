@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { apiUses, findProblems, loadTargets, nativeTargets, parsePlist } from "../../scripts/check-privacy-manifests.mjs";
+import { apiUses, findProblems, loadTargets, nativeTargets, parsePlist, stripComments } from "../../scripts/check-privacy-manifests.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const script = join(root, "scripts/check-privacy-manifests.mjs");
@@ -155,5 +155,71 @@ describe("native permission and review declarations", () => {
     for (const name of readdirSync(ios("WatchApp")).filter(file => file.endsWith(".swift"))) {
       expect(readFileSync(ios("WatchApp/" + name), "utf8"), name).not.toMatch(/"[^"\n]*\bbeta\b[^"\n]*"/i);
     }
+  });
+});
+
+// No Swift toolchain runs these HealthKit and WatchConnectivity classes in
+// CI, so pin the order of the calls that keep their state and records safe.
+describe("native Health and Watch session handling", () => {
+  const swift = path => stripComments(readFileSync(ios(path), "utf8"));
+  // The text between the first "{" at or after `from` and its matching "}".
+  const block = (source, from) => {
+    const open = source.indexOf("{", from);
+    let depth = 0;
+    for (let at = open; at < source.length; at++) {
+      if (source[at] === "{") depth++;
+      else if (source[at] === "}" && --depth === 0) return source.slice(open + 1, at);
+    }
+    throw new Error("unbalanced braces after offset " + from);
+  };
+  const body = (source, signature) => {
+    const at = source.search(signature);
+    expect(at, String(signature)).toBeGreaterThan(-1);
+    return block(source, at);
+  };
+
+  it("asks Health about read types added since runs were turned on, before reading them", () => {
+    const runs = swift("App/RunsPlugin.swift");
+    expect(body(runs, /private func requestNewReadTypes\(\) async/)).toMatch(
+      /getRequestStatusForAuthorization\(toShare: \[\], read: types\)[\s\S]*guard status == \.shouldRequest else \{ return \}\s+try\? await health\.requestAuthorization\(toShare: \[\], read: types\)/);
+    for (const [method, read] of [["recentRuns", "self.health.execute(query)"], ["runDetail", "await self.workout(id)"],
+      ["cardioFitness", "await self.quantitySamples("]]) {
+      const code = body(runs, new RegExp(`@objc func ${method}\\(`));
+      const ask = code.indexOf("await self.requestNewReadTypes()");
+      expect(ask, method).toBeGreaterThan(-1);
+      expect(ask, method).toBeLessThan(code.indexOf(read));
+    }
+  });
+
+  it.each(["WatchApp/CardioWorkoutView.swift", "WatchApp/WorkoutManager.swift", "App/PhoneLiftMirror.swift"])(
+    "touches %s state only on the main queue in HealthKit callbacks", path => {
+      const source = swift(path);
+      const callbacks = [...source.matchAll(/func workout(Session|Builder\w*)\(/g)];
+      expect(callbacks.length).toBeGreaterThan(0);
+      for (const callback of callbacks) {
+        let outside = block(source, callback.index);
+        for (let hop = outside.indexOf("DispatchQueue.main.async"); hop > -1; hop = outside.indexOf("DispatchQueue.main.async")) {
+          const inner = block(outside, hop);
+          outside = outside.slice(0, hop) + outside.slice(outside.indexOf(inner, hop) + inner.length + 1);
+        }
+        expect(outside, callback[0]).not.toMatch(/\bself\b|\b(session|builder|record)\b/);
+      }
+    });
+
+  it("cancels older week transfers once a newer week is on its way to the Watch", () => {
+    const flush = body(swift("App/WatchLink.swift"), /private func flushPlan\(\)/);
+    const stale = flush.indexOf("let stale = session.outstandingFileTransfers.filter { $0.file.metadata?[\"week\"] as? Bool == true }");
+    expect(stale).toBeGreaterThan(-1);
+    expect(stale).toBeLessThan(flush.indexOf("session.transferFile(url, metadata: [\"week\": true])"));
+    expect(flush).toMatch(/try session\.updateApplicationContext\(context\)\s+unsentPlan = nil\s+for transfer in stale \{\s+transfer\.cancel\(\)\s+try\? FileManager\.default\.removeItem\(at: transfer\.file\.fileURL\)/);
+  });
+
+  it("queues a planned lift's finish before Health closes its workout", () => {
+    const finish = body(swift("WatchApp/WorkoutManager.swift"), /func finishPlannedLift\(\) -> Bool/);
+    expect(finish).toMatch(/guard phase == \.running else \{ return false \}/);
+    expect(finish).toMatch(/end \{ _ in \}\s+if let summary \{ store\.finish\(summary\) \}\s+return true/);
+    const end = body(swift("WatchApp/TodayView.swift"), /private func endWorkout\(\)/);
+    expect(end).toContain("if workout.finishPlannedLift() { store.endRest() }");
+    expect(end).not.toMatch(/workout\.end\s*\{/);
   });
 });

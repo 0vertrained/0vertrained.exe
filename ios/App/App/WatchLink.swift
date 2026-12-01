@@ -220,6 +220,9 @@ final class WatchLink: NSObject {
             unsentPlan = nil
             return
         }
+        // Weeks still waiting to transfer are older than this one. Cancel them
+        // once it is on its way, so they stop queueing behind it.
+        let stale = session.outstandingFileTransfers.filter { $0.file.metadata?["week"] as? Bool == true }
         do {
             var context: [String: Any] = ["journalVersion": 1]
             context["freeLiftQueue"] = queueData(owner: WatchInbox.owner(json))
@@ -232,6 +235,10 @@ final class WatchLink: NSObject {
             }
             try session.updateApplicationContext(context)
             unsentPlan = nil
+            for transfer in stale {
+                transfer.cancel()
+                try? FileManager.default.removeItem(at: transfer.file.fileURL)
+            }
         } catch {
             // Kept, and tried again when the watch's state changes or the
             // next plan comes.

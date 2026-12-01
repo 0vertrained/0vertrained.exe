@@ -112,7 +112,25 @@ public class RunsPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["runs": activities])
             }
         }
-        self.health.execute(query)
+        Task {
+            await self.requestNewReadTypes()
+            self.health.execute(query)
+        }
+    }
+
+    /// enable() asks only once, so types added to readTypes in a later
+    /// version would never be read. Ask again when Health says some haven't
+    /// been asked about: its sheet lists only those, and nothing shows once
+    /// every type has an answer.
+    private func requestNewReadTypes() async {
+        let types = Self.readTypes
+        let status: HKAuthorizationRequestStatus = await withCheckedContinuation { continuation in
+            health.getRequestStatusForAuthorization(toShare: [], read: types) { status, _ in
+                continuation.resume(returning: status)
+            }
+        }
+        guard status == .shouldRequest else { return }
+        try? await health.requestAuthorization(toShare: [], read: types)
     }
 
     /// Routes are an on-demand permission, separate from normal run syncing.
@@ -271,6 +289,7 @@ public class RunsPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         Task {
+            await self.requestNewReadTypes()
             guard let workout = await self.workout(id) else {
                 call.resolve([:])
                 return
@@ -319,6 +338,7 @@ public class RunsPlugin: CAPPlugin, CAPBridgedPlugin {
         let days = max(7, min(call.getInt("days") ?? 365, 730))
         let start = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
         Task {
+            await self.requestNewReadTypes()
             let unit = HKUnit(from: "ml/kg*min")
             let samples = await self.quantitySamples(.vo2Max, predicate: HKQuery.predicateForSamples(withStart: start, end: nil, options: .strictStartDate))
             var order: [String] = []
