@@ -108,6 +108,12 @@ self.addEventListener("fetch", (event) => {
       const cached = await caches.match(request);
       if (cached) return cached;
       const response = await fetch(request);
+      // A hashed file a deploy removed comes back as the app's HTML (the
+      // SPA fallback answers 200). Never keep that under a script's name;
+      // answer 404 so the page's chunk-error handling reloads it.
+      if (response.headers.get("content-type")?.includes("text/html")) {
+        return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+      }
       if (response.ok) {
         const cache = await caches.open(SHELL_CACHE);
         await cache.put(request, response.clone());
@@ -115,6 +121,13 @@ self.addEventListener("fetch", (event) => {
       return response;
     })());
   }
+});
+
+// The page asks which build this worker serves (src/pwa.js), so it offers a
+// reload only when it runs an older one.
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "ovt:build") return;
+  event.ports?.[0]?.postMessage({ build: SHELL_CACHE, assets: OFFLINE_ASSETS });
 });
 
 self.addEventListener("push", (event) => {
@@ -147,10 +160,15 @@ self.addEventListener("notificationclick", (event) => {
   } catch {
     target = "/";
   }
+  // An open window is told where to go (src/pwa.js passes it to the app,
+  // which reads ?tab=) and brought forward; otherwise a new one opens there.
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if ("focus" in client) return client.focus();
+        if ("focus" in client) {
+          client.postMessage({ type: "ovt:open", url: target });
+          return client.focus();
+        }
       }
       return self.clients.openWindow(target);
     }),

@@ -94,7 +94,7 @@ export function buildTrainWeek({ program, entries, todayKey }) {
   });
 }
 
-export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onSaveClimbAttempt, onSaveRehearsalAttempt, program, liveProgram, entries, settings, onSaveProgram, onApplyGeneratedProgram, onStartToday, onOpenDay, initialView = null }) {
+export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onSaveClimbAttempt, onSaveRehearsalAttempt, program, liveProgram, entries, settings, onSaveProgram, onApplyGeneratedProgram, onStartToday, onOpenDay, initialView = null, homeRequest = 0 }) {
   // "home", or one of its screens: program, edit, build, race, block, history.
   const [historyRun, setHistoryRun] = useState(initialHealthRun || null);
   const [view, setView] = useState(initialView === "climb" ? "climb" : initialView === "block" ? "block" : "home");
@@ -111,6 +111,20 @@ export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onS
     if (firstView.current) { firstView.current = false; return; }
     (document.scrollingElement || document.documentElement).scrollTop = 0;
   }, [view]);
+  // Tapping Train while it shows (homeRequest changes) comes back here,
+  // through the editor's check for unsaved changes.
+  const handledHome = useRef(homeRequest);
+  useEffect(() => {
+    if (homeRequest === handledHome.current) return undefined;
+    handledHome.current = homeRequest;
+    let live = true;
+    Promise.resolve(view === "edit" && leaveGuard.current ? leaveGuard.current() : true).then((leave) => {
+      if (!live || !leave) return;
+      setSelectedDay(null);
+      setView("home");
+    });
+    return () => { live = false; };
+  }, [homeRequest, view]);
   const todayKey = getTodayKey();
   const shown = liveProgram || program;
   const week = buildTrainWeek({ program: shown, entries, todayKey });

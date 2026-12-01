@@ -71,6 +71,8 @@ import { TodayTab } from "./TodayTab";
 import LiveLiftMirror from "./watch/LiveLiftMirror";
 import { useWatchBridge } from "./watch/useWatchBridge";
 import { useWatchRuns } from "./watch/useWatchRuns";
+import { APP_UPDATE_EVENT, OPEN_LINK_EVENT } from "./pwa";
+import { linkedTab, withoutTabLink } from "./tabLink";
 
 // Lazy chunks — DemoPage only loads on the #demo route.
 // Everything not needed for first paint is now lazy. TodayTab stays
@@ -111,12 +113,14 @@ function AppInner({ onThemeChange }) {
   const screenBar = useShellBar();
   const [user, setUser]           = useState(undefined);
   const coachEnabled = useCoachInvitation(demoMode ? null : user?.id);
-  const [tab, setTab]             = useState("Today");
+  // A link can open the app on a screen: /?tab=Recovery from a notification
+  // (see src/tabLink.js).
+  const [tab, setTab]             = useState(() => { const linked = linkedTab(window.location.href); return linked && linked !== "Recovery" ? linked : "Today"; });
   const [appUpdateReady, setAppUpdateReady] = useState(false);
   const tabScrollPositions = useRef({ Today: 0 });
   // A screen shown in place of the tab: "profile" (account, settings, data)
   // or "recovery" (the detail behind the call). null means the tab shows.
-  const [overlay, setOverlay]     = useState(null); // null | "profile" | "recovery"
+  const [overlay, setOverlay]     = useState(() => (linkedTab(window.location.href) === "Recovery" ? "recovery" : null)); // null | "profile" | "recovery"
   // Which of Profile's own screens is showing: home | notifications | coach | data.
   const [profileView, setProfileView] = useState("home");
   const openProfile = () => { setProfileView("home"); setOverlay("profile"); };
@@ -127,6 +131,8 @@ function AppInner({ onThemeChange }) {
   // Today and Progress can open the training block directly.
   const [climbHistoryRequest, setClimbHistoryRequest] = useState(null);
   const [trainLanding, setTrainLanding] = useState(null);
+  // Counts taps on Train while it shows; each takes Train to its first screen.
+  const [trainHome, setTrainHome] = useState(0);
   // Today and Progress can ask Recovery to open on the week's edition.
   const [editionAsked, setEditionAsked] = useState(false);
   const [coachOpen, setCoachOpen] = useState(false); // Coach chat sheet — was a floating self-positioned
@@ -721,8 +727,24 @@ function AppInner({ onThemeChange }) {
 
   useEffect(() => {
     const onUpdate = () => setAppUpdateReady(true);
-    window.addEventListener("ovt:service-worker-update", onUpdate);
-    return () => window.removeEventListener("ovt:service-worker-update", onUpdate);
+    window.addEventListener(APP_UPDATE_EVENT, onUpdate);
+    return () => window.removeEventListener(APP_UPDATE_EVENT, onUpdate);
+  }, []);
+
+  // A tapped notification brings this window forward with a link to show.
+  // The launch's own link was read into the first tab and overlay; it comes
+  // out of the address so a reload doesn't replay it.
+  const openLinked = useRef(null);
+  useEffect(() => { openLinked.current = navigateTo; });
+  useEffect(() => {
+    const clean = withoutTabLink(window.location.href);
+    if (clean) { try { window.history.replaceState(window.history.state, "", clean); } catch { /* best-effort */ } }
+    const onOpen = (event) => {
+      const target = linkedTab(event.detail?.url);
+      if (target) openLinked.current?.(target);
+    };
+    window.addEventListener(OPEN_LINK_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_LINK_EVENT, onOpen);
   }, []);
 
   // Only the Today editor follows the day opened from History.
@@ -1437,7 +1459,20 @@ function AppInner({ onThemeChange }) {
     : { title: tab, sub: tab === "Today" || tab === "Fuel" ? ` · ${shortDay(new Date())}` : "" };
   const bar = (!overlay && screenBar) || tabBar;
   const logActions = coachEnabled ? [...QUICK_ACTIONS, COACH_ACTION] : QUICK_ACTIONS;
-  const changeTab = (t) => { setClimbHistoryRequest(null); setTrainLanding(null); navigateTo(t); setSelectedDay(null); };
+  const changeTab = (t) => {
+    // The tab that is showing, tapped again: back to its first screen, at the
+    // top. Train checks its editor for unsaved changes first; the other tabs
+    // go back from the screen they have open.
+    if (t === tab && !overlay) {
+      setSheetOpen(false);
+      if (t === "Train") setTrainHome((n) => n + 1);
+      else screenBar?.onBack?.();
+      tabScrollPositions.current[t] = 0;
+      window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+      return;
+    }
+    setClimbHistoryRequest(null); setTrainLanding(null); navigateTo(t); setSelectedDay(null);
+  };
   // The Sunday Edition is drawn from wearable mornings, so its doors show only
   // on a connected account, and only while an edition is out.
   const openEdition = ouraConnected && !dayZero.recovery.isZero && editionWindow(new Date()).available
@@ -1520,7 +1555,7 @@ function AppInner({ onThemeChange }) {
           )}
           {tab === "Train" && (
             <TrainTab
-              key={(accountOwner || "demo") + (trainLanding || "home")} initialView={trainLanding} initialHealthRun={trainLanding === "climb" && climbHistoryRequest?.owner === accountOwner ? climbHistoryRequest?.run : null}
+              key={(accountOwner || "demo") + (trainLanding || "home")} initialView={trainLanding} homeRequest={trainHome} initialHealthRun={trainLanding === "climb" && climbHistoryRequest?.owner === accountOwner ? climbHistoryRequest?.run : null}
               watchQueueOwner={localAccountReady ? accountOwner : null}
               owner={demoMode ? "demo" : localAccountReady ? accountOwner : null} onSaveClimbAttempt={saveClimbAttempt} onSaveRehearsalAttempt={saveRehearsalAttempt}
               program={program} liveProgram={recoveryProgram} entries={data} settings={settings}
@@ -1578,10 +1613,8 @@ function AppInner({ onThemeChange }) {
       )}
 
       <div className="toast-dock">
-        {appUpdateReady && <Toast action="Reload" onAction={() => window.location.reload()}>Updated. Reload for the newest version.</Toast>}
-        {toast && !appUpdateReady && (typeof toast === "string"
-          ? <Toast>{toast}</Toast>
-          : <Toast action={toast.action} onAction={() => { toast.onAction?.(); setToast(null); }}>{toast.text}</Toast>)}
+        {appUpdateReady && <UpdateNotice onReload={() => window.location.reload()} onDismiss={() => setAppUpdateReady(false)} />}
+        {toast && <Toast action={toast.action} onAction={() => { toast.onAction?.(); setToast(null); }}>{toast.text}</Toast>}
       </div>
       <input ref={fileRef} type="file" accept=".json" aria-label="Import data from JSON file" style={{ display:"none" }} onClick={clearFileImport} onChange={importFile} />
       {exportModal && exportModal.owner === accountOwner && <ExportModal modal={exportModal} onClose={() => setExportModal(null)} showToast={showToast} />}
@@ -1615,6 +1648,18 @@ function AccountUnavailable({ reason, onRetry, onLogout }) {
       <button type="button" className="btn btn-p btn-b" onClick={onRetry}>Try again</button>
       {onLogout && <button type="button" className="btn btn-s btn-b" onClick={onLogout}>Log out</button>}
     </section>
+  );
+}
+
+// A newer version of the web app is waiting. It sits above any other toast
+// until Reload or Dismiss, so an Undo or a failed save still shows.
+function UpdateNotice({ onReload, onDismiss }) {
+  return (
+    <div className="toast mo-toast" role="status" aria-live="polite" data-testid="update-notice">
+      <span className="grow">A new version is ready.</span>
+      <button type="button" className="btn btn-sm" onClick={onReload} style={{ color: "var(--bg)", textDecoration: "underline" }}>Reload</button>
+      <button type="button" className="btn btn-sm" onClick={onDismiss} aria-label="Dismiss" style={{ color: "var(--bg)", paddingInline: 10 }}><Icon name="close" size="s" /></button>
+    </div>
   );
 }
 

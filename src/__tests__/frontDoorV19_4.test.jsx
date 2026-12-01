@@ -751,6 +751,56 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
   }, 20000);
 });
 
+describe("the shell around the tabs", () => {
+  const title = (name) => screen.queryByRole("heading", { level: 1, name });
+
+  it("a waiting update sits beside other toasts until it is dismissed", async () => {
+    h.store.settings = { ...PROFILE };
+    render(<App />);
+    await liveToday();
+    act(() => { window.dispatchEvent(new Event("ovt:service-worker-update")); });
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    expect(screen.getByTestId("update-notice").textContent).toMatch(/new version/);
+    expect(screen.getByText("Offline mode — saves queued")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("update-notice")).toBeNull();
+    expect(screen.getByText("Offline mode — saves queued")).toBeTruthy();
+  }, 20000);
+
+  it("a launch from /?tab=Recovery opens Recovery and takes the link out of the address", async () => {
+    h.store.settings = { ...PROFILE };
+    window.history.replaceState(null, "", "/?tab=Recovery");
+    render(<App />);
+    expect(await screen.findByTestId("specimen-stamp", {}, WAIT)).toBeTruthy();
+    expect(title("Recovery")).toBeTruthy();
+    expect(window.location.pathname + window.location.search).toBe("/");
+  }, 20000);
+
+  it("a tapped notification's link opens its screen in the open window", async () => {
+    h.store.settings = { ...PROFILE };
+    render(<App />);
+    await liveToday();
+    act(() => { window.dispatchEvent(new CustomEvent("ovt:open-link", { detail: { url: "/?tab=Recovery" } })); });
+    expect(await screen.findByTestId("specimen-stamp", {}, WAIT)).toBeTruthy();
+    act(() => { window.dispatchEvent(new CustomEvent("ovt:open-link", { detail: { url: "/?tab=Progress" } })); });
+    await waitFor(() => expect(title("Progress")).toBeTruthy(), WAIT);
+  }, 20000);
+
+  it("tapping the tab that shows goes back to its first screen, at the top", async () => {
+    h.store.settings = { ...PROFILE };
+    render(<App />);
+    await liveToday();
+    tab("Train");
+    fireEvent.click(await screen.findByRole("button", { name: /^Program/ }, WAIT));
+    await screen.findByRole("button", { name: "Edit the week" }, WAIT);
+    expect(screen.queryByRole("heading", { name: "This week" })).toBeNull();
+    window.scrollTo.mockClear();
+    tab("Train");
+    expect(await screen.findByRole("heading", { name: "This week" }, WAIT)).toBeTruthy();
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, left: 0, behavior: "smooth" });
+  }, 20000);
+});
+
 describe("History and the current day's Fuel log", () => {
   beforeEach(() => {
     h.store.settings = { onboarded: true, setup: { goal: "strength", dataMode: "manual", completedAt: "2026-10-25T00:00:00Z" } };
