@@ -152,11 +152,11 @@ describe("in the iPhone app", () => {
     await Promise.resolve();
   });
 
-  it("says plainly that the app doesn't send reminders", () => {
+  it("in an app from before its own reminders, says to update it, never to use Safari", () => {
     installApp();
     const state = pushSupportState();
     expect(state.supported).toBe(false);
-    expect(state.reason).toMatch(/iPhone app doesn't send reminders/);
-    expect(state.reason).not.toMatch(/Share →/);
+    expect(state.reason).toMatch(/Update the app/);
+    expect(state.reason).not.toMatch(/Share →|Safari|Home Screen/);
   });
 });

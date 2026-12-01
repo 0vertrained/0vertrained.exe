@@ -613,7 +613,7 @@ function AppInner({ onThemeChange }) {
               ? "Account setup finished — set a recovery phrase in Settings → Account"
               : "Account setup finished");
           } else if (!healed.ok && healed.reason === "cap") {
-            showToast("This app is at its user limit — account setup is paused");
+            showToast("Account setup is paused right now. Try again later.");
           }
         }
         // Windowed boot. The blocking load fetches
@@ -1637,7 +1637,7 @@ function AppInner({ onThemeChange }) {
 const ACCOUNT_UNAVAILABLE_COPY = {
   unreachable: { title: "Couldn't reach your account", body: "The server didn't answer, and nothing from this account is saved on this device yet. Your data is safe. Check your connection and try again." },
   missing: { title: "Your account isn't set up yet", body: "Signing up didn't finish on the server, so there's nothing to load yet. Try again in a moment." },
-  cap: { title: "Your account isn't set up yet", body: "The beta is at its user limit, so account setup is paused. Nothing is lost. Try again later." },
+  cap: { title: "Your account isn't set up yet", body: "New accounts are paused right now, so account setup is too. Nothing is lost. Try again later." },
 };
 function AccountUnavailable({ reason, onRetry, onLogout }) {
   const copy = ACCOUNT_UNAVAILABLE_COPY[reason] || ACCOUNT_UNAVAILABLE_COPY.unreachable;

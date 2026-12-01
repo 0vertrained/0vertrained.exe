@@ -191,12 +191,21 @@ describe("Create an account", () => {
     expect(screen.getByText("Tick the box once the phrase is saved.")).toBeTruthy();
   });
 
-  it("ends somewhere useful when the beta is full", async () => {
-    auth.getSignupStatus.mockResolvedValue({ open: false, current: 5, max: 5 });
+  it.each([
+    ["full", { open: false, current: 5, max: 5 }],
+    ["paused", { open: false, locked: true }],
+  ])("ends somewhere useful when sign-ups are %s, with no counts, places or beta", async (_, status) => {
+    auth.getSignupStatus.mockResolvedValue(status);
     await openAt("#signup");
-    expect(await screen.findByText("Registration is full for now")).toBeTruthy();
+    expect(await screen.findByText("New accounts are paused")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Try the demo" }).getAttribute("href")).toBe("#/demo");
     expect(screen.getByRole("link", { name: "Email us" }).getAttribute("href")).toMatch(/^mailto:/);
+    expect(document.body.textContent).not.toMatch(/\bbeta\b|a place|\bfull\b|admin|\d+ ?\/ ?\d+/i);
+    cleanup();
+    await openAt("#signin");
+    const row = await screen.findByRole("link", { name: /^New here\?/ });
+    expect(row.textContent).toMatch(/New accounts are paused right now/);
+    expect(row.getAttribute("href")).toBe("#signup");
   });
 });
 

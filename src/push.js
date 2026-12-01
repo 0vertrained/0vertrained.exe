@@ -14,8 +14,9 @@ const VAPID_PUBLIC_KEY = import.meta.env.VITE_VAPID_PUBLIC_KEY || "";
 export function pushSupportState() {
   if (typeof window === "undefined") return { supported: false, reason: "no window" };
   // Web Push doesn't reach a web view inside an app, so the Home Screen
-  // advice below would be wrong here.
-  if (isNativeApp()) return { supported: false, reason: "The iPhone app doesn't send reminders. To get them, add 0VERTRAINED to your Home Screen from Safari." };
+  // advice below would be wrong here. The app sets its own reminders
+  // (NotificationsCard), so only a shell from before them shows this reason.
+  if (isNativeApp()) return { supported: false, reason: "This version of the iPhone app can’t set reminders. Update the app to get them." };
   if (!("serviceWorker" in navigator)) return { supported: false, reason: "no service worker support" };
   if (!("PushManager" in window)) {
     // The usual cause on iPhone: running in a Safari tab instead of from the
@@ -25,7 +26,7 @@ export function pushSupportState() {
     if (iOS && !standalone) return { supported: false, reason: "On iPhone, notifications require adding the app to your Home Screen first (Share → Add to Home Screen), then enabling from the installed app." };
     return { supported: false, reason: "push not supported in this browser" };
   }
-  if (!VAPID_PUBLIC_KEY) return { supported: false, reason: "Push reminders are not enabled in this beta build." };
+  if (!VAPID_PUBLIC_KEY) return { supported: false, reason: "Notifications aren’t available in this version of the app." };
   return { supported: true, reason: null };
 }
 

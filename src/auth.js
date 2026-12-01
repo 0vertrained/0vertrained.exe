@@ -52,6 +52,10 @@ function sanitizeUsername(username) {
 // hashWithSalt) are gone; deriveRecoveryHash generates its own salt and stamps
 // the KDF version so the server can verify and lazily upgrade legacy rows.
 
+// What a sign-up sees when new accounts can't be made, for whatever reason
+// on the server's side. No counts, no limits, nobody to ask.
+export const NEW_ACCOUNTS_PAUSED = "New accounts are paused right now. Try again later.";
+
 // Check how many users exist vs the cap.
 // Returns { open: bool, current: n, max: n }
 export async function getSignupStatus() {
@@ -99,12 +103,9 @@ export async function signUp(options) {
 
 async function registerAccount({ username, password, recoveryPhrase }) {
   // Re-check cap server-side before proceeding
-  const { open, current, max, locked } = await getSignupStatus().catch(() => ({ open: null }));
-  if (open === null) return { error: "Couldn’t check available places. Check your connection and try again.", capacityUnavailable: true };
-  if (locked) return { error: "Signups are currently paused." };
-  if (!open) {
-    return { error: `This app is full (${current}/${max} users). Ask the admin to increase the limit.` };
-  }
+  const { open, locked } = await getSignupStatus().catch(() => ({ open: null }));
+  if (open === null) return { error: "Couldn’t check whether new accounts are open. Check your connection and try again.", capacityUnavailable: true };
+  if (locked || !open) return { error: NEW_ACCOUNTS_PAUSED };
 
   const cleanUsername = sanitizeUsername(username);
   if (!cleanUsername) return { error: "Username is required (letters, numbers, dots, underscores only)." };
@@ -158,11 +159,8 @@ async function registerAccount({ username, password, recoveryPhrase }) {
     // (the client-side getSignupStatus check above is advisory UX only, since
     // the anon key is public). Map its stable message tokens to friendly copy.
     const msg = pErr.message || "";
-    if (msg.includes("SIGNUP_CAP_REACHED")) {
-      return { error: "This app is at its user limit right now. Ask the admin to open more spots." };
-    }
-    if (msg.includes("SIGNUP_LOCKED")) {
-      return { error: "Signups are currently closed." };
+    if (msg.includes("SIGNUP_CAP_REACHED") || msg.includes("SIGNUP_LOCKED")) {
+      return { error: NEW_ACCOUNTS_PAUSED };
     }
     return { error: "Profile creation failed: " + msg };
   }

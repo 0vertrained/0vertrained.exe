@@ -82,6 +82,9 @@ describe("NotificationsCard in the iPhone app", () => {
     const showToast = vi.fn();
     render(<NotificationsCard owner="A" showToast={showToast} />);
     expect(screen.getByRole("heading", { name: "Reminders on this iPhone" })).toBeTruthy();
+    // The App Store app doesn't send people to Safari for notifications.
+    expect(document.body.textContent).not.toMatch(/Safari|Home Screen/);
+    expect(screen.getByText(/schedules each reminder itself/)).toBeTruthy();
 
     const checkin = screen.getByRole("switch", { name: "Evening check-in" });
     fireEvent.click(checkin);

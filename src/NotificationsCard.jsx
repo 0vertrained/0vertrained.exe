@@ -107,7 +107,7 @@ function LocalReminders({ owner, showToast }) {
             </div>
           ))}
         </div>
-        <p className="t-s c2">The Morning Edition and state changes wait on your data reaching the server, so they need push, which this app can’t receive. Add 0VERTRAINED to your Home Screen from Safari to get them.</p>
+        <p className="t-s c2">This iPhone schedules each reminder itself, so it arrives on time even without a connection. The day’s call and any change in your state are in the app when you open it.</p>
       </div>
     </section>
   );

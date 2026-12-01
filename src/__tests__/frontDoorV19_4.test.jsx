@@ -372,7 +372,9 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
     authLayer.ensureProfileExists.mockImplementationOnce(async () => ({ ok: false, reason: "cap" }));
     render(<App />);
 
-    expect((await screen.findByTestId("account-unavailable", {}, WAIT)).textContent).toMatch(/user limit/);
+    const panel = await screen.findByTestId("account-unavailable", {}, WAIT);
+    expect(panel.textContent).toMatch(/New accounts are paused right now/);
+    expect(panel.textContent).not.toMatch(/beta|user limit/i);
     await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect(screen.queryByRole("button", { name: /Skip the welcome tour/ })).toBeNull();
     expect(dataLayer.saveProgram).not.toHaveBeenCalled();

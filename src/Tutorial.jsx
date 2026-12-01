@@ -72,7 +72,7 @@ const TARGET_FIELDS = [
 const PRIVACY_POINTS = [
   ["Checking in by hand is enough", "Sleep, energy, soreness and stress you log give a full recovery score. No wearable is needed for a daily call."],
   ["Wearables are optional", "Oura and Whoop stay disconnected until you connect them in Settings, under Integrations. Their tokens stay on the server, and disconnecting deletes their data from the app."],
-  ["The coach gets a summary, not secrets", "When you use it, the AI coach gets a short summary of your training and recovery. Tokens, passwords and recovery phrases are never included."],
+  ["The coach gets only what you choose", "When you use it, the AI coach gets the question you type. Recent lifting sets, today’s nutrition totals and any clinician instructions go with it only when you tick them. Recovery and wearable data, tokens, passwords and recovery phrases are never included."],
   ["Your data stays yours", "Entries are private to your account and work offline. Export a full copy from Profile, and ask for deletion through the legal contact."],
 ];
 
