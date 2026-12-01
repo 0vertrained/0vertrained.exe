@@ -113,7 +113,7 @@ export function nextSessionPreview({ program, entries = {}, today, saved, unit =
   for (let offset = 0; offset <= 14; offset++) {
     const date = shiftDate(today, offset);
     const template = applyRaceBuild(program, date)?.[weekdayOf(date)];
-    const day = (offset === 0 && currentDay) || resolveCustomTrainingDay({ day: template, data: entries, dateKey: date, currentDateKey: today });
+    const day = (offset === 0 && currentDay) || resolveCustomTrainingDay({ day: template, data: entries, dateKey: date, currentDateKey: today, unit });
     const sessions = getProgramSessions(day);
     const workout = entries[date]?.workout || {};
     for (const session of sessions) {
