@@ -174,10 +174,40 @@ function CourseSetup({ course, owner, unit, profile, onProfile, treadmill, resul
 }
 
 function AthleteClimb({ owner, courses = empty, results = empty, checks = empty, onSaveCheck, onDeleteCheck, active, onUpdateActive, onSaveCourse, onDeleteCourse, onSaveResult, onScheduleCourse, initialCourse,
-  initialSetup, initialHealthRun, scheduledSlot, getScheduleSlots, todayKey, watchReading, onConnectWatch, courseSources, storageError, missingCourse }) {
+  initialSetup, initialHealthRun, scheduledSlot, getScheduleSlots, todayKey, watchReading, onConnectWatch, courseSources, storageError, missingCourse, weightUnit }) {
   const pro = usePro();
   const [selected, setSelected] = useState(validCourse(initialCourse) ? initialCourse : SAMPLE_COURSE);
-  const [unit, setUnit] = useState(() => { try { return owner && localStorage.getItem("0vt.climb.units."+owner)==="mi" ? "mi" : "km"; } catch { return "km"; } });
+  // An athlete's own choice here wins. Otherwise distances follow the rest of
+  // the app: miles, or kilometres for an athlete who weighs in kilograms.
+  const [unit, setUnit] = useState(() => {
+    try {
+      const chosen = owner && localStorage.getItem("0vt.climb.units." + owner);
+      if (chosen === "mi" || chosen === "km") return chosen;
+    } catch { /* Use the default below. */ }
+    return weightUnit === "kg" ? "km" : "mi";
+  });
+  const shell = useRef(null);
+  const focusWorkout = useRef(false);
+  const activeId = active && validCourse(active.course) && active.run?.owner === owner ? active.run.id : null;
+  // A started workout opens at its top with its heading focused, not wherever
+  // the setup form was scrolled.
+  useEffect(() => {
+    if (!activeId || !focusWorkout.current) return;
+    focusWorkout.current = false;
+    (document.scrollingElement || document.documentElement).scrollTop = 0;
+    shell.current?.querySelector(".cl-head h2")?.focus({ preventScroll: true });
+  }, [activeId]);
+  const startActive = async value => {
+    focusWorkout.current = true;
+    try {
+      const saved = await onUpdateActive(value);
+      if (saved === false) focusWorkout.current = false;
+      return saved;
+    } catch (error) {
+      focusWorkout.current = false;
+      throw error;
+    }
+  };
   const [profile, setProfile] = useState(() => Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
   const [recent, setRecent] = useState(null), [error, setError] = useState("");
   const { confirm, confirmDialog } = useConfirm();
@@ -198,9 +228,10 @@ function AthleteClimb({ owner, courses = empty, results = empty, checks = empty,
       window.scrollTo?.({top:0,behavior:"auto"});
     } catch(e) { setError(e.message); }
   };
-  return <div className="cl-shell"><div className="cl-title"><h1>Race the Climb</h1><label><span className="sr-only">Distance units</span>
+  // Train's top bar holds this screen's title and its one h1.
+  return <div className="cl-shell" ref={shell}><div className="cl-title"><label><span className="sr">Distance units</span>
     <select aria-label="Distance units" value={unit} className="input" onChange={e => { const next=e.target.value;setUnit(next);try { if(owner)localStorage.setItem("0vt.climb.units."+owner,next); } catch { /* This choice still applies in memory. */ } }}><option value="km">km</option><option value="mi">mi</option></select></label></div>
-    {active && validCourse(active.course) && active.run?.owner === owner ? <ClimbWorkout key={active.run.id} {...{
+    {activeId ? <ClimbWorkout key={activeId} {...{
       active, onUpdateActive, onSaveResult, unit, profile, onProfile: setProfile, treadmill, watchReading, onConnectWatch, onSaveCheck,
     }} onSaved={value => {
       setRecent(value); setSelected(value.course);
@@ -211,7 +242,8 @@ function AthleteClimb({ owner, courses = empty, results = empty, checks = empty,
         onChange={e => setSelected(library.find(c => c.revision === e.target.value) || SAMPLE_COURSE)}>
         {library.map(c => <option value={c.revision} key={c.revision}>{c.name}{c.ghostName ? " · " + c.ghostName : ""} · {distanceText(c.distanceMeters,unit)}</option>)}</select></label>}
       {pro.allowed ? <CourseSetup key={selected.revision} course={selected} {...{ owner, unit, profile, onProfile:setProfile, treadmill, results:history,
-        initialSetup:initialCourse?.revision === selected.revision ? initialSetup : null, scheduledSlot, todayKey, getScheduleSlots, onScheduleCourse, onUpdateActive, onSaveCheck, watchReading }} onCourse={saveCourse} /> : <ProOffer />}
+        initialSetup:initialCourse?.revision === selected.revision ? initialSetup : null, scheduledSlot, todayKey, getScheduleSlots, onScheduleCourse, onSaveCheck, watchReading }}
+        onUpdateActive={startActive} onCourse={saveCourse} /> : <ProOffer />}
       <SessionReplay course={selected} unit={unit} checks={checks} onDelete={onDeleteCheck} confirm={confirm}/>
       <ClimbImports initialHealthRun={initialHealthRun} selectedName={selected.name} onGhost={selected.source === "sample" ? null : recorded => saveCourse(withRecordedGhost(selected, recorded))}
         onCourse={saveCourse} owner={owner} courseSources={courseSources} />

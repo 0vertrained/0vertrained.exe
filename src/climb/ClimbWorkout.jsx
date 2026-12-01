@@ -265,7 +265,7 @@ export function ClimbWorkout({ active, onUpdateActive, onSaveResult, unit, profi
     } catch(e) {setError(e.message);}
   };
   return <section className="cl-stack" aria-label={extra ? phase === "warmup" ? "Warm-up in progress" : "Cooldown in progress" : live ? "Climb in progress" : "Review climb"}>
-    <header className="cl-head"><p className="lbl">{collecting ? "Indoor run" : "Indoor result"}</p><h2>{course.name}</h2>
+    <header className="cl-head"><p className="lbl">{collecting ? "Indoor run" : "Indoor result"}</p><h2 tabIndex={-1}>{course.name}</h2>
       <p className="t-s c2">{extra ? (phase === "warmup" ? "Warm-up" : "Cooldown") : live ? active.paused ? "At a stop · race clock continues" : "Race the Climb" : run.status === "finished" ? "Crest reached" : "Partial attempt"}</p></header>
     {extra ? <>
       <div className="cl-metrics"><Metric label="Workout elapsed">{clockText((now-(active.recording?.startedAt||run.startedAt))/1000)}</Metric>

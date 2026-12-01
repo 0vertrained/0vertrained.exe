@@ -49,7 +49,7 @@ function useClimbWatch(owner, active) {
     connect: plugin?.climbInvite ? ({ course, run, dateKey }) => plugin.climbInvite({ owner, recordingId: run.recordingId, name: course.name, date: dateKey }) : null };
 }
 
-export default function ClimbHub({ owner, entries, program, todayKey, onSaveProgram, onSaveAttempt, fromToday, initialHealthRun }) {
+export default function ClimbHub({ owner, entries, program, todayKey, onSaveProgram, onSaveAttempt, fromToday, initialHealthRun, weightUnit }) {
   const [lib, setLib] = useState(null), [error, setError] = useState(""), [retry, setRetry] = useState(0);
   const { confirm, confirmDialog } = useConfirm();
   const known = useRef(new Map()), queue = useRef(Promise.resolve()), token = useRef(null);
@@ -102,7 +102,7 @@ export default function ClimbHub({ owner, entries, program, todayKey, onSaveProg
   const initialSetup = fromToday && scheduled ? { ...schedule, dateKey: todayKey } : null;
   return <>
     {fromToday && schedule && !scheduled && <p role="status" className="banner">Today's course, {schedule.name}, is saved on another device. Import that course file here to use it.</p>}
-    <RaceTheClimb owner={owner} initialHealthRun={initialHealthRun} todayKey={todayKey} courses={courses} active={lib.active} results={[...resultMap.values()]} courseSources={SOURCES}
+    <RaceTheClimb owner={owner} weightUnit={weightUnit} initialHealthRun={initialHealthRun} todayKey={todayKey} courses={courses} active={lib.active} results={[...resultMap.values()]} courseSources={SOURCES}
       checks={replayChecks}
       onSaveCheck={check => serialize(async () => {
         if (check?.version !== 1 || !check.id || !Array.isArray(check.samples) || !Number.isFinite(check.endedAt)) throw new Error("Finish this treadmill check before saving.");

@@ -50,6 +50,21 @@ describe("accessibility remediation", () => {
     expect(padding).toContain("env(safe-area-inset-bottom");
   });
 
+  it("keeps a tall sheet below the status bar and its touch targets at 44 px", () => {
+    const src = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const rule = (file, selector) => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(readFileSync(resolve(src, file), "utf8"));
+      return Array.from(sheet.cssRules).find(item => item.selectorText === selector)?.style;
+    };
+    // The iOS web view runs under the status bar, so the sheet keeps clear of
+    // the top safe area as well as a 48 px margin.
+    expect(readFileSync(resolve(src, "ledger.css"), "utf8")).toMatch(/\.sheet \{[^}]*max-height: calc\(100dvh - max\(48px, env\(safe-area-inset-top, 0px\) \+ 12px\)\)/);
+    const zoom = rule("rehearsal/courseMap.css", ".course-map-view.leaflet-container .leaflet-control-zoom a");
+    expect([zoom.getPropertyValue("width"), zoom.getPropertyValue("height")]).toEqual(["44px", "44px"]);
+    expect(rule("sections/zoneReplay.css", ".zone-replay input").getPropertyValue("min-height")).toBe("44px");
+  });
+
   it("reserves room for the tab bar only where the tab bar shows", () => {
     const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
     const css = readFileSync(resolve(root, "src/ledger.css"), "utf8");

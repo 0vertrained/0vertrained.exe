@@ -156,6 +156,19 @@ it("replaces an unreadable course even when the stored local sketch is also malf
   expect(save.mock.calls[0][0].__rehearsal).toMatchObject({ name: "Replacement", checkpoints: [expect.objectContaining({ kind: "finish" })] });
 });
 
+it("opens a new course to explore the map, and an existing one to draw", () => {
+  render(<RaceRehearsal {...props} program={{ Friday: { type: "Run" } }} onSaveProgram={vi.fn()} />);
+  click("Build course");
+  expect(screen.getByRole("button", { name: "Explore map" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("Pan and zoom to your area, then choose Draw route.")).toBeTruthy();
+  click("Draw route");
+  expect(screen.getByRole("button", { name: "Draw route" }).getAttribute("aria-pressed")).toBe("true");
+  cleanup();
+  render(<RaceRehearsal {...props} onSaveProgram={vi.fn()} />);
+  click("Edit course");
+  expect(screen.getByRole("button", { name: "Draw route" }).getAttribute("aria-pressed")).toBe("true");
+});
+
 it("uses the local date of the actual start when Train stayed open overnight", () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 10, 27, 23, 59, 59));
