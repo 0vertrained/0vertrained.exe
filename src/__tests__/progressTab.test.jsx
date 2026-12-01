@@ -221,7 +221,7 @@ describe("History", () => {
     expect(today.getAttribute("aria-label")).toMatch(/: lifting$/);
     expect(today.getAttribute("aria-pressed")).toBe("true");
     // The picked day shows as one line first.
-    const row = ui.getByRole("button", { name: /Lifting, 3 sets · 2800\skcal, 205\sg protein · 182\slb/ });
+    const row = ui.getByRole("button", { name: /Lifting, 3 sets · 2,800\skcal, 205\sg protein · 182\slb/ });
     fireEvent.click(row);
     expect(ui.getByRole("button", { name: "Back to History" })).toBeTruthy();
     expect(ui.getByText("Bench Press")).toBeTruthy();

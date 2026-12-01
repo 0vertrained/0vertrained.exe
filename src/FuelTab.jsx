@@ -503,7 +503,7 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
             ) : (
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span className="kv grow"><h3 id="fuel-next" className="t-h">{fuelHero.suggestionAdd.label}</h3><span className="n-s c2">{addMeta(fuelHero.suggestionAdd)}</span></span>
-                <button type="button" className="btn btn-s btn-sm" aria-label={`Log ${fuelHero.suggestionAdd.label}`} onClick={() => addQuick(fuelHero.suggestionAdd)}>Log it</button>
+                <button type="button" className="btn btn-s btn-sm" aria-label={`Add ${fuelHero.suggestionAdd.label}`} onClick={() => addQuick(fuelHero.suggestionAdd)}>Add</button>
               </div>
             )}
             {!fuelHero.onTarget && alternativeQuickAdds.length > 0 && (
@@ -523,7 +523,7 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
               {nextRecipe ? (
                 <>
                   <span className="kv grow"><span className="t-c c2">Next planned meal · {SLOT_LABELS[nextMeal.slot]}</span><span className="t-bs clip">{nextRecipe.name}</span><span className="n-s c2">{fmt(nextRecipe.macros.calories)}{NBSP}kcal · {nextRecipe.macros.protein}{NBSP}g protein · {nextRecipe.prepMins + nextRecipe.cookMins}{NBSP}min</span></span>
-                  <button type="button" className="btn btn-s btn-sm" aria-label={`Log ${nextRecipe.name}`} onClick={() => checkMeal(nextRecipe, nextMeal.slot)}>Log it</button>
+                  <button type="button" className="btn btn-s btn-sm" aria-label={`Add ${nextRecipe.name}`} onClick={() => checkMeal(nextRecipe, nextMeal.slot)}>Add</button>
                 </>
               ) : (
                 <><Icon name="done" className="good" /><span className="t-bs grow">Every planned meal is logged.</span></>

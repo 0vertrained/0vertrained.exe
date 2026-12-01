@@ -31,6 +31,16 @@ describe("rating the session", () => {
     expect(screen.getByText("7, hard. It sets this session’s training load.")).toBeTruthy();
   });
 
+  it("reads each muscle's weekly sets against its target", () => {
+    const banked = [
+      { label: "Chest", weekSets: 9, range: { min: 10, max: 20 } },
+      { label: "Glutes", weekSets: 2, range: { min: 2, max: 16 } },
+      { label: "Calves", weekSets: 1, range: { min: 6, max: 12 } },
+    ];
+    render(<SessionComplete boxScore={{ headline: "Session logged.", banked }} onDismiss={() => {}} />);
+    expect(screen.getByText("Glutes: 2 sets this week, target 2–16. Calves: 1 set this week, target 6–12.")).toBeTruthy();
+  });
+
   it("isn't asked where it can't be kept", () => {
     render(<SessionComplete boxScore={{ headline: "Session logged." }} onDismiss={() => {}} />);
     expect(screen.queryByRole("heading", { name: "How hard was it?" })).toBeNull();

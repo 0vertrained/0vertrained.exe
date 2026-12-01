@@ -46,7 +46,7 @@ export function daySummary(day, unit = "lb") {
   if (hasLift(day)) { const sets = liftedSets(day); parts.push(sets ? `lifting, ${sets} set${sets === 1 ? "" : "s"}` : "lifting planned, no sets logged"); }
   if (!hasLift(day) && Object.values(day.workout?.whoopHeartRate || {}).some(record => record?.count > 0)) parts.push("workout heart rate");
   for (const block of dayCardio(day)) parts.push(`${cardioLabel(block)}, ${cardioResultText(block)}`);
-  if (Number.parseFloat(day.nutrition?.calories) > 0) parts.push(`${day.nutrition.calories}${NBSP}kcal${day.nutrition?.protein ? `, ${day.nutrition.protein}${NBSP}g protein` : ""}`);
+  if (Number.parseFloat(day.nutrition?.calories) > 0) parts.push(`${Number(day.nutrition.calories).toLocaleString("en-US")}${NBSP}kcal${day.nutrition?.protein ? `, ${day.nutrition.protein}${NBSP}g protein` : ""}`);
   if (day.body?.weight) parts.push(formatWeight(day.body.weight, unit));
   return parts.length ? sentence(parts.join(" · ")) : "Nothing logged";
 }

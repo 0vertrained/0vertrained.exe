@@ -11,8 +11,8 @@ describe("summarizeProgramDay", () => {
 
     expect(out.hasLifting).toBe(true);
     expect(out.hasCardio).toBe(true);
-    expect(out.cardioLabel).toBe("Short Run · 1.5mi · Zone 2");
-    expect(out.label).toBe("Upper A — Push + Triceps + Short Run · 1.5mi · Zone 2");
+    expect(out.cardioLabel).toBe("Short Run · 1.5 mi · Zone 2");
+    expect(out.label).toBe("Upper A — Push + Triceps + Short Run · 1.5 mi · Zone 2");
   });
 
   it("summarizes a cardio-only day without hiding it as rest", () => {
@@ -22,7 +22,7 @@ describe("summarizeProgramDay", () => {
       cardio: { type: "Easy Run", miles: "2", effort: "Easy" },
     });
 
-    expect(out.label).toBe("Easy Run · 2mi · Easy");
+    expect(out.label).toBe("Easy Run · 2 mi · Easy");
     expect(out.hasCardio).toBe(true);
   });
   it("summarizes all authoritative sessions without counting stale top-level work", () => {
