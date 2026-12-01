@@ -29,16 +29,8 @@ create policy "entries_select_own"
   on public.entries for select
   using (auth.uid() = user_id);
 
-drop policy if exists "entries_insert_own" on public.entries;
-create policy "entries_insert_own"
-  on public.entries for insert
-  with check (auth.uid() = user_id);
-
-drop policy if exists "entries_update_own" on public.entries;
-create policy "entries_update_own"
-  on public.entries for update
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+-- Insert and update also need the athlete's profile, so they are defined
+-- after the profiles table below (migration_v41).
 
 drop policy if exists "entries_delete_own" on public.entries;
 create policy "entries_delete_own"
@@ -74,6 +66,27 @@ create policy "profiles_update_own"
   on public.profiles for update
   using (auth.uid() = id)
   with check (auth.uid() = id);
+
+-- V41 (migration_v41): entries insert/update require the athlete's profile.
+-- An auth user created outside the app's signup has none (see
+-- migration_v29) and can sign in but not write training entries. Keep these
+-- here so re-running the base schema after v41 never loosens them.
+drop policy if exists "entries_insert_own" on public.entries;
+create policy "entries_insert_own"
+  on public.entries for insert
+  with check (
+    auth.uid() = user_id
+    and exists (select 1 from public.profiles p where p.id = auth.uid())
+  );
+
+drop policy if exists "entries_update_own" on public.entries;
+create policy "entries_update_own"
+  on public.entries for update
+  using (auth.uid() = user_id)
+  with check (
+    auth.uid() = user_id
+    and exists (select 1 from public.profiles p where p.id = auth.uid())
+  );
 
 
 -- 3. SIGNUP LOCK
