@@ -67,7 +67,7 @@ describe("native App Store privacy manifests", () => {
     const app = target === "App" || target === "WatchApp";
     expect(uses).toEqual({
       UserDefaults: app ? ["CA92.1", "1C8F.1"] : ["1C8F.1"],
-      ...(target === "App" && { SystemBootTime: ["35F9.1"] }),
+      ...(app && { SystemBootTime: ["35F9.1"] }),
     });
     const disclosures = value.NSPrivacyCollectedDataTypes;
     for (const item of disclosures) {

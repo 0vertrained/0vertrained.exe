@@ -35,6 +35,9 @@ run("historical replay passed", process.execPath, ["--test", "evals/historical-r
 // Static analysis. Rule ERRORS fail the gate (no-undef caught two
 // real ReferenceErrors on its first run); warnings inform but don't block.
 run("lint passed", "npm", ["run", "lint"]);
+// App Store Connect rejects a native bundle that calls a required-reason API
+// its PrivacyInfo.xcprivacy does not declare. No Xcode needed.
+run("native privacy manifests complete", process.execPath, ["scripts/check-privacy-manifests.mjs"]);
 run("production build passed", "npm", ["run", "build"]);
 run("demo build passed", "npm", ["run", "build"], { env: { VITE_DEMO_MODE: "true" } });
 

@@ -209,6 +209,17 @@ The public UI opens without a connection on its first launch. Creating or signin
 
 **Personal development:** **App Personal → Run** continues to use the `ios` branch deployment and its offline cache. Both schemes archive a public Release with the reviewed UI inside it.
 
+## Privacy manifests
+
+Each target (App, WatchApp, RestActivity and WatchWidgets) ships its own
+`PrivacyInfo.xcprivacy`. It lists the required-reason APIs that target calls,
+including in the files it compiles from `Shared/`. From the repository root,
+`node scripts/check-privacy-manifests.mjs` follows the Xcode build phases and
+fails when a target calls one its manifest doesn't declare. The quality gate
+runs it. When you add a call to `UserDefaults`, `systemUptime`, a file's dates
+or free disk space, add the category and Apple's reason to the manifest of
+every target that compiles the file.
+
 ## Not in this build
 
 - Push notifications: the Morning Edition and state changes (see Reminders).
