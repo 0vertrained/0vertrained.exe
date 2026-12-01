@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PreviewProOffer, ProOffer, periodLabel } from "../billing/ProOffer";
 import { ProContext } from "../billing/useProSubscription";
 import { PRO_MONTHLY, PRO_ANNUAL } from "../billing/products";
+import { createSubscription } from "../billing/subscription";
 
 afterEach(cleanup);
 const offers = [{ id: PRO_MONTHLY, price: "€8,99" }, { id: PRO_ANNUAL, price: "€70,99" }];
@@ -35,6 +36,16 @@ describe("Pro storefront", () => {
     render(<ProContext.Provider value={{ required: true, allowed: false, ready: true, native: true, products: reported, controller: controller() }}><ProOffer /></ProContext.Provider>);
     expect(screen.getByRole("button", { name: "Subscribe · $24.99 / 3 months" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Subscribe · $4.99 / week" })).toBeTruthy();
+  });
+  it("keeps the period the iPhone app's product list reports", async () => {
+    // The shape StoreSubscriptionPlugin.products() resolves with.
+    const store = { products: vi.fn(async () => ({ products: [
+      { id: PRO_MONTHLY, price: "$24.99", name: "Pro Monthly", period: { unit: "month", value: 3 } },
+      { id: PRO_ANNUAL, price: "$70.99", name: "Pro Annual" },
+    ] })) };
+    const ctl = createSubscription({ owner: "athlete", online: () => true, store, lookup: vi.fn() });
+    await ctl.loadProducts();
+    expect(ctl.snapshot().products.map(periodLabel)).toEqual(["3 months", "year"]);
   });
   it("falls back to the product's own period when the App Store doesn't report one", () => {
     expect(periodLabel({ id: PRO_MONTHLY })).toBe("month");
