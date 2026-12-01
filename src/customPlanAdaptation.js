@@ -11,6 +11,7 @@ import { getProgramSessions, usesProgramSessions } from "./programSessions";
 import { buildSessionVolumeProjection } from "./trainingArbitration";
 import { computeRecoveryBaseline, manualRecoveryForDay, resolveRecovery } from "./recovery";
 import { defaultWeightIncrement, performedExerciseName, resolveTrackingMode, TRACKING_MODES } from "./workoutLogging";
+import { displayWeightIncrement, toDisplayWeight, toStoredWeight } from "./weightUnits.js";
 
 const BANDS = ["rest", "pull_back", "moderate", "normal", "push"];
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -84,7 +85,14 @@ function setBudgets(lifts, fraction) {
   return counts;
 }
 
-function recoveryTarget(exercise, prescription, sets, dose) {
+// Loads are stored in pounds. A kilogram lifter's step (2.5 kg for 5 lb) and
+// rounding happen in kilograms so the stored load reads as an exact plate load.
+function changeLoad(pounds, unit, change) {
+  if (unit !== "kg") return change(pounds);
+  return toStoredWeight(change(toDisplayWeight(pounds, "kg")), "kg");
+}
+
+function recoveryTarget(exercise, prescription, sets, dose, unit) {
   const { mode, last, repRange } = prescription;
   const effort = exercise.rir == null ? null : Math.max(parseRepRange(exercise.rir).min, dose.rir);
   const result = { ...prescription, targetSets: sets, targetReps: Array(sets).fill(repRange.min), targetRir: effort,
@@ -92,19 +100,19 @@ function recoveryTarget(exercise, prescription, sets, dose) {
   if (!last) return { ...result, kind: "establish" };
   if (mode === TRACKING_MODES.TIMED_HOLD) return { ...result, kind: "timed_progress", targetWeight: null };
   const assisted = mode === TRACKING_MODES.ASSISTED_REPS;
-  const increment = Math.max(0.5, defaultWeightIncrement(exercise) || 5);
+  const increment = displayWeightIncrement(Math.max(0.5, defaultWeightIncrement(exercise) || 5), unit);
   const observed = last.sets.map(set => assisted ? set.assistance : set.weight);
   const fallback = assisted ? Math.max(...observed) : Math.min(...observed);
   const weights = Array.from({ length: sets }, (_, i) => {
     const prior = last.sets.find(set => set.slot === i);
     const weight = prior ? (assisted ? prior.assistance : prior.weight) : fallback;
     const target = prescriptionWeightAt(prescription, i);
-    if (assisted) return Math.max(target ?? 0, weight + (dose.loadPct < 100 ? increment : 0));
+    if (assisted) return Math.max(target ?? 0, dose.loadPct < 100 ? changeLoad(weight, unit, w => w + increment) : weight);
     if (!weight) return 0;
     const capped = Math.min(weight, target ?? weight);
     if (dose.loadPct === 100) return capped;
-    const rounded = Math.round(weight * dose.loadPct / 100 / increment) * increment;
-    return Math.min(capped, Math.max(Math.min(weight, increment), rounded));
+    const lighter = changeLoad(weight, unit, w => Math.max(Math.min(w, increment), Math.round(w * dose.loadPct / 100 / increment) * increment));
+    return Math.min(capped, lighter);
   });
   const mixed = weights.some(w => w !== weights[0]);
   delete result.targetWeights;
@@ -135,7 +143,9 @@ function loggedSlots(log) {
   }, 0);
 }
 
-export function adaptCustomProgramDay({ day, dateKey, data = {}, config = day?.adaptivePlan, readiness, wearableScore, safetyFlag = false } = {}) {
+// `unit` is the athlete's weight unit. Targets stay in stored pounds, but load
+// steps and rounding follow the plates the athlete loads.
+export function adaptCustomProgramDay({ day, dateKey, data = {}, config = day?.adaptivePlan, readiness, wearableScore, safetyFlag = false, unit = "lb" } = {}) {
   if (!day || config?.version !== 1 || !datePattern.test(dateKey) || day.adaptation?.dateKey === dateKey) return day;
   const sessions = getProgramSessions(day);
   if (!sessions.some(session => session.lifting.length)) return day;
@@ -163,13 +173,13 @@ export function adaptCustomProgramDay({ day, dateKey, data = {}, config = day?.a
       const recorded = loggedSlots(log);
       if (paused) return recorded || log?.skipped ? [{ ...ex, sets: Math.max(recorded, log?.skipped ? ex.sets : 1) }] : [];
       const history = comparableHistory(records, ex, dateKey);
-      const original = buildExercisePrescription({ exercise: ex, data: history, todayKey: dateKey });
+      const original = buildExercisePrescription({ exercise: ex, data: history, todayKey: dateKey, unit });
       if (!original) return [ex];
       hasHistory ||= Boolean(original.sourceDate);
       const sets = Math.max(counts[index], recorded);
       let target = original;
       if (dose.status === "reduce" || dose.status === "hold") {
-        target = recoveryTarget(ex, original, Math.max(sets, log?.skipped ? ex.sets : 0), dose);
+        target = recoveryTarget(ex, original, Math.max(sets, log?.skipped ? ex.sets : 0), dose, unit);
       } else if (trialAvailable && canTrialSet(ex, original, history, dateKey, volume)) {
         trialAvailable = false;
         tried = true;

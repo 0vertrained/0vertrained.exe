@@ -761,9 +761,11 @@ function AppInner({ onThemeChange }) {
       yesterdayKey: shiftDate(currentDayKey, -1), settings });
     return { capped: "moderate", easy: "pull_back", recover: "rest" }[verdict?.call];
   }, [program, currentLoad, data, settings, currentDayKey]);
-  const liveProgram = useMemo(() => liveTrainingWeek({ program: trainingProgram, data, dateKey: todayKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness }),
-    [trainingProgram, data, todayKey, currentDayKey, ouraRecovery, customReadiness]);
-  const recoveryProgram = todayKey === currentDayKey ? liveProgram : liveTrainingWeek({ program: trainingProgram, data, dateKey: currentDayKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness });
+  // Adaptive targets step and round in the plates the athlete loads.
+  const liftUnit = weightUnit(settings);
+  const liveProgram = useMemo(() => liveTrainingWeek({ program: trainingProgram, data, dateKey: todayKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, unit: liftUnit }),
+    [trainingProgram, data, todayKey, currentDayKey, ouraRecovery, customReadiness, liftUnit]);
+  const recoveryProgram = todayKey === currentDayKey ? liveProgram : liveTrainingWeek({ program: trainingProgram, data, dateKey: currentDayKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, unit: liftUnit });
 
   const scheduleSave = (dateKey, dayPayload) => {
     if (localAccountReady) entryQueue.stage(accountOwner, { [dateKey]: dayPayload });
@@ -845,7 +847,7 @@ function AppInner({ onThemeChange }) {
   const updateEntryAtDate = (dateKey, path, value, source = "manual") => {
     setData(prev => {
       const current = prev[dateKey] || defaultDay();
-      const beforeEdit = snapshotOnTrainingWrite({ entry: current, program: trainingProgram, data: prev, dateKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, path });
+      const beforeEdit = snapshotOnTrainingWrite({ entry: current, program: trainingProgram, data: prev, dateKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, unit: liftUnit, path });
       const updated = withWorkoutReceipt(current, setPath(beforeEdit, path, value), { source });
       const next = { ...prev, [dateKey]: updated };
       // Reserve storage for the unsynced edit before refreshing the disposable

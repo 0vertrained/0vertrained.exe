@@ -68,12 +68,12 @@ function setIn(object, [key, ...rest], value) {
 
 // The day's lifting sessions, from the program as Today shows it, with any
 // exercises added to that day (`workout` is the day's logged workout).
-export function liftingSessionsFor(program, dateKey, workout = null, { data, currentDateKey = dateKey, wearableScore, readiness } = {}) {
+export function liftingSessionsFor(program, dateKey, workout = null, { data, currentDateKey = dateKey, wearableScore, readiness, unit = "lb" } = {}) {
   const dayName = getDayName(new Date(`${dateKey}T12:00:00`));
   const live = applyRaceBuild(program, dateKey) || DEFAULT_PROGRAM;
   const template = live[dayName] || DEFAULT_PROGRAM[dayName];
   const day = resolveCustomTrainingDay({ day: template,
-    data: data || { [dateKey]: { workout } }, dateKey, currentDateKey, wearableScore, readiness });
+    data: data || { [dateKey]: { workout } }, dateKey, currentDateKey, wearableScore, readiness, unit });
   const sessions = getProgramSessions(withAdded(day, workout))
     .filter((session) => (session.lifting || []).length > 0)
     .map((session) => ({ ...session, id: session.id || "main" }));
@@ -100,11 +100,11 @@ function swapNames(exercise, preferences) {
     resolveTrackingMode(exercisePrescription(name) || { name }) === resolveTrackingMode(exercise)).slice(0, 4);
 }
 
-function planExercise({ owner, data, exercise, exData, dateKey, adaptive, dayName, reduced }) {
+function planExercise({ owner, data, exercise, exData, dateKey, adaptive, dayName, reduced, unit }) {
   const performedName = exData.performedName || exercise.name;
   const swapped = performedName !== exercise.name;
   const movement = swapped ? { ...exercise, name: performedName, notes: exercisePrescription(performedName)?.notes } : exercise;
-  const prescription = sessionPrescription({ exercise, data, performedName, dateKey });
+  const prescription = sessionPrescription({ exercise, data, performedName, dateKey, unit });
   const lastRaw = lastSessionSets(data, performedName, dateKey);
   const fields = setFields(movement);
   const increment = defaultWeightIncrement(movement);
@@ -170,7 +170,8 @@ function watchExercise(args) {
 // `seen` is the ids of watch events the phone has dealt with, so the watch
 // can stop showing them as its own.
 export function buildWatchPlan({ owner = null, weightUnit = "lb", builderPreferences, data = {}, program = null, dateKey, currentDateKey = dateKey, wearableScore, readiness, sentAt = new Date().toISOString(), seen = [] } = {}) {
-  const { dayName, day, sessions } = liftingSessionsFor(program, dateKey, data[dateKey]?.workout, { data, currentDateKey, wearableScore, readiness });
+  const unit = weightUnit === "kg" ? "kg" : "lb";
+  const { dayName, day, sessions } = liftingSessionsFor(program, dateKey, data[dateKey]?.workout, { data, currentDateKey, wearableScore, readiness, unit });
   const exercises = (data[dateKey] || defaultDay()).workout?.exercises || {};
   const cardio = ["rest", "safety"].includes(day.adaptation?.status) && !getProgramSessions(day).some(session => session.cardio)
     ? [] : runWorkoutsFor(program, dateKey);
@@ -209,7 +210,7 @@ export function buildWatchPlan({ owner = null, weightUnit = "lb", builderPrefere
       exercises: session.lifting.map((exercise) => watchExercise({
         owner, data, exercise, exData: exercises[exercise.name] || {}, dateKey, dayName, adaptive: day.adaptivePlan?.version === 1,
         builderPreferences: day.adaptivePlan ? builderPreferences : null,
-        reduced: ["reduce", "hold", "rest", "safety"].includes(day.adaptation?.status),
+        reduced: ["reduce", "hold", "rest", "safety"].includes(day.adaptation?.status), unit,
       })),
     })),
     // Older Watch apps open everything in 'runs' as a running workout.
@@ -285,8 +286,10 @@ export function parseWatchEvent(raw) {
 // Applies events in order. Returns the writes to make (one per path, the
 // last value wins), the days as they stand after them, and the ids dealt
 // with: applied, or set aside because the phone already has that set or the
-// exercise isn't in that day's program anymore.
-export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {}, program = null, events = [], currentDateKey = getTodayKey(), wearableScore, readiness } = {}) {
+// exercise isn't in that day's program anymore. `weightUnit` is the athlete's,
+// so targets and next time's prescription step in the plates they load.
+export function applyWatchEvents({ owner = null, acceptLegacy = true, weightUnit = "lb", data = {}, program = null, events = [], currentDateKey = getTodayKey(), wearableScore, readiness } = {}) {
+  const unit = weightUnit === "kg" ? "kg" : "lb";
   const working = { ...data };
   const writes = new Map();
   const processed = [];
@@ -299,7 +302,7 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {},
 
   const applySet = (event) => {
     const { sessions, day: projected, template } = liftingSessionsFor(program, event.date, working[event.date]?.workout,
-      { data: working, currentDateKey, wearableScore, readiness });
+      { data: working, currentDateKey, wearableScore, readiness, unit });
     const paused = ["rest", "safety"].includes(projected.adaptation?.status);
     const baseSession = projected.adaptivePlan?.version === 1 && template.adaptivePlan?.version === 1
       ? getProgramSessions(template).find(session => session.lifting.some(ex => ex.name === event.exercise)) : null;
@@ -347,11 +350,11 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {},
 
     const performedName = exData.performedName || exercise.name;
     const progressionExercise = { ...exercise, name: performedName };
-    const prescription = paused ? null : sessionPrescription({ data: working, exercise, performedName, dateKey: event.date });
+    const prescription = paused ? null : sessionPrescription({ data: working, exercise, performedName, dateKey: event.date, unit });
     const at = typeof event.at === "string" && !Number.isNaN(Date.parse(event.at)) ? event.at : new Date().toISOString();
     const { exData: logged } = completeSet({
       exData, sets, setIndex, set: entered, exercise, progressionExercise, prescription,
-      data: working, todayKey: event.date, performedName, completedAt: at,
+      data: working, todayKey: event.date, performedName, completedAt: at, unit,
     });
     if (!planned && offline) {
       const added = Array.isArray(day.workout?.added) ? day.workout.added : [];
@@ -388,7 +391,7 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {},
     const prior = workout.exerciseOrder?.[id];
     if (prior && Date.parse(prior.at) >= Date.parse(event.at)) return false;
     const { sessions, dayName } = liftingSessionsFor(program, event.date, workout,
-      { data: working, currentDateKey, wearableScore, readiness });
+      { data: working, currentDateKey, wearableScore, readiness, unit });
     const exercises = sessions.find(session => session.id === id)?.lifting;
     if (!exercises || exercises.length !== names.length) return false;
     // Completed and skipped blocks anchor their original slots. A superset is
@@ -437,7 +440,7 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {},
       write(event.date, path, updated);
       return true;
     }
-    const actual = liftingSessionsFor(program, event.date, workout, { data: working, currentDateKey, wearableScore, readiness }).sessions;
+    const actual = liftingSessionsFor(program, event.date, workout, { data: working, currentDateKey, wearableScore, readiness, unit }).sessions;
     const offline = offlineSessions(event);
     const session = [...actual, ...offline].find(s => s.id === event.session && s.lifting.some(ex => ex.name === event.exercise));
     if (!session || !Number.isFinite(Date.parse(event.at))) return false;
@@ -476,7 +479,7 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {},
   // exercise is logged or skipped, as Finish does in the runner.
   const applyFinish = (event) => {
     const { sessions } = liftingSessionsFor(program, event.date, working[event.date]?.workout,
-      { data: working, currentDateKey, wearableScore, readiness });
+      { data: working, currentDateKey, wearableScore, readiness, unit });
     const at = typeof event.at === "string" && !Number.isNaN(Date.parse(event.at)) ? event.at : new Date().toISOString();
     let changed = false;
     const pinned = offlineSessions(event);
