@@ -9,6 +9,7 @@ import { writePendingSaves, readPendingSaves } from "../pendingSavesStore";
 import { readCache, writeCache } from "../appDataCache";
 import { readWearableSnapshot, writeWearableSnapshot } from "../wearableSnapshotCache";
 import { getAlertHistoryKey } from "../oura/alerts";
+import { entitlementCache } from "../billing/subscription";
 
 beforeEach(() => { localStorage.clear(); });
 afterEach(cleanup);
@@ -55,6 +56,27 @@ describe("account removal", () => {
     expect(localStorage.getItem("ot.climb/b/course/test")).toBeTruthy();
     expect(localStorage.getItem("0vt.watch.legacyOwner.v1")).toBe("a");
     expect(localStorage.getItem("ovt-deleted-cleanup-v1:a")).toBeNull();
+  });
+
+  it("removes the erased owner's rehearsal, climb units, Pro entitlement and device theme", async () => {
+    const kept = ["0vt.courseMapView.v1.", "0vt.courseDraft.v1.", "0vt.rehearsal.current.v1.", "0vt.climb.units."];
+    for (const owner of ["a", "b"]) {
+      for (const prefix of kept) localStorage.setItem(prefix + owner, "{}");
+      entitlementCache.write(owner, "2027-01-01T00:00:00.000Z");
+    }
+    localStorage.setItem("ovt-theme-v1", JSON.stringify({ owner: "b", theme: "whitepaperDark" }));
+    expect(await cleanDeletedDevice("a")).toBe(true);
+    for (const prefix of kept) {
+      expect(localStorage.getItem(prefix + "a")).toBeNull();
+      expect(localStorage.getItem(prefix + "b")).toBe("{}");
+    }
+    expect(entitlementCache.read("a")).toBeNull();
+    expect(entitlementCache.read("b")).toBe("2027-01-01T00:00:00.000Z");
+    // Another athlete's theme stays; the erased athlete's goes.
+    expect(localStorage.getItem("ovt-theme-v1")).toBeTruthy();
+    localStorage.setItem("ovt-theme-v1", JSON.stringify({ owner: "a", theme: "whitepaperDark" }));
+    expect(await cleanDeletedDevice("a")).toBe(true);
+    expect(localStorage.getItem("ovt-theme-v1")).toBeNull();
   });
 });
 
