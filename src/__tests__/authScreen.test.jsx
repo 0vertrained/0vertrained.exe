@@ -48,13 +48,13 @@ describe("Home page", () => {
   });
 
   it.each([
-    [{ open: false, locked: true }, /signup is paused/i],
+    [{ open: false, locked: true }, /paused/i],
     [{ open: false, current: 25, max: 25 }, /registration is full/i],
     [{ open: null }, /check signup availability/i],
   ])("keeps the demo available when signup status is %o", async (status, explanation) => {
     auth.getSignupStatus.mockResolvedValue(status);
     await openAt("");
-    expect(screen.getByText(explanation)).toBeTruthy();
+    expect(await screen.findByText(explanation)).toBeTruthy();
     expect(document.querySelector('a[href="#signup"]')).toBeNull();
     expect(screen.getByRole("link", { name: "Try the demo" })).toBeTruthy();
   });

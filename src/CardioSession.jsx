@@ -17,6 +17,15 @@ import { useWhoopBluetooth } from "./whoop/bluetooth";
 import { selectionHaptic } from "./native";
 
 const NBSP = "\u00a0";
+
+// Seconds of the session up to `at`, less finished pauses and any pause
+// still running.
+function activeSeconds(startedAt, at, pausedMs, pausedAt) {
+  if (!startedAt) return 0;
+  const open = pausedAt !== null ? Math.max(0, at - pausedAt) : 0;
+  return Math.max(0, Math.round((at - startedAt - pausedMs - open) / 1000));
+}
+
 const KIND = { work: "Work", rest: "Rest", warmup: "Warm-up", cooldown: "Cool-down", steady: "Steady" };
 
 function Stepper({ label, value, display, onChange, step, min, max }) {
@@ -42,10 +51,13 @@ export function CardioSession({ open, onClose, cardio, onLogTime, onStartAt, sho
   const [segIdx, setSegIdx] = useState(0);
   const [segEndsAt, setSegEndsAt] = useState(null);
   const [pausedRemaining, setPausedRemaining] = useState(null);
-  const [now, setNow] = useState(Date.now());
-  const startedAtRef = useRef(null);
+  const [now, setNow] = useState(() => Date.now());
   const [startedAt, setStartedAt] = useState(null);
-  const elapsedRef = useRef(0);
+  // Time spent paused is not session time. Resume pushes the segment's end
+  // out by the pause, so it comes off every elapsed reading.
+  const [pausedAt, setPausedAt] = useState(null);
+  const [pausedMs, setPausedMs] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
   const wasOpen = useRef(false);
   const pulse = useRef(null);
   const strap = useWhoopBluetooth();
@@ -60,8 +72,7 @@ export function CardioSession({ open, onClose, cardio, onLogTime, onStartAt, sho
       setPhase("setup");
       setPlan(suggested || normalizePlan(CARDIO_PRESETS[0]));
       setSegIdx(0); setSegEndsAt(null); setPausedRemaining(null);
-      elapsedRef.current = 0; startedAtRef.current = null;
-      setStartedAt(null);
+      setStartedAt(null); setPausedAt(null); setPausedMs(0); setElapsed(0);
     }
     wasOpen.current = open;
   }, [open, suggested]);
@@ -89,47 +100,57 @@ export function CardioSession({ open, onClose, cardio, onLogTime, onStartAt, sho
       setSegEndsAt(deadline);
     } else {
       triggerHaptic([300, 100, 300, 100, 300], hapticsEnabled);
-      elapsedRef.current = Math.round((deadline - startedAtRef.current) / 1000);
+      setElapsed(activeSeconds(startedAt, deadline, pausedMs, null));
       pulse.current?.flush();
       setPhase("done");
     }
-  }, [phase, remaining, segEndsAt, segIdx, segments, hapticsEnabled, now]);
+  }, [phase, remaining, segEndsAt, segIdx, segments, hapticsEnabled, now, startedAt, pausedMs]);
 
   if (!open) return null;
 
   const start = () => {
-    startedAtRef.current = Date.now();
-    onStartAt?.(new Date(startedAtRef.current).toISOString());
-    setNow(startedAtRef.current);
-    setStartedAt(startedAtRef.current);
+    const at = Date.now();
+    onStartAt?.(new Date(at).toISOString());
+    setNow(at);
+    setStartedAt(at);
+    setPausedAt(null);
+    setPausedMs(0);
     setSegIdx(0);
-    setSegEndsAt(startedAtRef.current + segments[0].seconds * 1000);
+    setSegEndsAt(at + segments[0].seconds * 1000);
     setPhase("running");
   };
-  const pause = () => { setPausedRemaining(remaining); setSegEndsAt(null); };
-  const resume = () => { setSegEndsAt(Date.now() + (pausedRemaining ?? 0) * 1000); setPausedRemaining(null); };
+  const pause = () => { setPausedRemaining(remaining); setSegEndsAt(null); setPausedAt(Date.now()); };
+  const resume = () => {
+    const at = Date.now();
+    if (pausedAt !== null) setPausedMs(pausedMs + (at - pausedAt));
+    setPausedAt(null);
+    setSegEndsAt(at + (pausedRemaining ?? 0) * 1000);
+    setPausedRemaining(null);
+  };
+  const finish = () => {
+    pulse.current?.flush();
+    setElapsed(activeSeconds(startedAt, Date.now(), pausedMs, pausedAt));
+    setPhase("done");
+  };
   const skip = () => {
     if (segIdx < segments.length - 1) {
+      // Skipping out of a pause ends the pause.
+      const at = Date.now();
+      if (pausedAt !== null) setPausedMs(pausedMs + (at - pausedAt));
+      setPausedAt(null);
       setSegIdx(segIdx + 1);
-      setSegEndsAt(Date.now() + segments[segIdx + 1].seconds * 1000);
+      setSegEndsAt(at + segments[segIdx + 1].seconds * 1000);
       setPausedRemaining(null);
     } else {
-      elapsedRef.current = Math.round((Date.now() - startedAtRef.current) / 1000);
-      pulse.current?.flush();
-      setPhase("done");
+      finish();
     }
-  };
-  const endEarly = () => {
-    pulse.current?.flush();
-    elapsedRef.current = startedAtRef.current ? Math.round((Date.now() - startedAtRef.current) / 1000) : 0;
-    setPhase("done");
   };
 
   const workRounds = segments.filter(s => s.kind === "work").length;
   const completedRounds = segments.slice(0, segIdx).filter(s => s.kind === "work").length;
   const paused = phase === "running" && segEndsAt === null;
   const nextSeg = segments[segIdx + 1] || null;
-  const elapsedNow = phase === "running" && startedAt ? Math.max(0, Math.round((now - startedAt) / 1000)) : 0;
+  const elapsedNow = phase === "running" ? activeSeconds(startedAt, now, pausedMs, pausedAt) : 0;
   const steady = plan.kind === "steady";
   const planLine = steady ? `${fmtSeconds(plan.seconds)} steady` : `${plan.rounds}${NBSP}×${NBSP}${fmtSeconds(plan.work)} work${plan.rest ? ` · ${fmtSeconds(plan.rest)} rest` : ""}`;
   const title = cardio?.type || "Intervals";
@@ -206,7 +227,7 @@ export function CardioSession({ open, onClose, cardio, onLogTime, onStartAt, sho
               <button type="button" className="btn btn-p btn-lg btn-b" onClick={paused ? resume : pause}><Icon name={paused ? "play" : "pause"} size="s" />{paused ? "Resume" : "Pause"}</button>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 <button type="button" className="btn btn-s" onClick={skip}>Skip segment</button>
-                <button type="button" className="btn btn-s" onClick={endEarly}>End</button>
+                <button type="button" className="btn btn-s" onClick={finish}>End</button>
               </div>
             </div>
           </>
@@ -216,12 +237,12 @@ export function CardioSession({ open, onClose, cardio, onLogTime, onStartAt, sho
           <>
             <div className="main" style={{ alignItems: "center", justifyContent: "center", textAlign: "center", gap: 8 }}>
               <p className="stamp">Session over</p>
-              <p className="n-xl">{fmtSeconds(elapsedRef.current)}</p>
+              <p className="n-xl">{fmtSeconds(elapsed)}</p>
               <p className="t-s c2">{steady ? `${fmtSeconds(plan.seconds)} planned` : `${workRounds} rounds planned`} · {title}</p>
               {pulseSummary && <div style={{ width: "100%", textAlign: "left" }}><WorkoutPulseTimeline summary={pulseSummary} /></div>}
             </div>
             <div className="foot">
-              <button type="button" className="btn btn-p btn-lg btn-b" onClick={() => { onLogTime?.(fmtSeconds(elapsedRef.current)); showToast?.("Time logged"); onClose(); }}>Log {fmtSeconds(elapsedRef.current)} to today</button>
+              <button type="button" className="btn btn-p btn-lg btn-b" onClick={() => { onLogTime?.(fmtSeconds(elapsed)); showToast?.("Time logged"); onClose(); }}>Log {fmtSeconds(elapsed)} to today</button>
               <button type="button" className="btn btn-s btn-b" onClick={onClose}>Close without logging</button>
             </div>
           </>

@@ -53,6 +53,37 @@ describe("first workout flow", () => {
     expect(screen.getByLabelText("Weight (lb)").value).toBe("100");
   });
 
+  it("starts another date from yesterday, so it saves without picking a date", async () => {
+    const days = {};
+    render(<FirstWorkoutLogger todayKey={todayKey} onSave={(date, update) => { days[date] = update(days[date]); return true; }} />);
+    fill("When", "earlier");
+    expect(screen.getByLabelText("Workout date").value).toBe("2026-11-28");
+    fill("Workout date", "2026-11-20");
+    fill("Exercise", "Bench Press"); fill("Reps", "6"); fill("Weight (lb)", "135");
+    click("Save set");
+    await screen.findByRole("heading", { name: "Workout saved" });
+    expect(days["2026-11-20"].workout.exercises["Bench Press"].sets[0].reps).toBe("6");
+  });
+
+  it("ignores a Done tap that lands as the saved view appears", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    try {
+      const onClose = vi.fn();
+      render(<FirstWorkoutLogger todayKey={todayKey} onClose={onClose} onSave={() => true} />);
+      fill("Exercise", "Bench Press"); fill("Reps", "6"); fill("Weight (lb)", "135");
+      click("Save set");
+      await screen.findByRole("heading", { name: "Workout saved" });
+      now.mockReturnValue(1_000_200);
+      click("Done");
+      expect(onClose).not.toHaveBeenCalled();
+      now.mockReturnValue(1_000_600);
+      click("Done");
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("switches a typed lb load to kg without rounding away its stored value", async () => {
     let day;
     render(<FirstWorkoutLogger todayKey={todayKey} onSave={(date, update) => { day = update(day); return true; }} />);

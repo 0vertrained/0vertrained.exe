@@ -15,6 +15,7 @@ function Field({ label, value, onChange, ...props }) {
   </label>;
 }
 
+const SAVED_TAP_GUARD_MS = 500;
 const dayLabel = date => new Date(date + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 export default function FirstWorkoutLogger({ renderNextSession, todayKey, unit: initialUnit = "lb", initialKind = "lift", entries = {}, onSave, onClose, onPlan, isOnline = true }) {
@@ -32,6 +33,10 @@ export default function FirstWorkoutLogger({ renderNextSession, todayKey, unit: 
   const id = useRef(null);
   const submitting = useRef(false);
   const feedback = useRef(null);
+  // The saved view replaces the form in place. A fast second tap on Save must
+  // not land on a button that leaves the flow before the athlete sees it.
+  const savedAt = useRef(0);
+  const leaveSaved = action => { if (Date.now() - savedAt.current >= SAVED_TAP_GUARD_MS) action(); };
   const mode = liftMode(draft.name, draft.bodyweight);
   const isLift = draft.kind === "lift";
   const hold = mode === TRACKING_MODES.TIMED_HOLD;
@@ -74,6 +79,7 @@ export default function FirstWorkoutLogger({ renderNextSession, todayKey, unit: 
       const log = prepareQuickLog(draft, { id: id.current, todayKey, unit, completedAt: new Date().toISOString() });
       const result = await onSave(log.date, current => mergeQuickLog(current, log, editing));
       if (result !== true && result?.ok !== true) throw Error(result?.error || "Couldn’t save this workout. Your details are still here.");
+      savedAt.current = Date.now();
       setSaved(log);
       setEditing(null);
     } catch (reason) {
@@ -102,8 +108,8 @@ export default function FirstWorkoutLogger({ renderNextSession, todayKey, unit: 
         {saved.kind === "lift" && <button className="btn btn-p btn-b" onClick={addAnother}>Add another set</button>}
         <button className="btn btn-s btn-b" onClick={edit}>Edit log</button>
         {renderNextSession?.(saved)}
-        {onPlan && <button className="btn btn-s btn-b" onClick={onPlan}>Set up my plan</button>}
-        <button className="btn btn-s btn-b" onClick={close}>Done</button>
+        {onPlan && <button className="btn btn-s btn-b" onClick={() => leaveSaved(onPlan)}>Set up my plan</button>}
+        <button className="btn btn-s btn-b" onClick={() => leaveSaved(close)}>Done</button>
       </div> : <form className="main first-workout-content" onSubmit={submit} noValidate>
         <fieldset className="first-workout-fields" disabled={saving}>
           {!editing && <div className="seg" role="group" aria-label="Workout type">
@@ -115,7 +121,8 @@ export default function FirstWorkoutLogger({ renderNextSession, todayKey, unit: 
               <select className="input" value={dateChoice} onChange={event => {
                 const choice = event.target.value;
                 setDateChoice(choice);
-                change("date", choice === "today" ? todayKey : choice === "yesterday" ? shiftDate(todayKey, -1) : "");
+                // Another date starts from yesterday, a valid date to adjust.
+                change("date", choice === "today" ? todayKey : shiftDate(todayKey, -1));
               }}>
                 <option value="today">Today</option><option value="yesterday">Yesterday</option><option value="earlier">Another date</option>
               </select>
