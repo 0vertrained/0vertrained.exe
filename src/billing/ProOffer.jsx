@@ -3,6 +3,16 @@ import { TERMS_HREF, PRIVACY_HREF } from "../landing/PublicFooter";
 import { PRO_ANNUAL, PRO_MONTHLY } from "./products";
 import { usePro } from "./useProSubscription";
 
+// The billing period the App Store reports for a product, as
+// { unit: "day" | "week" | "month" | "year", value }. Without one, the
+// product id says it.
+const PERIOD_UNITS = ["day", "week", "month", "year"];
+export function periodLabel(product) {
+  const { unit, value = 1 } = product?.period || {};
+  if (PERIOD_UNITS.includes(unit) && Number.isInteger(value) && value >= 1) return value === 1 ? unit : `${value} ${unit}s`;
+  return product?.id === PRO_MONTHLY ? "month" : product?.id === PRO_ANNUAL ? "year" : null;
+}
+
 export function ProOffer() {
   const pro = usePro();
   useEffect(() => {
@@ -18,7 +28,7 @@ export function ProOffer() {
       {[PRO_MONTHLY, PRO_ANNUAL].map(id => {
         const product = pro.products.find(p => p.id === id);
         return product && <button type="button" className="btn btn-p btn-b" key={id} disabled={!pro.ready || pro.busy}
-          onClick={() => pro.controller.buy(id)}>Subscribe · {product.price} / {id === PRO_MONTHLY ? "month" : "year"}</button>;
+          onClick={() => pro.controller.buy(id)}>Subscribe · {product.price} / {periodLabel(product)}</button>;
       })}
       {!pro.products.length && !pro.busy && <button type="button" className="btn btn-s" onClick={() => pro.controller.loadProducts()}>Check App Store prices</button>}
     </>}

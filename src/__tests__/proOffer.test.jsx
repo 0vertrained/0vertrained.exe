@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PreviewProOffer, ProOffer } from "../billing/ProOffer";
+import { PreviewProOffer, ProOffer, periodLabel } from "../billing/ProOffer";
 import { ProContext } from "../billing/useProSubscription";
 import { PRO_MONTHLY, PRO_ANNUAL } from "../billing/products";
 
@@ -29,6 +29,18 @@ describe("Pro storefront", () => {
     render(<ProContext.Provider value={{ required: true, native: true, ready: false, products: [offers[0]], controller: controller() }}><ProOffer /></ProContext.Provider>);
     expect(screen.getByRole("button", { name: /€8,99/ }).disabled).toBe(true);
     expect(screen.queryByText(/70,99/)).toBeNull();
+  });
+  it("labels each price with the billing period the App Store reports", () => {
+    const reported = [{ id: PRO_MONTHLY, price: "$24.99", period: { unit: "month", value: 3 } }, { id: PRO_ANNUAL, price: "$4.99", period: { unit: "week", value: 1 } }];
+    render(<ProContext.Provider value={{ required: true, allowed: false, ready: true, native: true, products: reported, controller: controller() }}><ProOffer /></ProContext.Provider>);
+    expect(screen.getByRole("button", { name: "Subscribe · $24.99 / 3 months" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Subscribe · $4.99 / week" })).toBeTruthy();
+  });
+  it("falls back to the product's own period when the App Store doesn't report one", () => {
+    expect(periodLabel({ id: PRO_MONTHLY })).toBe("month");
+    expect(periodLabel({ id: PRO_ANNUAL, period: { unit: "fortnight", value: 1 } })).toBe("year");
+    expect(periodLabel({ id: PRO_ANNUAL, period: { unit: "year", value: 0 } })).toBe("year");
+    expect(periodLabel({ id: "unknown" })).toBeNull();
   });
   it("shows no paywall or StoreKit request in the unmonetized beta", () => {
     const api = controller();

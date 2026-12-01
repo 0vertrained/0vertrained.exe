@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { createSubscription, trainingProgramForAccess } from "../billing/subscription";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { OWNED_ELSEWHERE, createSubscription, entitlementCache, forgetProEntitlement, trainingProgramForAccess } from "../billing/subscription";
 import { resolveCustomTrainingDay } from "../customTrainingDay";
 import { PRO_MONTHLY } from "../billing/products";
 
@@ -8,15 +8,17 @@ const expiry = new Date(Date.now() + 120_000).toISOString();
 const inactive = { owner, activeUntil: null };
 const paid = { owner, activeUntil: expiry };
 const purchase = { status: "purchased", id: "42", transaction: "signed-by-apple" };
-function setup() {
+function setup({ native = true } = {}) {
   let online = true;
   const lookup = vi.fn(async (_owner, transaction) => transaction ? paid : inactive);
   const store = { products: vi.fn(async () => ({ products: [{ id: PRO_MONTHLY, price: "$8.00" }] })),
     current: vi.fn(async () => ({ transactions: [] })), purchase: vi.fn(async () => purchase),
     finish: vi.fn(), clearConfirmation: vi.fn(), restore: vi.fn(async () => ({ transactions: [] })), manage: vi.fn() };
-  const ctl = createSubscription({ owner, online: () => online, store, lookup });
+  const ctl = createSubscription({ owner, online: () => online, store: native ? store : null, lookup });
   return { ctl, store, lookup, offline: () => { online = false; } };
 }
+const refusal = (status, extra = {}) => Object.assign(new Error("Refused"), { status, ...extra });
+beforeEach(() => localStorage.clear());
 describe("Pro purchase and restore", () => {
   it("requires a verified account and a localized available product before presenting checkout", async () => {
     const { ctl, store, lookup } = setup();
@@ -77,6 +79,81 @@ describe("Pro purchase and restore", () => {
     store.purchase.mockImplementation(async () => { ctl.close(); return purchase; });
     await ctl.buy(PRO_MONTHLY); expect(store.finish).not.toHaveBeenCalled();
   });
+  it("says when Apple credits the purchase to another 0VERTRAINED account and leaves it unfinished", async () => {
+    const { ctl, store, lookup } = setup();
+    await ctl.loadProducts(); await ctl.refresh();
+    lookup.mockResolvedValueOnce(inactive).mockRejectedValueOnce(refusal(403, { ownedByAnotherAccount: true }));
+    await ctl.buy(PRO_MONTHLY);
+    expect(ctl.snapshot().message).toBe(OWNED_ELSEWHERE);
+    expect(store.finish).not.toHaveBeenCalled();
+    expect(ctl.snapshot().activeUntil).toBeNull();
+  });
+  it("explains a restore or a check that finds the subscription now with another account", async () => {
+    const { ctl, store, lookup } = setup();
+    store.restore.mockResolvedValue({ transactions: [purchase] });
+    lookup.mockResolvedValue({ ...inactive, ownedByAnotherAccount: true });
+    await ctl.restore();
+    expect(ctl.snapshot().message).toBe(OWNED_ELSEWHERE);
+    await ctl.refresh();
+    expect(ctl.snapshot().message).toBe(OWNED_ELSEWHERE);
+    lookup.mockResolvedValue({ ...paid, ownedByAnotherAccount: true });
+    await ctl.refresh();
+    expect(ctl.snapshot().message).toBe("");
+  });
+});
+
+describe("Pro access before the server answers", () => {
+  const cached = () => entitlementCache.read(owner);
+  it("starts from this athlete's last verified entitlement without counting it as a server answer", () => {
+    entitlementCache.write(owner, expiry);
+    const { ctl } = setup();
+    expect(ctl.snapshot()).toMatchObject({ activeUntil: expiry, active: true, ready: false });
+    expect(createSubscription({ owner: "athlete-b", online: () => true, lookup: vi.fn() }).snapshot().activeUntil).toBeNull();
+  });
+  it("records each server answer, including the loss of access", async () => {
+    const { ctl, lookup } = setup();
+    lookup.mockResolvedValueOnce(paid);
+    await ctl.refresh();
+    expect(cached()).toBe(expiry);
+    expect(ctl.snapshot().ready).toBe(true);
+    await ctl.refresh();
+    expect(cached()).toBeNull();
+    expect(ctl.snapshot()).toMatchObject({ activeUntil: null, ready: true });
+  });
+  it("keeps a web subscriber's verified access while offline or when the server can't answer", async () => {
+    entitlementCache.write(owner, expiry);
+    const { ctl, lookup, offline } = setup({ native: false });
+    lookup.mockRejectedValueOnce(refusal(503));
+    await ctl.refresh();
+    expect(ctl.snapshot()).toMatchObject({ activeUntil: expiry, active: true, ready: false });
+    offline();
+    await ctl.refresh();
+    expect(ctl.snapshot()).toMatchObject({ activeUntil: expiry, active: true, ready: false });
+  });
+  it("lets a saved entitlement lapse at its expiry", () => {
+    entitlementCache.write(owner, new Date(Date.now() - 1_000).toISOString());
+    expect(setup().ctl.snapshot()).toMatchObject({ active: false, ready: false });
+  });
+  it("forgets the saved entitlement when the server refuses the athlete or the account is deleted", async () => {
+    entitlementCache.write(owner, expiry);
+    const { ctl, lookup } = setup();
+    lookup.mockRejectedValueOnce(refusal(403));
+    await ctl.refresh();
+    expect(cached()).toBeNull();
+    expect(ctl.snapshot().activeUntil).toBeNull();
+    entitlementCache.write(owner, expiry);
+    forgetProEntitlement(owner);
+    expect(cached()).toBeNull();
+  });
+  it("ignores a damaged saved value", () => {
+    localStorage.setItem("ovt-pro-entitlement:" + owner, "{not json");
+    expect(cached()).toBeNull();
+    localStorage.setItem("ovt-pro-entitlement:" + owner, JSON.stringify({ activeUntil: "soon" }));
+    expect(setup().ctl.snapshot().activeUntil).toBeNull();
+  });
+});
+
+describe("Pro programs", () => {
   it("downgrade retains the planned day and previous logged prescriptions", () => {
     const program = { Friday: { type: "Lift", adaptivePlan: { version: 1 }, lifting: [{ name: "Bench Press" }] } };
     expect(trainingProgramForAccess(program, true)).toBe(program);
