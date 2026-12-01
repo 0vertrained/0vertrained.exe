@@ -1,5 +1,9 @@
+import { revokeProviderGrants } from "./_provider-revoke.js";
+import { getAccessTokenForAccount } from "./strava-auth.js";
+
 // Delete the authenticated identity. The foreign keys on auth.users remove the
 // athlete's ledger, integrations, OAuth credentials, push subscriptions and profile.
+// Provider access is withdrawn first, while the stored tokens still exist.
 const reply = (status, body) => Response.json(body, {
   status, headers: { "cache-control": "no-store" },
 });
@@ -31,6 +35,10 @@ export default async function deleteAccount(request) {
     if (check.status === 429) return reply(429, { error: "Too many attempts. Wait a few minutes and try again." });
     if (!check.ok) return check.status >= 500 ? reply(503, { error: "Try again when the service is available." }) : reply(403, { error: "The current password did not match." });
     if ((await check.json()).user?.id !== user.id) return reply(403, { error: "Could not confirm your identity." });
+
+    // Best effort and bounded to a few seconds: deletion continues whatever
+    // Oura, WHOOP or Strava answer.
+    await revokeProviderGrants(url, service, user.id, { refresh: { strava: getAccessTokenForAccount } });
 
     const result = await fetch(authUrl + "/admin/users/" + encodeURIComponent(user.id), {
       method: "DELETE", headers: { apikey: service, authorization: "Bearer " + service },

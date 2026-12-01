@@ -1,4 +1,6 @@
 import { finishNativeProvider } from "./_ios-provider.js";
+import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
+import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/oura-auth.js
 import { PROVIDERS, storeProviderOAuthState, consumeProviderOAuthState, randomState, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 import { shapeBedtime, shapeMornings, shapeResilience, shapeStress, shapeTags } from "./_oura-extras.js";
@@ -9,7 +11,8 @@ import { shapeBedtime, shapeMornings, shapeResilience, shapeStress, shapeTags } 
 // • GET /api/oura/auth — initiates OAuth flow, redirects to Oura authorize URL
 // • GET /api/oura/callback — handles OAuth callback, exchanges code for tokens
 // • GET /api/oura/status — returns safe token/sync status without exposing tokens
-// • POST /api/oura/disconnect — deletes the caller's Oura tokens and cached data
+// • POST /api/oura/disconnect — revokes access at Oura (best effort), then
+//   deletes the caller's Oura tokens and cached data
 // • GET /api/oura/extras — daytime stress, resilience and the bedtime window,
 //   read live from Oura for the caller (nothing stored)
 // • GET /api/oura/tags — the caller's Oura tags and the mornings after them,
@@ -19,6 +22,8 @@ import { shapeBedtime, shapeMornings, shapeResilience, shapeStress, shapeTags } 
 // • User ownership is derived from a verified Supabase Bearer token, never query params.
 // • OAuth state is a single-use, expiring row in provider_oauth_state
 //   (consumed and deleted on callback), not a self-verifying signed token.
+// • The callback links only in the browser that started the flow
+//   (_oauth-binding.js).
 // • Client secret only in Netlify env vars (never browser).
 // • Tokens stored in Supabase via service_role key (server-to-server).
 
@@ -254,7 +259,8 @@ async function handleAuth(req) {
   authorizeUrl.searchParams.set("scope", OURA_SCOPES.join(" "));
 
   const wantsJson = (req.headers.get("accept") || "").includes("application/json");
-  return wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString());
+  return withCookie(wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString()),
+    oauthBindingCookie(PROVIDERS.OURA, state));
 }
 
 async function handleStatus(req) {
@@ -370,6 +376,10 @@ async function handleDisconnect(req) {
   try { userId = await resolveUserIdFromBearer(req); }
   catch { userId = null; }
   if (!userId) return json({ error: "Not authenticated" }, 401);
+
+  // Withdraw this app's access at Oura while the token still exists. Best
+  // effort and bounded: the deletion below runs whatever Oura answers.
+  await revokeProviderGrants(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId, { provider: PROVIDERS.OURA });
 
   try {
     for (const table of ["oura_data", "oura_tokens"]) {
@@ -702,6 +712,8 @@ async function handleCallback(req) {
 
   if (error) return redirect(`/settings?oura_error=${encodeURIComponent(error)}`);
   if (!code || !state) return json({ error: "Missing code or state" }, 400);
+  // A state started in another browser (or by someone else) never links.
+  if (!oauthBindingMatches(req, PROVIDERS.OURA, state)) return redirect(`/settings?oura_error=state_token_mismatch`);
 
   // Consume the single-use state row. Returns the userId and deletes
   // the row atomically, so a replayed callback (same state twice) fails.
@@ -993,7 +1005,7 @@ export default async (req) => {
   if (url.pathname.endsWith("/api/oura/auth")) {
     return await handleAuth(req);
   } else if (url.pathname.endsWith("/api/oura/callback")) {
-    return finishNativeProvider(req, await handleCallback(req), "oura");
+    return finishNativeProvider(req, withCookie(await handleCallback(req), clearOAuthBindingCookie(PROVIDERS.OURA)), "oura");
   } else if (url.pathname.endsWith("/api/oura/status")) {
     return await handleStatus(req);
   } else if (url.pathname.endsWith("/api/oura/counts")) {

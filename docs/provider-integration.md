@@ -79,7 +79,15 @@ Strava doesn't sign its webhook events, so the handler treats each one as a hint
 - A deauthorization purges a user's Strava data only after Strava itself refuses the stored token. If Strava can't answer, the handler returns 503 so Strava retries the delivery.
 - An activity delete removes the stored row only after Strava answers 404 for that activity.
 - Events for athletes nobody connected are acknowledged and not stored, bodies over 4 KB are refused, and only the fields the handler uses are kept.
-- With `STRAVA_WEBHOOK_SECRET` set, the callback is `/api/strava/webhook/<secret>` and every other webhook path answers 404. Use a long random value, and register that full URL as the subscription's `callback_url`. `STRAVA_SUBSCRIPTION_ID`, when set, refuses events from any other subscription.
+- The callback is `/api/strava/webhook/<STRAVA_WEBHOOK_SECRET>` and every other webhook path answers 404. Use a long random value, and register that full URL as the subscription's `callback_url`. Without the secret, every webhook request is refused and logged.
+- Events are accepted only from `STRAVA_SUBSCRIPTION_ID`. Strava returns the id when the subscription is created; until it's set, events are refused with 403 and logged. The creation handshake needs only the secret path and `STRAVA_WEBHOOK_VERIFY_TOKEN`.
+
+### Connecting and disconnecting
+
+- Starting a connection sets a short-lived, HttpOnly cookie with a hash of the OAuth state, scoped to `/api/<provider>/callback`. The callback refuses to link an account without the matching cookie, so a link started by someone else can't connect an athlete's provider account to theirs. On iPhone the cookie is set by `/api/ios-provider` inside the system authentication session.
+- Strava's consent screen is shown on every connection (`approval_prompt=force`).
+- Disconnecting, and deleting the account, first asks the provider to revoke this app's access: Strava's deauthorize endpoint, Oura's token revocation endpoint and WHOOP's v2 user access endpoint. Each attempt is best effort, ends within 4 seconds and never blocks the local deletion. An expired Strava token is refreshed first; an expired Oura or WHOOP token is skipped.
+- `provider_raw_payloads` rows expire at `retain_until` (14 days). A new Strava sample deletes that athlete's expired rows, and the hourly `wearable-prefetch` job deletes everyone's.
 
 ### Required env vars
 

@@ -22,7 +22,7 @@ import {
   SYNC_DAYS as WHOOP_SYNC_DAYS,
   TOKEN_NEAR_EXPIRY_MS as WHOOP_TOKEN_NEAR_EXPIRY_MS,
 } from "./whoop-auth.js";
-import { PROVIDERS, resolveProviderTokens, listProviderConnectedUserIds } from "./_provider-standard.js";
+import { PROVIDERS, resolveProviderTokens, listProviderConnectedUserIds, purgeExpiredRawPayloads } from "./_provider-standard.js";
 
 const SECURITY_HEADERS = { "content-type": "application/json", "x-content-type-options": "nosniff" };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: SECURITY_HEADERS });
@@ -499,6 +499,10 @@ export default async (req) => {
     summary.ok = false;
     summary.whoop.error = e?.message || String(e);
   }
+
+  // Raw provider samples are short-retention troubleshooting copies. Delete
+  // every athlete's expired rows once an hour; a failure retries next hour.
+  summary.rawPayloadsPurged = await purgeExpiredRawPayloads(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 
   return json(summary, summary.ok ? 200 : 207);
 };

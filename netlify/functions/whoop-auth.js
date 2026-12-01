@@ -1,4 +1,6 @@
 import { finishNativeProvider } from "./_ios-provider.js";
+import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
+import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/whoop-auth.js
 import { PROVIDERS, consumeProviderOAuthState, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 
@@ -13,12 +15,14 @@ import { PROVIDERS, consumeProviderOAuthState, resolveProviderTokens, persistPro
 //                                from query params.
 // • GET  /api/whoop/status     — safe token/sync status, no tokens exposed.
 // • POST /api/whoop/sync       — caller-authenticated manual 14-day sync.
-// • POST /api/whoop/disconnect — deletes the caller's Whoop tokens + data.
+// • POST /api/whoop/disconnect — revokes access at WHOOP (best effort), then
+//                                deletes the caller's Whoop tokens + data.
 //
 // Security (mirrors netlify/functions/oura-auth.js):
 // • User ownership is derived from a verified Supabase Bearer token, never query
 //   params or request body, for auth/status/sync/disconnect.
-// • The callback trusts ONLY the whoop_oauth_state table for ownership.
+// • The callback trusts ONLY the whoop_oauth_state table for ownership, and
+//   links only in the browser that started the flow (_oauth-binding.js).
 // • Self-generated CSRF state is exactly 8 URL-safe chars (Whoop requirement),
 //   stored via service_role with a 10-minute TTL and atomically claimed at callback.
 // • WHOOP_CLIENT_SECRET lives only in Netlify env vars (never browser / never
@@ -155,7 +159,8 @@ async function handleAuth(req) {
   authorizeUrl.searchParams.set("state", state);
 
   const wantsJson = (req.headers.get("accept") || "").includes("application/json");
-  return wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString());
+  return withCookie(wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString()),
+    oauthBindingCookie(PROVIDERS.WHOOP, state));
 }
 
 // Route: GET /api/whoop/callback
@@ -178,6 +183,8 @@ async function handleCallback(req) {
   if (error) return redirect(`/?whoop_error=${encodeURIComponent(error)}#/settings`);
   if (!code || !state) return json({ error: "Missing code or state" }, 400);
   if (state.length !== STATE_LEN) return json({ error: "Invalid state" }, 400);
+  // A state started in another browser (or by someone else) never links.
+  if (!oauthBindingMatches(req, PROVIDERS.WHOOP, state)) return redirect(`/?whoop_error=state_token_mismatch#/settings`);
 
   // Ownership is derived ONLY from the server-side state table, never the query.
   const userId = await consumeProviderOAuthState(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.WHOOP, state });
@@ -362,6 +369,10 @@ async function handleDisconnect(req) {
   try { userId = await resolveUserIdFromBearer(req); }
   catch { userId = null; }
   if (!userId) return json({ error: "Not authenticated" }, 401);
+
+  // Withdraw this app's access at WHOOP while the token still exists. Best
+  // effort and bounded: the deletion below runs whatever WHOOP answers.
+  await revokeProviderGrants(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId, { provider: PROVIDERS.WHOOP });
 
   try {
     for (const table of ["whoop_data", "whoop_tokens", "whoop_oauth_state"]) {
@@ -980,7 +991,7 @@ export default async (req) => {
   if (url.pathname.endsWith("/api/whoop/auth")) {
     return await handleAuth(req);
   } else if (url.pathname.endsWith("/api/whoop/callback")) {
-    return finishNativeProvider(req, await handleCallback(req), "whoop");
+    return finishNativeProvider(req, withCookie(await handleCallback(req), clearOAuthBindingCookie(PROVIDERS.WHOOP)), "whoop");
   } else if (url.pathname.endsWith("/api/whoop/status")) {
     return await handleStatus(req);
   } else if (url.pathname.endsWith("/api/whoop/sync")) {

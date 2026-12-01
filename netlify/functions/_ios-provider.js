@@ -1,6 +1,11 @@
+import { clearOAuthBindingCookie, oauthBindingCookie } from "./_oauth-binding.js";
+
 // OAuth itself still runs through each provider's normal single-use state
-// verification and token exchange. The short-lived browser cookie only selects
-// the completion destination for an iPhone system web-authentication session.
+// verification and token exchange. The short-lived ot_auth_ cookie selects the
+// completion destination for an iPhone system web-authentication session. That
+// session doesn't share the app's cookies, so this redirect, the first request
+// inside it, also sets the cookie that binds the callback to it
+// (see _oauth-binding.js).
 const providers = {
   oura: "https://cloud.ouraring.com/oauth/authorize",
   strava: "https://www.strava.com/oauth/authorize",
@@ -20,10 +25,10 @@ export function startNativeProvider(req) {
   if (target.username || target.password || target.origin + target.pathname !== providers[provider] ||
       callback.origin !== input.origin || callback.pathname !== "/api/" + provider + "/callback" ||
       !/^[a-zA-Z0-9_-]{8,128}$/.test(state)) return new Response(null, { status: 400 });
-  return new Response(null, { status: 302, headers: {
-    location: target.href, "cache-control": "no-store", "referrer-policy": "no-referrer",
-    "set-cookie": `ot_auth_${provider}=${state}; Path=${callback.pathname}; Max-Age=600; HttpOnly; Secure; SameSite=Lax`,
-  } });
+  const headers = new Headers({ location: target.href, "cache-control": "no-store", "referrer-policy": "no-referrer" });
+  headers.append("set-cookie", `ot_auth_${provider}=${state}; Path=${callback.pathname}; Max-Age=600; HttpOnly; Secure; SameSite=Lax`);
+  headers.append("set-cookie", oauthBindingCookie(provider, state));
+  return new Response(null, { status: 302, headers });
 }
 
 export function finishNativeProvider(req, response, provider) {
@@ -40,8 +45,8 @@ export function finishNativeProvider(req, response, provider) {
     const error = returned.get(provider + "_error");
     result.set(provider + "_error", /^[a-zA-Z0-9_]{1,48}$/.test(error || "") ? error : "connection_failed");
   }
-  return new Response(null, { status: 302, headers: {
-    location: "ovt-provider://completed?" + result, "cache-control": "no-store", "referrer-policy": "no-referrer",
-    "set-cookie": `ot_auth_${provider}=; Path=/api/${provider}/callback; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
-  } });
+  const headers = new Headers({ location: "ovt-provider://completed?" + result, "cache-control": "no-store", "referrer-policy": "no-referrer" });
+  headers.append("set-cookie", `ot_auth_${provider}=; Path=/api/${provider}/callback; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
+  headers.append("set-cookie", clearOAuthBindingCookie(provider));
+  return new Response(null, { status: 302, headers });
 }

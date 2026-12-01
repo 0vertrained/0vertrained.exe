@@ -303,6 +303,24 @@ export async function deleteProviderData(supabaseUrl, serviceKey, userId, provid
   return true;
 }
 
+// provider_raw_payloads rows carry their own retain_until (14 days by
+// default). Deletes the expired ones: one athlete's after each new write, or
+// everyone's from the hourly scheduled job. Never throws.
+export async function purgeExpiredRawPayloads(supabaseUrl, serviceKey, { userId = null, now = new Date() } = {}) {
+  if (!supabaseUrl || !serviceKey) return false;
+  const filters = new URLSearchParams({ retain_until: "lt." + now.toISOString() });
+  if (userId) filters.set("user_id", "eq." + userId);
+  try {
+    const r = await fetch(`${supabaseUrl}/rest/v1/provider_raw_payloads?${filters}`, {
+      method: "DELETE",
+      headers: serviceHeaders(serviceKey, { "Prefer": "return=minimal" }),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function logSyncEvent(supabaseUrl, serviceKey, { userId, source, eventType = "sync", status = "success", counts = {}, message = "", days = null }) {
   if (!supabaseUrl || !serviceKey || !userId || !source) return false;
   try {
@@ -539,6 +557,7 @@ export default {
   decryptAccountTokens,
   updateConnectedAccount,
   deleteProviderData,
+  purgeExpiredRawPayloads,
   logSyncEvent,
   hashPayload,
   tokenEncryptionConfigured,
