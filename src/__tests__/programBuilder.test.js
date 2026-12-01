@@ -92,6 +92,29 @@ describe("normalizeProgramBuilderInput", () => {
     const rest = recommendRestDays({ trainingDaysPerWeek: 3, goal: "basic_fitness" });
     expect(rest.length).toBe(4);
   });
+
+  it("never warns about the spacing of its own default days", () => {
+    for (const goal of PROGRAM_BUILDER_GOAL_IDS) {
+      for (const trainingDaysPerWeek of [undefined, ...TRAINING_DAY_OPTIONS]) {
+        for (const experience of EXPERIENCE_LEVELS.map((level) => level.id)) {
+          const plan = buildProgramPlan({ goal, trainingDaysPerWeek, experience });
+          expect(plan.warnings, `${goal} · ${trainingDaysPerWeek ?? "default"} days · ${experience}`).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it("spaces the default hybrid and three-day weeks", () => {
+    const hybrid = normalizeProgramBuilderInput({ goal: "hybrid" });
+    expect(hybrid.restDays).toEqual(["Tuesday", "Thursday", "Sunday"]);
+    expect(buildWeeklySchedule({ goal: "hybrid" }).Saturday).toBe("long_run");
+    expect(normalizeProgramBuilderInput({ goal: "strength" }).restDays).toEqual(["Tuesday", "Thursday", "Saturday", "Sunday"]);
+    expect(recommendRestDays({ trainingDaysPerWeek: 3, goal: "basic_fitness" })).toEqual(["Tuesday", "Thursday", "Saturday", "Sunday"]);
+    // A chosen week is kept as chosen, and its warning still shows.
+    const chosen = buildProgramPlan({ goal: "hybrid", restDays: ["Wednesday", "Thursday", "Sunday"] });
+    expect(chosen.input.restDays).toEqual(["Wednesday", "Thursday", "Sunday"]);
+    expect(chosen.warnings.join(" ")).toMatch(/sits close to another/);
+  });
 });
 
 describe("buildWeeklySchedule", () => {

@@ -4,7 +4,7 @@
 // morning and evening sessions) through onSaveProgram, and loading a preset
 // keeps an active race plan. Train owns the top bar and which screen shows.
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { DEFAULT_PROGRAM, DAYS, PROGRAM_PRESETS, PRESET_LINEUP, ORIGINAL_PRESET_IDS, RESEARCH_PRESET_IDS, presetProgram, getTodayKey } from "./constants";
 import { resolveTrackingMode, TRACKING_MODES } from "./workoutLogging";
 import { seedSupersetPrefsFromProgram } from "./liftLogPrefs";
@@ -89,14 +89,14 @@ function WeekStrip({ program }) {
 }
 
 // One session's lifting and run, as written.
-function SessionList({ session }) {
+export function SessionList({ session }) {
   return (
     <div style={column(2)}>
       {(session.label || session.title) && <p className="t-ss">{[session.label, session.title].filter(Boolean).join(" · ")}</p>}
       {session.emphasis && <p className="t-ss c2">{session.emphasis}</p>}
       {(session.lifting || []).map((ex, i) => (
         <p key={`${ex.name}-${i}`} className="t-s" style={{ display: "flex", gap: 8 }}>
-          <span className="grow">{ex.name}{ex.restSeconds && <small className="t-ss c2" style={{ display: "block" }}>{[ex.rir != null && `${ex.rir} reps in reserve`, `${ex.restSeconds} s rest`].filter(Boolean).join(" · ")}</small>}</span><span className="n-s c2">{ex.sets}×{ex.repMin && ex.repMin < ex.reps ? `${ex.repMin}–` : ""}{ex.reps}{targetUnit(ex)}</span>
+          <span className="grow">{ex.name}{(ex.rir != null || ex.restSeconds > 0) && <small className="t-ss c2" style={{ display: "block" }}>{[ex.rir != null && `${ex.rir} reps in reserve`, ex.restSeconds > 0 && `${ex.restSeconds} s rest`].filter(Boolean).join(" · ")}</small>}</span><span className="n-s c2">{ex.sets}×{ex.repMin && ex.repMin < ex.reps ? `${ex.repMin}–` : ""}{ex.reps}{targetUnit(ex)}</span>
         </p>
       ))}
       {session.cardio && (
@@ -379,16 +379,46 @@ export function ProgramHome({ owner, program, liveProgram, onSaveProgram, onEdit
 
 // ── The editor ───────────────────────────────────────────────────────────────
 
-function NumberField({ label, value, onChange, decimal = false }) {
+// The error sits outside the label, so it describes the field without
+// becoming part of its name.
+function FieldError({ id, children }) {
+  return <p id={id} className="err"><Icon name="warn" size="s" /><span>{children}</span></p>;
+}
+
+function NumberField({ label, value, onChange, onBlur, decimal = false, error = "" }) {
+  const id = useId();
   return (
-    <label className="field" style={{ flex: "1 1 0", minWidth: 0 }}>
-      <span className="lbl">{label}</span>
-      <input className="input n" type="number" inputMode={decimal ? "decimal" : "numeric"} value={value ?? ""} onChange={(event) => onChange(event.target.value)} />
-    </label>
+    <div className="field" style={{ flex: "1 1 0", minWidth: 0 }}>
+      <label className="lbl" htmlFor={id}>{label}</label>
+      <input id={id} className="input n" type="number" inputMode={decimal ? "decimal" : "numeric"} value={value ?? ""} onChange={(event) => onChange(event.target.value)} onBlur={onBlur}
+        aria-invalid={error ? "true" : undefined} aria-describedby={error ? `${id}-err` : undefined} />
+      {error && <FieldError id={`${id}-err`}>{error}</FieldError>}
+    </div>
   );
 }
 
-function ExerciseList({ lifting, onChange, heading }) {
+// Every lift needs a name and at least one set. A lift with no sets would
+// also make the app's own backup impossible to restore.
+const missingName = (ex) => !String(ex?.name || "").trim();
+const missingSets = (ex) => !(Number(ex?.sets) >= 1);
+const incompleteLift = (ex) => missingName(ex) || missingSets(ex);
+
+function findIncompleteLift(program) {
+  for (const day of DAYS) {
+    const value = program?.[day];
+    if (!value) continue;
+    if (usesProgramSessions(value)) {
+      const session = getProgramSessions(value).find((s) => (s.lifting || []).some(incompleteLift));
+      if (session) return { day, sessionId: session.id };
+    } else if ((value.lifting || []).some(incompleteLift)) {
+      return { day, sessionId: null };
+    }
+  }
+  return null;
+}
+
+function ExerciseList({ lifting, onChange, heading, showErrors = false }) {
+  const idBase = useId();
   const [choosing, setChoosing] = useState(false);
   const list = lifting || [];
   const set = (i, field, val) => {
@@ -419,14 +449,19 @@ function ExerciseList({ lifting, onChange, heading }) {
       <div className="sec"><h3 className="t-h">{heading}</h3><span className="t-s c2">{list.length}{NBSP}exercise{list.length === 1 ? "" : "s"}</span></div>
       {list.length === 0 && <p className="t-s c2">No lifting yet. Add an exercise below.</p>}
       <ol className="rows" style={{ borderTop: list.length ? "1px solid var(--line)" : undefined }}>
-        {list.map((ex, i) => (
+        {list.map((ex, i) => {
+          const nameError = showErrors && missingName(ex) ? "Name this exercise." : "";
+          const setsError = showErrors && missingSets(ex) ? "Use at least 1 set." : "";
+          return (
           <li key={i} style={{ ...column(8), padding: "12px 0", borderBottom: "1px solid var(--line)" }}>
-            <label className="field">
-              <span className="lbl">Exercise {i + 1}</span>
-              <input className="input" value={ex.name || ""} onChange={(event) => set(i, "name", event.target.value)} />
-            </label>
+            <div className="field">
+              <label className="lbl" htmlFor={`${idBase}-${i}`}>Exercise {i + 1}</label>
+              <input id={`${idBase}-${i}`} className="input" value={ex.name || ""} onChange={(event) => set(i, "name", event.target.value)}
+                aria-invalid={nameError ? "true" : undefined} aria-describedby={nameError ? `${idBase}-${i}-err` : undefined} />
+              {nameError && <FieldError id={`${idBase}-${i}-err`}>{nameError}</FieldError>}
+            </div>
             <div style={{ display: "flex", alignItems: "flex-end", gap: 8, flexWrap: "wrap" }}>
-              <NumberField label="Sets" value={ex.sets} onChange={(v) => set(i, "sets", v)} />
+              <NumberField label="Sets" value={ex.sets} onChange={(v) => set(i, "sets", v)} onBlur={() => { if (missingSets(ex)) set(i, "sets", "1"); }} error={setsError} />
               {ex.repMin != null && <NumberField label={`Min ${targetName(ex).toLowerCase()}`} value={ex.repMin} onChange={(v) => set(i, "repMin", v)} />}
               <NumberField label={ex.repMin != null ? `Max ${targetName(ex).toLowerCase()}` : targetName(ex)} value={ex.reps} onChange={(v) => set(i, "reps", v)} />
               <button type="button" className="ibtn" aria-label={`Move ${ex.name || `exercise ${i + 1}`} up`} aria-disabled={i === 0 || undefined} onClick={() => move(i, -1)}><Icon name="up" size="s" /></button>
@@ -438,7 +473,8 @@ function ExerciseList({ lifting, onChange, heading }) {
               {ex.restSeconds != null && <NumberField label="Rest seconds" value={ex.restSeconds} onChange={(v) => set(i, "restSeconds", v)} />}
             </div>}
           </li>
-        ))}
+          );
+        })}
       </ol>
       <button type="button" className="btn btn-s btn-b" onClick={() => setChoosing(true)}>Add exercise</button>
       <AddExerciseSheet open={choosing} program existing={list.map(ex => ex.name || "")}
@@ -485,7 +521,9 @@ export function ProgramEditor({ program, initialDay = null, onSaveProgram, onDon
   const [day, setDay] = useState(DAYS.includes(initialDay) ? initialDay : DAYS[0]);
   const [activeByDay, setActiveByDay] = useState({});
   const [busy, setBusy] = useState(false);
+  const [checked, setChecked] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(original);
+  const incomplete = findIncompleteLift(draft);
 
   // Train's Back asks before dropping changes.
   useEffect(() => {
@@ -500,6 +538,13 @@ export function ProgramEditor({ program, initialDay = null, onSaveProgram, onDon
 
   const save = async () => {
     if (busy) return;
+    if (incomplete) {
+      // Open the first lift that needs fixing and mark its fields.
+      setChecked(true);
+      setDay(incomplete.day);
+      if (incomplete.sessionId) setActiveByDay((prev) => ({ ...prev, [incomplete.day]: incomplete.sessionId }));
+      return;
+    }
     if (!(await confirm({ message: "Save changes to your program? This will overwrite your current split.", confirmLabel: "Save changes" }))) return;
     setBusy(true);
     const ok = await onSaveProgram(draft);
@@ -574,7 +619,7 @@ export function ProgramEditor({ program, initialDay = null, onSaveProgram, onDon
 
         {!sessionsDay && (
           <>
-            <ExerciseList heading="Lifting" lifting={p.lifting} onChange={(lifting) => setField("lifting", lifting)} />
+            <ExerciseList heading="Lifting" lifting={p.lifting} showErrors={checked} onChange={(lifting) => setField("lifting", lifting)} />
             {cardioFor(p, (patch) => setDayValue({ ...p, ...patch }), 3)}
             <div className="row" style={{ borderTop: "1px solid var(--line)" }}>
               <span className="kv grow"><span className="t-bs">Second session</span><span className="t-s c2">Split the day into morning and evening</span></span>
@@ -603,13 +648,14 @@ export function ProgramEditor({ program, initialDay = null, onSaveProgram, onDon
               <button type="button" className="btn btn-s btn-sm" onClick={duplicateSession}>Duplicate</button>
               <button type="button" className="btn btn-g btn-sm" aria-disabled={sessions.length <= 1 || undefined} onClick={removeSession}>Remove</button>
             </div>
-            <ExerciseList heading={`${active.label || "Session"} lifting`} lifting={active.lifting} onChange={(lifting) => updateSession({ lifting })} />
+            <ExerciseList heading={`${active.label || "Session"} lifting`} lifting={active.lifting} showErrors={checked} onChange={(lifting) => updateSession({ lifting })} />
             {cardioFor(active, updateSession, 2)}
           </>
         )}
       </div>
       <div className="foot foot-tab" style={column(6)}>
         {dirty && <p className="t-s c2" role="status">Not saved yet.</p>}
+        {checked && incomplete && <p className="err" role="alert"><Icon name="warn" size="s" /><span>Name each exercise and give it at least 1 set. {incomplete.day} needs a fix.</span></p>}
         <button type="button" className="btn btn-p btn-b" aria-disabled={busy || !dirty || undefined} onClick={() => dirty && save()}>{busy ? "Saving…" : "Save program"}</button>
       </div>
     </div>

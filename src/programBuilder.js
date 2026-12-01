@@ -131,16 +131,9 @@ export function recommendCardioPreference(goal) {
 // Preference order for auto-filling rest days (weekend + mid-week first).
 const REST_FILL_ORDER = ["Sunday", "Wednesday", "Saturday", "Thursday", "Monday", "Friday", "Tuesday"];
 
+// The rest days a plan uses when none are chosen.
 export function recommendRestDays({ trainingDaysPerWeek, goal, longRunDay } = {}) {
-  const training = clampTrainingDays(trainingDaysPerWeek, goal);
-  const restCount = 7 - training;
-  const out = [];
-  for (const day of REST_FILL_ORDER) {
-    if (out.length >= restCount) break;
-    if (goalUsesRunning(goal) && day === (longRunDay || "Saturday")) continue; // keep the long-run day free to train
-    out.push(day);
-  }
-  return sortDays(out);
+  return normalizeProgramBuilderInput({ goal, trainingDaysPerWeek, longRunDay }).restDays;
 }
 
 function clampTrainingDays(value, goal) {
@@ -182,7 +175,7 @@ export function normalizeProgramBuilderInput(input = {}) {
   }
 
   // Resolve rest days to exactly (7 - training), honoring user choices first.
-  const restDays = resolveRestDays(requestedRest, trainingDaysPerWeek, goal, longRunDay);
+  let restDays = resolveRestDays(requestedRest, trainingDaysPerWeek, goal, longRunDay);
 
   // If running and the chosen long-run day ended up a rest day, nudge it to a
   // training day (validation/warnings surface this to the user).
@@ -195,6 +188,14 @@ export function normalizeProgramBuilderInput(input = {}) {
   const includeIntervals = typeof input.includeIntervals === "boolean"
     ? input.includeIntervals
     : ((usesRunning || goal === "cardio_only") && experience !== "beginner" && (cardioPreference === "moderate" || cardioPreference === "high"));
+
+  // No days chosen: use the most-preferred rest days whose week keeps hard
+  // sessions apart, so a default plan never warns about its own schedule.
+  if (!requestedRest.length) {
+    const spaced = restDayChoices(7 - trainingDaysPerWeek, usesRunning ? longRunDay : null).find((choice) =>
+      scoreSchedule(buildWeeklySchedule({ ...input, restDays: choice }), choice, includeIntervals) === 0);
+    if (spaced) restDays = spaced;
+  }
 
   return {
     goal,
@@ -213,6 +214,29 @@ export function normalizeProgramBuilderInput(input = {}) {
     generatedAt: typeof input.generatedAt === "string" && input.generatedAt ? input.generatedAt : null,
     notes: typeof input.notes === "string" ? input.notes.slice(0, 300) : "",
   };
+}
+
+// Spaced weeks people commonly train, by training days.
+const COMMON_WEEKS = {
+  3: [["Monday", "Wednesday", "Friday"], ["Tuesday", "Thursday", "Saturday"]],
+  4: [["Monday", "Tuesday", "Thursday", "Friday"], ["Monday", "Wednesday", "Friday", "Saturday"]],
+};
+
+// Every set of `count` rest days to try, in order: the usual rest days from
+// REST_FILL_ORDER, then the common weeks, then every other set by the same
+// preference. The long-run day stays a training day.
+function restDayChoices(count, longRunDay) {
+  const order = REST_FILL_ORDER.filter((day) => day !== longRunDay);
+  const ranked = [];
+  const pick = (start, chosen) => {
+    if (chosen.length === count) { ranked.push(sortDays(chosen)); return; }
+    for (let i = start; i <= order.length - (count - chosen.length); i++) pick(i + 1, [...chosen, order[i]]);
+  };
+  pick(0, []);
+  const common = (COMMON_WEEKS[7 - count] || [])
+    .map((week) => DAYS.filter((day) => !week.includes(day)))
+    .filter((rest) => !rest.includes(longRunDay));
+  return [...ranked.slice(0, 1), ...common, ...ranked.slice(1)];
 }
 
 function resolveRestDays(requested, training, goal, longRunDay) {
