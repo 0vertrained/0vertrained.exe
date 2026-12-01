@@ -100,6 +100,8 @@ struct CardioProgress: Codable {
     var durations: [Double] = []
     var owner: String?
     var workoutID: String?
+    var zoneReplay: WorkoutZoneReplay?
+    var fallbackTargetZone: Int?
 
     mutating func catchUp(at now: Date) -> Bool {
         let steps = spec.orderedSteps
@@ -132,6 +134,29 @@ struct CardioProgress: Codable {
             if let target = item.step.goal.seconds { segment["targetSeconds"] = Int(target.rounded()) }
             return segment
         }
+    }
+}
+
+/// A recovery response can arrive after account changes or after a new session starts.
+struct CardioRecoveryIdentity: Equatable {
+    let generation: Int
+    let account: String?
+    let recordOwner: String?
+    let start: Date
+    let planID: String
+    let workoutID: String?
+
+    init(_ progress: CardioProgress, generation: Int, account: String?) {
+        self.generation = generation
+        self.account = account
+        recordOwner = progress.owner
+        start = progress.start
+        planID = progress.spec.id
+        workoutID = progress.workoutID
+    }
+
+    func canClear(recoveredSession: Bool, error: Error?, current: @autoclosure () -> Self?) -> Bool {
+        !recoveredSession && error == nil && self == current()
     }
 }
 

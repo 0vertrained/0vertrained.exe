@@ -11,6 +11,7 @@ struct LiftJournal: Codable {
         var healthStartedAt: Date?
         var free: FreeLiftSession?
         var repeatedWorkout: FreeLiftWorkout?
+        var actionSection: String?
 
         func matchesHealth(start: Date?, owner: String?, taggedOwner: String?, workoutID: String?) -> Bool {
             guard plan.owner == nil || plan.owner == owner, taggedOwner == nil || taggedOwner == owner else { return false }
@@ -28,6 +29,15 @@ struct LiftJournal: Codable {
         var next: String?
     }
 
+    // Keyed by local day so an offline second press after a morning workout
+    // can choose the evening one. The journal is already per athlete.
+    var completedActionSlots: [String: Set<String>]?
+    mutating func finishActionSlot(_ slot: String, day: String) {
+        var days = completedActionSlots ?? [:]
+        days[day, default: []].insert(slot)
+        for stale in days.keys.sorted().dropLast(8) { days.removeValue(forKey: stale) }
+        completedActionSlots = days
+    }
     var rehearsal: RehearsalAttempt?
     var active: Session?
     var lastFinish: Session?
@@ -85,6 +95,14 @@ struct LiftJournal: Codable {
                 freeLastSets?[set.movementID] = set
             }
         } else {
+            if let active {
+                for section in active.plan.sessions where section.id == active.actionSection ||
+                    section.exercises.contains(where: { exercise in
+                        exercise.sets.contains(where: { $0.done && $0.watchEventID != nil })
+                    }) {
+                    finishActionSlot("lift:" + section.id, day: active.plan.date)
+                }
+            }
             lastFinish = active
             finishedAt = now
         }
@@ -130,6 +148,7 @@ struct LiftJournal: Codable {
               let data = try? JSONEncoder().encode(attempt.result(at: end)),
               let event = String(data: data, encoding: .utf8) else { return false }
         if !outbox.contains(where: { Self.eventID($0) == attempt.id }) { outbox.append(event) }
+        finishActionSlot("rehearsal:" + attempt.course.id, day: attempt.course.date)
         rehearsal = nil
         return true
     }

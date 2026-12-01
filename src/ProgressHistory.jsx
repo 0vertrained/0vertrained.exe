@@ -22,6 +22,7 @@ import { WorkoutPulseTimeline } from "./workout/WorkoutPulseTimeline";
 import { cardioLabel, cardioModality, cardioResultText } from "./cardioLog";
 import { getLoggedCardioBlocks } from "./loadModel";
 import { RunSplits } from "./sections/RunSplits";
+import { ZoneReplay } from "./sections/ZoneReplay";
 
 const NBSP = "\u00a0";
 const column = (gap) => ({ display: "flex", flexDirection: "column", gap });
@@ -176,6 +177,7 @@ export function DayDetail({ unit = "lb", owner, onRaceClimb, data, dateKey, prog
           <section key={index} aria-label={label} style={{ ...column(4), borderTop: "1px solid var(--line)", paddingTop: 12 }}>
             <h3 className="t-h">{label}</h3>
             <p className="n">{[cardioResultText(cardio), running && cardio.pace ? `${String(cardio.pace).replace(/\s*\/mi(le)?$/, "")}${NBSP}min/mi` : "", Number(cardio.hr) > 0 ? `${cardio.hr}${NBSP}bpm` : ""].filter(Boolean).join(" · ")}</p>
+            <ZoneReplay replay={cardio.zoneReplay} />
             {running && <RunSplits cardio={cardio} />}
           </section>
         );

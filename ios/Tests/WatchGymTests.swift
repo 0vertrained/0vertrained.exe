@@ -8,14 +8,19 @@ final class SessionStore {
     var today: WatchPlan?
     var sent = [[String: Any]]()
     var isResting = false
+    var canSave = true
+    var activeLift: Bool? = true
     init(_ plan: WatchPlan) { today = plan }
     func sets(for key: ExerciseKey) -> [PlanSet] { today?.exercise(key)?.sets ?? [] }
     func nextOpenSet(for key: ExerciseKey) -> PlanSet? { sets(for: key).first { !$0.done } }
     func endRest() { isResting = false }
-    func commitGymEdit<Event: Encodable>(_ event: Event, undoing id: String? = nil, _ edit: (inout WatchPlan) -> Void) {
+    @discardableResult
+    func commitGymEdit<Event: Encodable>(_ event: Event, undoing id: String? = nil, _ edit: (inout WatchPlan) -> Void) -> Bool {
+        guard canSave else { return false }
         edit(&today!)
         let data = try! JSONEncoder().encode(event)
         sent.append(try! JSONSerialization.jsonObject(with: data) as! [String: Any])
+        return true
     }
 }
 
@@ -45,6 +50,40 @@ struct WatchGymTests {
     }
     static func main() throws {
         try metricLoads()
+        var gate = WristActionGate()
+        let stale = gate.arm("set-1"), valid = gate.arm("set-2")
+        precondition(gate.consume(stale, uptime: 1) == nil)
+        precondition(gate.consume(valid, uptime: 4) == "set-2")
+        precondition(gate.consume(valid, uptime: 8) == nil)
+        let next = gate.arm("checkpoint")
+        precondition(gate.consume(next, uptime: 4.5) == nil)
+        precondition(gate.consume(next, uptime: 6) == "checkpoint")
+        let beforeTempoSheet = gate.arm("lift:set-3")
+        gate.disarm("lift:set-3")
+        let afterReview = gate.arm("lift:set-3")
+        precondition(beforeTempoSheet != afterReview && gate.consume(beforeTempoSheet, uptime: 8) == nil)
+        precondition(gate.consume(afterReview, uptime: 8) == "lift:set-3")
+        let slots = ["lift:am", "cardio:run", "rehearsal:race"]
+        precondition(WristActionSelection.next(order: slots, eligible: slots, finished: ["lift:am"], kind: nil) == slots[1])
+        precondition(WristActionSelection.next(order: [], eligible: slots, finished: [], kind: nil) == nil)
+        precondition(WristActionSelection.next(order: nil, eligible: slots, finished: [], kind: "rehearsal") == slots[2])
+        do {
+            let names = ["Done", "A1", "A2", "Free", "Skipped", "Later"]
+            let movements = names.map { name in PlanExercise(name: name, display: name, skipped: name == "Skipped", restSeconds: 90,
+                fields: [], sets: [PlanSet(done: name == "Done", values: [:])], pairNext: name == "A1") }
+            let s = SessionStore(WatchPlan(v: 1, owner: "athlete", date: "today", sessions: [.init(id: "main", title: "Training", exercises: movements)]))
+            s.activeLift = nil
+            s.moveExerciseBlock("Free", before: "A1", in: "main", stretch: ["A1", "Free"])
+            precondition(s.sent.isEmpty)
+            s.activeLift = true
+            s.moveExerciseBlock("Free", before: "A1", in: "main", stretch: ["A1", "Free"])
+            let restored = try JSONDecoder().decode(WatchPlan.self, from: JSONEncoder().encode(s.today))
+            precondition(restored.sessions[0].exercises.map(\.name) == ["Done", "Free", "A1", "A2", "Skipped", "Later"])
+            precondition(s.sent[0]["type"] as? String == "reorder" && restored.sessions[0].exercises[0].sets[0].done)
+            s.moveExerciseBlock("Free", before: "Later", in: "main", stretch: ["Free", "A1"])
+            s.moveExerciseBlock("A1", before: "Free", in: "main", stretch: ["A1", "Free"])
+            precondition(s.sent.count == 1)
+        }
         let open = PlanSet(done: false, values: ["weight": 185, "reps": 8])
         let choice = PlanVariation(name: "Dumbbell Bench Press", fields: [],
                                    sets: [PlanSet(done: false, values: ["weight": 50, "reps": 8]), open])
@@ -110,6 +149,10 @@ struct WatchGymTests {
         let review = RepMotionEvidence(exercise: .dumbbellBenchPress, counts: [8,8,8,8,7], detected: 8, uninterrupted: true)
         precondition(profile.review(review, confirmed: 8, setID: "first"))
         calibration.save(profile, owner: owner, exerciseID: id)
+        restored.canSave = false
+        precondition(restored.undoLastWatchSet() == nil)
+        precondition(calibration.profile(owner: owner, exerciseID: id).reviewCount() == 1)
+        restored.canSave = true
         precondition(restored.undoLastWatchSet() == a)
         precondition(calibration.profile(owner: owner, exerciseID: id).reviewCount() == 0)
         print("Watch gym fixtures passed")

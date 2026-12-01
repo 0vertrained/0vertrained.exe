@@ -10,16 +10,17 @@ struct RepCounterButton: View {
     let owner: String?
     let limit: Int
     let onOpen: () -> Void
+    var onClose: () -> Void = {}
     let onConfirm: (Int, RepMotionEvidence?) -> Void
     @State private var showing = false
 
     var body: some View {
-        Button("Count reps · beta") {
+        Button(exercise.supportsTempo ? "Track reps & tempo" : "Count reps · beta") {
             onOpen()
             showing = true
         }
         .buttonStyle(SecondaryButtonStyle())
-        .sheet(isPresented: $showing) {
+        .sheet(isPresented: $showing, onDismiss: onClose) {
             RepCounterView(exercise: exercise, name: name, owner: owner, limit: limit, onConfirm: onConfirm)
         }
     }
@@ -139,6 +140,9 @@ private struct RepCounterView: View {
     @State private var learning: Bool
     @State private var showingCalibration = false
     @State private var confirmingReset = false
+    @State private var editingTempo = false
+    @State private var adjustedLift = 0.0
+    @State private var adjustedLower = 0.0
     private let earlierReviews: Int
     private let earlierExact: Int
 
@@ -187,6 +191,7 @@ private struct RepCounterView: View {
                     Text("\(capture.count)").font(.largeTitle).monospacedDigit()
                         .accessibilityLabel("\(capture.count) reps detected")
                     Text("Return to the start position after each rep.")
+                    if exercise.supportsTempo { Text("Settle at the bottom before finishing.").font(.footnote) }
                     Button("Finish counting") { capture.review() }.buttonStyle(PrimaryButtonStyle())
                 case .review:
                     Text("Detected \(capture.count)")
@@ -198,8 +203,18 @@ private struct RepCounterView: View {
                     .focused($editingCount)
                     .digitalCrownRotation($corrected, from: 0, through: Double(limit), by: 1)
                     .onAppear { editingCount = true }
+                    if let timing = capture.evidence?.summary(confirmed: Int(corrected),
+                            scale: learning ? profile.tempoScale() : .unchanged) {
+                        tempoReview(timing)
+                    } else if exercise.supportsTempo {
+                        Text("Tempo needs three complete, clearly timed reps matching your count.").font(.footnote)
+                    }
                     Button("Use \(Int(corrected)) reps") {
-                        onConfirm(Int(corrected), learning ? capture.evidence : nil)
+                        var evidence = learning ? capture.evidence : nil
+                        if editingTempo, evidence?.summary(confirmed: Int(corrected)) != nil {
+                            evidence?.correctedTempo = RepTempo(lift: adjustedLift, lower: adjustedLower)
+                        }
+                        onConfirm(Int(corrected), evidence)
                         dismiss()
                     }
                     .buttonStyle(PrimaryButtonStyle())
@@ -213,6 +228,7 @@ private struct RepCounterView: View {
             WatchLiftMirror.shared.liveReps = phase == .counting ? capture.count : nil
             if phase == .review { corrected = Double(min(limit, capture.count)) }
         }
+        .onChange(of: corrected) { _, _ in editingTempo = false }
         .sheet(isPresented: $showingCalibration) { calibrationSettings }
         .onChange(of: capture.count) { _, count in
             if capture.phase == .counting { WatchLiftMirror.shared.liveReps = count }
@@ -221,6 +237,36 @@ private struct RepCounterView: View {
             WatchLiftMirror.shared.liveReps = nil
             capture.stopUpdates()
         }
+    }
+
+    @ViewBuilder
+    private func tempoReview(_ timing: RepTempoSummary) -> some View {
+        Text("Estimated rep tempo").font(.headline)
+        Text("Lift \(seconds(timing.typical.lift)) s · Lower \(seconds(timing.typical.lower)) s")
+            .font(.footnote).monospacedDigit()
+        if let opening = timing.opening, let closing = timing.closing {
+            Text("Opening \(seconds(opening)) s/rep · Final \(seconds(closing)) s/rep")
+                .font(.footnote).monospacedDigit()
+        }
+        if learning {
+            if editingTempo {
+                Text("Enter the typical lift and lowering times you measured for this set.").font(.footnote)
+                Stepper("Lift \(seconds(adjustedLift)) s", value: $adjustedLift, in: 0.2...6, step: 0.1)
+                Stepper("Lower \(seconds(adjustedLower)) s", value: $adjustedLower, in: 0.2...6, step: 0.1)
+                Button("Use estimate") { editingTempo = false }.buttonStyle(SecondaryButtonStyle())
+            } else {
+                Button("Correct measured tempo") {
+                    adjustedLift = max(0.2, min(6, (timing.typical.lift * 10).rounded() / 10))
+                    adjustedLower = max(0.2, min(6, (timing.typical.lower * 10).rounded() / 10))
+                    editingCount = false
+                    editingTempo = true
+                }.buttonStyle(SecondaryButtonStyle())
+            }
+        }
+    }
+
+    private func seconds(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(1)))
     }
 
     private var calibrationSettings: some View {
@@ -249,6 +295,11 @@ private struct RepCounterView: View {
                     }
                 }
                 if profile.exercise != nil {
+                    if exercise.supportsTempo, let last = profile.lastTempo() {
+                        Text("Last timed set: \(seconds(last.lift)) s up · \(seconds(last.lower)) s down.")
+                            .font(.footnote).monospacedDigit()
+                        Text("Three consistent timing corrections tune the estimate for this lift.").font(.footnote)
+                    }
                     Button("Reset this lift") { confirmingReset = true }
                         .buttonStyle(SecondaryButtonStyle())
                 }

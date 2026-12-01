@@ -16,6 +16,10 @@ struct VerticalRepTracker {
     private var velocity = 0.0
     private var position = 0.0
     private var farthest = 0.0
+    private var peakTime = 0.0
+    private var topPauseStart: Double?
+    private var topPauseEnd: Double?
+    private(set) var lastStroke: (lift: Double, lower: Double)?
     private var needsStillness = false
     private var quietTime = 0.0
 
@@ -37,9 +41,12 @@ struct VerticalRepTracker {
         velocity = 0
         position = 0
         farthest = 0
+        topPauseStart = nil
+        topPauseEnd = nil
     }
 
     mutating func sample(time: Double, acceleration signedG: Double) {
+        lastStroke = nil
         guard time.isFinite, signedG.isFinite, abs(signedG) <= 2.5 else { resetCycle(); return }
         guard let last = previousTime else { previousTime = time; return }
         let dt = time - last
@@ -64,13 +71,24 @@ struct VerticalRepTracker {
                 started = time
                 position = max(0, displacement)
                 farthest = position
+                peakTime = time
             } else if quietTime >= 0.32 {
                 velocity = 0
             }
             return
         }
         position += displacement
-        farthest = max(farthest, position)
+        if position > farthest {
+            farthest = position
+            peakTime = time
+        }
+        // A motionless lockout is neither lifting nor lowering. Use the raw
+        // quiet interval, since integrated velocity can drift through a hold.
+        if quietTime >= 0.16, farthest > 0.10, abs(velocity) <= 0.2,
+           farthest - position <= max(0.06, farthest * 0.22) || topPauseEnd == last {
+            topPauseStart = topPauseStart ?? max(started, time - quietTime)
+            topPauseEnd = time
+        }
         if time - started > 12 { resetCycle(); return }
         if phase == .outbound, velocity < -0.055 { phase = .returning }
         guard phase == .returning else { return }
@@ -79,6 +97,9 @@ struct VerticalRepTracker {
         guard velocity >= -0.025 || settled else { return }
         let duration = time - started
         if duration >= 0.52, returned >= farthest * 0.72 {
+            let arrived = min(peakTime, topPauseStart ?? peakTime)
+            let departed = max(peakTime, topPauseEnd ?? peakTime)
+            lastStroke = (arrived - started, time - departed)
             let excursion = min(farthest, returned)
             for (i, threshold) in Self.minimumTravel.enumerated() where excursion >= threshold {
                 counts[i] += 1

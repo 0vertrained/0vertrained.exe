@@ -1,4 +1,5 @@
 import { validCourseId, checkpointKinds } from "./course";
+import { readZoneReplay } from "../watch/zoneReplay";
 
 const name = value => typeof value === "string" && value.trim().length > 0 && value.length <= 120;
 const nonnegative = value => Number.isFinite(value) && value >= 0;
@@ -32,5 +33,7 @@ export function rehearsalAttempt(raw) {
       targetSeconds: mark.targetSeconds ?? null, elapsedSeconds: mark.elapsedSeconds, status: mark.status,
       ...(mark.departedSeconds != null && { departedSeconds: mark.departedSeconds }) });
   }
-  return { id: raw.id, courseId: raw.courseId, name: raw.name, startedAt: raw.startedAt, endedAt: raw.endedAt, distanceMeters: raw.distanceMeters, marks };
+  const zoneReplay = readZoneReplay(raw.zoneReplay, Math.ceil((end - start) / 1000));
+  return { id: raw.id, courseId: raw.courseId, name: raw.name, startedAt: raw.startedAt, endedAt: raw.endedAt, distanceMeters: raw.distanceMeters, marks,
+    ...(zoneReplay && { zoneReplay }) };
 }

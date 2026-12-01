@@ -34,6 +34,7 @@
 		D786252D55B92D7DE5E637DF /* RepCalibration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F56C4D987DE7BC8770286AB /* RepCalibration.swift */; };
 		77385A2327225C75812607A1 /* FreeLiftCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4860B30D6B795915A2B0AF11 /* FreeLiftCatalog.swift */; };
 		FEADA184CC4F5985A244F7F0 /* FreeLiftMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6283CCA3EBEE540CA865A210 /* FreeLiftMotion.swift */; };
+		D207775C16FDD2F5357CF618 /* RepTempo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 730BC96D1F8E0BFEF24BBF2E /* RepTempo.swift */; };
 		A1247B98A0A55CE3BCA08C58 /* FreeLiftMotionSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF7A7A53A5B6548EBBE6EF89 /* FreeLiftMotionSession.swift */; };
 		30C8C648B5BD5AAC8BD20465 /* FreeLiftSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98072FBCB085703AA0336D3 /* FreeLiftSession.swift */; };
 		5215590C3B6E5815BE49F6AA /* FreeLiftWatchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A5F614F153258A3A7CCDCA8 /* FreeLiftWatchView.swift */; };
@@ -56,9 +57,11 @@
 		2CE81E9D56C159D38E58FE99 /* ClimbTreadmill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84E9854908085F3A8F9A78BC /* ClimbTreadmill.swift */; };
 		16FFFE7ACEC35D4489987AC0 /* ClimbProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76B5629CAF4954DBA1553FA9 /* ClimbProtocol.swift */; };
 		28750D975F84203C6125340E /* RunWorkout.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2D3F73048DD88DC8DCDB75 /* RunWorkout.swift */; };
+		9B2BDA15534357704CB8FCEC /* WorkoutZoneReplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1346A4B130EA161DEB21E4 /* WorkoutZoneReplay.swift */; };
 		AE8AF8E92F7C5980B2D9C55F /* LiftMirrorProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF2C513FD1ED54D98BD00078 /* LiftMirrorProtocol.swift */; };
 		ECA4B5804230544CA2FE4D8D /* FreeLiftQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 390CAF121D975BDCB4BD9CFB /* FreeLiftQueue.swift */; };
 		D683DD74C45E98DE4F01DB66 /* RunWorkout.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2D3F73048DD88DC8DCDB75 /* RunWorkout.swift */; };
+		3959F2A60CC6D16E0F078882 /* WorkoutZoneReplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1346A4B130EA161DEB21E4 /* WorkoutZoneReplay.swift */; };
 		C181038B53C35167AAB1BF07 /* RehearsalCourse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CA2C6E855A85B0C8AB46C04 /* RehearsalCourse.swift */; };
 		D21636DA6C6E5DB194E0ED01 /* LiftMirrorProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF2C513FD1ED54D98BD00078 /* LiftMirrorProtocol.swift */; };
 		475DF62D2A8E504E8C2F45AD /* FreeLiftQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 390CAF121D975BDCB4BD9CFB /* FreeLiftQueue.swift */; };
@@ -188,6 +191,7 @@
 		5F56C4D987DE7BC8770286AB /* RepCalibration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepCalibration.swift; sourceTree = "<group>"; };
 		4860B30D6B795915A2B0AF11 /* FreeLiftCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeLiftCatalog.swift; sourceTree = "<group>"; };
 		6283CCA3EBEE540CA865A210 /* FreeLiftMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeLiftMotion.swift; sourceTree = "<group>"; };
+		730BC96D1F8E0BFEF24BBF2E /* RepTempo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepTempo.swift; sourceTree = "<group>"; };
 		CF7A7A53A5B6548EBBE6EF89 /* FreeLiftMotionSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeLiftMotionSession.swift; sourceTree = "<group>"; };
 		D98072FBCB085703AA0336D3 /* FreeLiftSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeLiftSession.swift; sourceTree = "<group>"; };
 		7A5F614F153258A3A7CCDCA8 /* FreeLiftWatchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeLiftWatchView.swift; sourceTree = "<group>"; };
@@ -212,6 +216,7 @@
 		84E9854908085F3A8F9A78BC /* ClimbTreadmill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClimbTreadmill.swift; sourceTree = "<group>"; };
 		76B5629CAF4954DBA1553FA9 /* ClimbProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClimbProtocol.swift; sourceTree = "<group>"; };
 		FD2D3F73048DD88DC8DCDB75 /* RunWorkout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunWorkout.swift; sourceTree = "<group>"; };
+		DE1346A4B130EA161DEB21E4 /* WorkoutZoneReplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutZoneReplay.swift; sourceTree = "<group>"; };
 		5CA2C6E855A85B0C8AB46C04 /* RehearsalCourse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RehearsalCourse.swift; sourceTree = "<group>"; };
 		EF2C513FD1ED54D98BD00078 /* LiftMirrorProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiftMirrorProtocol.swift; sourceTree = "<group>"; };
 		390CAF121D975BDCB4BD9CFB /* FreeLiftQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeLiftQueue.swift; sourceTree = "<group>"; };
@@ -362,6 +367,7 @@
 				5F56C4D987DE7BC8770286AB /* RepCalibration.swift */,
 				4860B30D6B795915A2B0AF11 /* FreeLiftCatalog.swift */,
 				6283CCA3EBEE540CA865A210 /* FreeLiftMotion.swift */,
+				730BC96D1F8E0BFEF24BBF2E /* RepTempo.swift */,
 				CF7A7A53A5B6548EBBE6EF89 /* FreeLiftMotionSession.swift */,
 				D98072FBCB085703AA0336D3 /* FreeLiftSession.swift */,
 				7A5F614F153258A3A7CCDCA8 /* FreeLiftWatchView.swift */,
@@ -386,6 +392,7 @@
 			isa = PBXGroup;
 			children = (
 				FD2D3F73048DD88DC8DCDB75 /* RunWorkout.swift */,
+				DE1346A4B130EA161DEB21E4 /* WorkoutZoneReplay.swift */,
 				5CA2C6E855A85B0C8AB46C04 /* RehearsalCourse.swift */,
 				EF2C513FD1ED54D98BD00078 /* LiftMirrorProtocol.swift */,
 				390CAF121D975BDCB4BD9CFB /* FreeLiftQueue.swift */,
@@ -624,6 +631,7 @@
 				2CE81E9D56C159D38E58FE99 /* ClimbTreadmill.swift in Sources */,
 				16FFFE7ACEC35D4489987AC0 /* ClimbProtocol.swift in Sources */,
 				28750D975F84203C6125340E /* RunWorkout.swift in Sources */,
+				9B2BDA15534357704CB8FCEC /* WorkoutZoneReplay.swift in Sources */,
 				AE8AF8E92F7C5980B2D9C55F /* LiftMirrorProtocol.swift in Sources */,
 				ECA4B5804230544CA2FE4D8D /* FreeLiftQueue.swift in Sources */,
 				47E1448CC805B21301C50317 /* RemindersPlugin.swift in Sources */,
@@ -663,6 +671,7 @@
 				D786252D55B92D7DE5E637DF /* RepCalibration.swift in Sources */,
 				77385A2327225C75812607A1 /* FreeLiftCatalog.swift in Sources */,
 				FEADA184CC4F5985A244F7F0 /* FreeLiftMotion.swift in Sources */,
+				D207775C16FDD2F5357CF618 /* RepTempo.swift in Sources */,
 				A1247B98A0A55CE3BCA08C58 /* FreeLiftMotionSession.swift in Sources */,
 				30C8C648B5BD5AAC8BD20465 /* FreeLiftSession.swift in Sources */,
 				5215590C3B6E5815BE49F6AA /* FreeLiftWatchView.swift in Sources */,
@@ -676,6 +685,7 @@
 				CF6923614FD9B2B006C793AD /* SetLoggerView.swift in Sources */,
 				98F3A6BF01D5ED4C72E38AD7 /* StartLiftIntent.swift in Sources */,
 				D683DD74C45E98DE4F01DB66 /* RunWorkout.swift in Sources */,
+				3959F2A60CC6D16E0F078882 /* WorkoutZoneReplay.swift in Sources */,
 				C181038B53C35167AAB1BF07 /* RehearsalCourse.swift in Sources */,
 				D21636DA6C6E5DB194E0ED01 /* LiftMirrorProtocol.swift in Sources */,
 				475DF62D2A8E504E8C2F45AD /* FreeLiftQueue.swift in Sources */,

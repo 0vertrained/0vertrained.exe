@@ -15,7 +15,7 @@ The iPhone and watchOS apps for 0VERTRAINED.
 - `WatchApp/` is the Apple Watch app, written in SwiftUI: the day's lifts, one
   set at a time, a tap on the wrist when the rest is over, the workout
   tracked in Health, and the day's runs, which open in the Workout app. Double
-  tap logs a set, and the Ultra's Action button can start the day's lifting.
+  tap logs a set. The Ultra’s Action button can start the next workout and confirm a set or checkpoint.
 - `WatchWidgets/` is the Today complication for the watch face (a widget
   extension the watch app embeds).
 - `Shared/` is code more than one of them builds: a planned run as a
@@ -79,16 +79,28 @@ To use the public build on the same phone, select **App** and press **Run**. Its
   set arrives filled the way the phone would fill it and says from what. The
   Digital Crown changes the outlined number; tap the other number to switch.
 - The rest starts when you log a set and taps your wrist when it's over.
+- On a supported curl or overhead press, choose **Track reps & tempo**.
+  Review the estimated lifting and lowering times before logging the set.
+  Clear, complete reps let the Watch compare the opening and closing reps.
+  Use **Correct measured tempo** to teach your Watch a timing correction for
+  that exercise. Undoing the logged set also removes its learning example.
 - Sets logged on the watch reach the phone even when it's out of range, and
   go into your log the next time the iPhone app is open.
 - End workout saves the workout to Health and Fitness, and marks the session
   finished on the phone if every set is logged.
 - Double tap (thumb and finger, on Series 9, Ultra 2 and later, watchOS 11)
   presses the screen's main button: Log set, Skip during a rest, or Next.
-- On Apple Watch Ultra, the Action button can start the day's lifting: Watch
-  Settings > Action Button > Action: Workout > App: 0VERTRAINED. Pressing it
-  opens the app with the workout running. With no lifting planned that day it
-  just opens the app.
+- On Apple Watch Ultra, open Settings → Action Button. Choose Workout, then
+  0VERTRAINED. For First Press choose **Next queued workout** to start a queued
+  free lift or the next unfinished session on today’s plan. You can also choose
+  a planned lift, cardio, or race rehearsal. During a workout, press to confirm
+  the set shown in the logger, a recognized free-lift set with a one-tap
+  suggestion, or arrival at the next rehearsal checkpoint. Undo a set using the
+  same control as a touch log. Finish the workout on screen.
+- During an active lift, choose **Reorder exercises** to move the remaining work
+  for that day. On watchOS 27, drag the exercise or superset. Earlier versions
+  offer move-up controls. Logged and skipped exercises anchor the surrounding
+  order. The change reaches the phone through the same offline queue as sets.
 
 ## Runs on the watch
 
@@ -101,6 +113,13 @@ To use the public build on the same phone, select **App** and press **Run**. Its
   heart-rate zone alert instead. When the plan changes, the runs on the watch
   change with it.
 - The watch app lists today's run too: Start in Workout opens it there.
+- On watchOS 27, choose **Track with live zones** to record in 0VERTRAINED.
+  Set a default heart rate target on the wrist, or set a target for the approach
+  to an individual checkpoint in the iPhone course editor. **Tap above target**
+  gives one wrist cue after 20 continuous seconds above the prescribed zone.
+- Open **Heart rate zone replay** under the imported workout in Today or
+  History, or open the attempt in Rehearsal history. Drag through elapsed
+  time to inspect measured effort, gaps and the approach to each checkpoint.
 - When you open the iPhone app after a run, it fills in that day's miles,
   time and pace from Health, unless you've already logged a run for that day.
   Undo in the message takes it back out. Each run is filled in only once.

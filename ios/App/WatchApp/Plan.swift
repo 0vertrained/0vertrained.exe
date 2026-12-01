@@ -15,6 +15,8 @@ struct WatchPlan: Codable, Equatable {
     var sessions: [PlanSession]
     /// Ids of watch events the phone has dealt with.
     var seen: [String]?
+    /// Dated eligible sessions in the program’s order, supplied by the iPhone.
+    var actionOrder: [String]?
     /// Today's planned runs. Missing from plans sent before runs existed.
     var runs: [RunSpec]?
     var cardio: [RunSpec]?
@@ -73,6 +75,59 @@ struct PlanSession: Codable, Equatable, Identifiable {
     var id: String
     var title: String
     var exercises: [PlanExercise]
+}
+
+
+/// The stable ID of a draggable block is the original first exercise name.
+struct GymExerciseBlock: Identifiable {
+    let exercises: [PlanExercise]
+    var id: String { exercises[0].name }
+    var locked: Bool { exercises.contains { $0.skipped == true || $0.sets.contains(where: \.done) } }
+}
+
+extension PlanSession {
+    var blocks: [GymExerciseBlock] {
+        var result = [GymExerciseBlock]()
+        var index = 0
+        while index < exercises.count {
+            let length = exercises[index].pairNext == true && index + 1 < exercises.count ? 2 : 1
+            result.append(GymExerciseBlock(exercises: Array(exercises[index..<(index + length)])))
+            index += length
+        }
+        return result
+    }
+
+    /// A logged or skipped block anchors its position. Only move whole blocks
+    /// within the untouched stretch that contained the dragged block.
+    func moving(_ id: String, before successor: String?, within original: [String]) -> [PlanExercise]? {
+        let groups = blocks
+        guard let index = groups.firstIndex(where: { $0.id == id }), !groups[index].locked else { return nil }
+        let lo = groups[..<index].lastIndex(where: \.locked).map { $0 + 1 } ?? 0
+        let hi = groups[index...].firstIndex(where: \.locked) ?? groups.endIndex
+        var stretch = Array(groups[lo..<hi])
+        guard stretch.map(\.id) == original, id != successor else { return nil }
+        let block = stretch.remove(at: index - lo)
+        if let successor {
+            guard let before = stretch.firstIndex(where: { $0.id == successor }) else { return nil }
+            stretch.insert(block, at: before)
+        } else { stretch.append(block) }
+        guard stretch.map(\.id) != original else { return nil }
+        return (Array(groups[..<lo]) + stretch + Array(groups[hi...])).flatMap(\.exercises)
+    }
+
+    var movableStretches: [[GymExerciseBlock]] {
+        blocks.split(whereSeparator: \.locked).map(Array.init).filter { $0.count > 1 }
+    }
+}
+
+struct WorkoutOrderEvent: Encodable {
+    let v = 1
+    let type = "reorder"
+    let id = UUID().uuidString
+    let date: String
+    let session: String
+    let names: [String]
+    let at: String
 }
 
 struct PlanExercise: Codable, Equatable {
@@ -300,5 +355,38 @@ enum Format {
             guard let value = values[field.prop], value > 0 else { return nil }
             return "\(number(value))\u{00A0}\(field.unit)"
         }.joined(separator: " · ")
+    }
+}
+
+/// Preserve explicitly empty schedules, including after the iPhone skips a PM run.
+enum WristActionSelection {
+    static func next(order: [String]?, eligible: [String], finished: Set<String>, kind: String?) -> String? {
+        (order ?? eligible).first { slot in
+            eligible.contains(slot) && !finished.contains(slot) && (kind.map { slot.hasPrefix($0 + ":") } ?? true)
+        }
+    }
+}
+
+/// Intent donations may arrive late or twice. Only the currently presented
+/// operation can consume its opaque token; never advance two sets on a bounce.
+struct WristActionGate {
+    private(set) var token: UUID?
+    private var operation: String?
+    private var lastPress = -Double.infinity
+    mutating func arm(_ key: String) -> UUID {
+        if operation == key, let token { return token }
+        let next = UUID()
+        token = next
+        operation = key
+        return next
+    }
+    mutating func disarm(_ key: String) {
+        if operation == key { token = nil; operation = nil }
+    }
+    mutating func consume(_ input: UUID, uptime: TimeInterval) -> String? {
+        guard input == token, uptime - lastPress >= 1, let key = operation else { return nil }
+        lastPress = uptime
+        disarm(key)
+        return key
     }
 }

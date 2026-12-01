@@ -27,6 +27,14 @@ struct RepMotionTests {
                 sample(peak * (1 - cos(2 * .pi * Double(i) / Double(samples))) / 2)
             }
         }
+
+        mutating func timedCurl(lift: Double, lower: Double, hold: Double = 0) {
+            let rise = Int((lift / period).rounded()), fall = Int((lower / period).rounded())
+            for i in 0...rise { sample(52 * (1 - cos(.pi * Double(i) / Double(rise)))) }
+            for _ in 0..<Int(hold / period) { sample(104) }
+            for i in 0...fall { sample(52 * (1 + cos(.pi * Double(i) / Double(fall)))) }
+            bottom(0.35)
+        }
     }
 
     /// Face-up device convention in Apple's Bubble Level example: upward
@@ -60,6 +68,25 @@ struct RepMotionTests {
         precondition(squat.count == 6 && squat.evidence.uninterrupted)
         let press = trace(.overheadPress, outwardIsUp: true, gravity: SIMD3(0, 0, -1))
         precondition(press.count == 6 && press.evidence.uninterrupted)
+        let timedPress = press.evidence.summary(confirmed: 6)!
+        precondition(abs(timedPress.typical.lift - 1.2) < 0.3 && abs(timedPress.typical.lower - 1.2) < 0.3)
+        var paused = RepMotionDetector(exercise: .seatedDumbbellPress)
+        var time = 0.0
+        func push(_ g: Double) {
+            paused.sample(time: time, gravity: SIMD3(0, 0, -1), acceleration: SIMD3(0, 0, -g))
+            time += 0.04
+        }
+        for _ in 0..<90 { push(0) }
+        // Half-cosine travel, 1.2 s to press, 0.8 s still, then 1.6 s down.
+        for _ in 0..<4 {
+            for i in 0..<30 { push(0.225 * pow(.pi / 1.2, 2) * cos(.pi * (Double(i) + 0.5) / 30) / 9.80665) }
+            for _ in 0..<20 { push(0) }
+            for i in 0..<40 { push(-0.225 * pow(.pi / 1.6, 2) * cos(.pi * (Double(i) + 0.5) / 40) / 9.80665) }
+            for _ in 0..<20 { push(0) }
+        }
+        let pausedTempo = paused.evidence.summary(confirmed: 4)!.typical
+        precondition(abs(pausedTempo.lift - 1.2) < 0.2 && abs(pausedTempo.lower - 1.6) < 0.2)
+        precondition(squat.evidence.summary(confirmed: 6) == nil)
         let rotated = trace(.overheadPress, outwardIsUp: true, gravity: SIMD3(0, 0.6, 0.8))
         precondition(rotated.evidence.counts == press.evidence.counts)
         var incomplete = press
@@ -195,6 +222,60 @@ struct RepMotionTests {
         precondition(moving.detector.count == 0)
         verticalFixtures()
         try calibrationFixtures()
+        try tempoFixtures()
         print("Watch rep motion and correction-learning fixtures passed")
+    }
+
+    static func tempoFixtures() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var curls = Trace(detector: RepMotionDetector(exercise: .curl), tilt: 1.3, azimuth: -1.1)
+        curls.bottom(3.4)
+        for _ in 0..<3 { curls.timedCurl(lift: 1.2, lower: 1.6, hold: 0.6) }
+        for _ in 0..<3 { curls.timedCurl(lift: 1.9, lower: 1.6, hold: 0.6) }
+        var evidence = curls.detector.evidence
+        let summary = evidence.summary(confirmed: 6)!
+        precondition(evidence.detected == 6 && evidence.tempos.count == 6)
+        precondition(abs(evidence.tempos[0].lift - 1.2) < 0.26 && abs(evidence.tempos[0].lower - 1.6) < 0.32)
+        precondition(abs(evidence.tempos[5].lift - 1.9) < 0.35)
+        precondition(summary.closing! - summary.opening! > 0.5)
+        precondition(evidence.summary(confirmed: 5) == nil)
+        var noisy = evidence
+        noisy.tempos[1] = RepTempo(lift: 0.01, lower: 1.1)
+        precondition(noisy.summary(confirmed: 6) == nil)
+        curls.time += 1
+        curls.bottom(0.4)
+        precondition(curls.detector.evidence.summary(confirmed: 6) == nil)
+
+        var profile = RepCalibrationProfile()
+        // These reference labels represent the athlete's independently timed
+        // median. The opening/closing difference is real and should survive.
+        let reference = RepTempo(lift: 1.55, lower: 1.6)
+        evidence.correctedTempo = reference
+        for i in 0..<3 {
+            precondition(profile.review(evidence, confirmed: 6, setID: "tempo-\(i)", on: now))
+            if i < 2 { precondition(profile.tempoScale(asOf: now) == .unchanged) }
+        }
+        precondition(!profile.review(evidence, confirmed: 6, setID: "tempo-2", on: now))
+        precondition(profile.review(evidence, confirmed: 5, setID: "manual-count", on: now))
+        let learned = try JSONDecoder().decode(RepCalibrationProfile.self, from: JSONEncoder().encode(profile))
+        let scale = learned.tempoScale(asOf: now)
+        precondition(abs(summary.typical.scaled(by: scale).lower - reference.lower) < 0.001)
+        var heldOut = Trace(detector: RepMotionDetector(exercise: .curl), tilt: -2.1, azimuth: 0.8)
+        heldOut.bottom(3.4)
+        for _ in 0..<4 { heldOut.timedCurl(lift: 1.6, lower: 1.6, hold: 0.2) }
+        let standard = heldOut.detector.evidence.summary(confirmed: 4)!.typical
+        let adjusted = heldOut.detector.evidence.summary(confirmed: 4, scale: scale)!.typical
+        precondition(abs(adjusted.lower - 1.6) < abs(standard.lower - 1.6))
+        precondition(abs(adjusted.lift - 1.6) < abs(standard.lift - 1.6))
+        precondition(learned.lastTempo(asOf: now) == reference)
+        precondition(learned.tempoScale(asOf: now.addingTimeInterval(91 * 86400)) == .unchanged)
+        profile.remove(setID: "tempo-1")
+        precondition(profile.tempoScale(asOf: now) == .unchanged)
+        var inconsistent = RepCalibrationProfile()
+        for (i, adjustment) in [0.7, 1.0, 1.4, 3.0].enumerated() {
+            evidence.correctedTempo = summary.typical.scaled(by: .init(lift: adjustment, lower: adjustment))
+            precondition(inconsistent.review(evidence, confirmed: 6, setID: "unstable-\(i)", on: now))
+        }
+        precondition(inconsistent.tempoScale(asOf: now) == .unchanged)
     }
 }

@@ -38,6 +38,16 @@ enum RepMotionExercise: String, CaseIterable, Codable {
 
     var displayName: String { rawValue }
 
+    var supportsTempo: Bool {
+        switch self {
+        case .curl, .alternatingCurl, .hammerCurl, .inclineCurl, .ezBarCurl, .cableCurl,
+             .preacherCurl, .machinePreacherCurl, .overheadPress, .standingDumbbellPress, .seatedDumbbellPress:
+            return true
+        default:
+            return false
+        }
+    }
+
     init?(name: String) {
         guard let match = Self.byName[Self.normalize(name)] else { return nil }
         self = match

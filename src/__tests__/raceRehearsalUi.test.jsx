@@ -27,6 +27,7 @@ it("reindexes checkpoints after map insertion and deliberate removal, moves the 
   click("Edit course"); click("Choose mid-segment");
   edit("Checkpoint name", "Aid before creek");
   edit("Station type", "aid"); edit("Target elapsed time", "0:30");
+  edit("Heart rate target on approach", "2");
   edit("Station instructions", "Water top-up");
   click("Tap map to draw");
   edit("Route point", "2"); click("Remove route point");
@@ -44,6 +45,7 @@ it("reindexes checkpoints after map insertion and deliberate removal, moves the 
   click("Save course");
   await screen.findByRole("button", { name: "Edit course" });
   const saved = onSaveProgram.mock.lastCall[0];
+  expect(saved.__rehearsal.checkpoints.find(cp => cp.name === "Aid before creek").targetZone).toBe(2);
   expect(saved.Friday).toEqual(props.program.Friday);
   expect(saved.__rehearsal.points).toHaveLength(4);
   expect(saved.__rehearsal.checkpoints.map(c => [c.name, c.kind, c.pointIndex])).toEqual([["Aid before creek", "aid", 1], ["Finish", "finish", 3]]);

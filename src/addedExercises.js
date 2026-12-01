@@ -49,6 +49,36 @@ function asExercise(item) {
  * has is left out.
  */
 export function withAdded(day, workout) {
+  const expanded = withAddedExercises(day, workout);
+  const orders = workout?.exerciseOrder;
+  if (!expanded || !orders) return expanded;
+  function ordered(exercises, id) {
+    const names = Object.hasOwn(orders, id) && orders[id]?.names;
+    if (!Array.isArray(names) || !Array.isArray(exercises) || new Set(names).size !== names.length) return exercises;
+    const rank = new Map(names.map((name, index) => [name, index]));
+    // Keep surviving exercises in their chosen order when the plan changes.
+    // Newly added movements go last. If a new movement is prescribed as part
+    // of a superset with a surviving exercise, carry the entire pair together.
+    const groups = [];
+    for (let i = 0; i < exercises.length; i++) {
+      const first = exercises[i], next = exercises[i + 1];
+      const pair = workout.exercises?.[first.name]?.pairNext ?? first.pairNext;
+      const addPartner = pair && next && (!rank.has(first.name) || !rank.has(next.name));
+      const group = addPartner ? [first, exercises[++i]] : [first];
+      groups.push({ group, index: rank.get(first.name) ?? (addPartner ? rank.get(next.name) : undefined) ?? Infinity });
+    }
+    return groups.sort((a, b) => a.index - b.index).flatMap(({ group }) => group);
+  }
+  if (expanded.sessions?.length) {
+    const sessions = expanded.sessions.map((row, index) => ({
+      ...row, lifting: ordered(row.lifting, normalizeProgramSession(row, index, expanded).id),
+    }));
+    return { ...expanded, sessions };
+  }
+  return { ...expanded, lifting: ordered(expanded.lifting, "main") };
+}
+
+function withAddedExercises(day, workout) {
   const added = addedFor(workout);
   if (!added.length) return day;
   const base = day && typeof day === "object" ? day : {};

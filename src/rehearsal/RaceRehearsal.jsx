@@ -42,7 +42,7 @@ function AthleteRehearsal({ onOpenClimb, owner, program, entries, todayKey, onSa
         <CourseMap points={course.points} checkpoints={course.checkpoints} readOnly />
         <ol className="rows" aria-label="Course checkpoints">{course.checkpoints.map(cp =>
           <li className="rr-split" key={cp.id}><div className="sec"><strong>{cp.name}</strong><span className="n-s">{(cp.meters / 1000).toFixed(2)} km</span></div>
-            <p className="t-s c2">{cp.kind}{cp.targetSeconds > 0 && " · Target " + formatDuration(cp.targetSeconds)}{cp.instruction && " · " + cp.instruction}</p></li>)}</ol>
+            <p className="t-s c2">{cp.kind}{cp.targetSeconds > 0 && " · Target " + formatDuration(cp.targetSeconds)}{cp.targetZone && " · Approach in zone " + cp.targetZone}{cp.instruction && " · " + cp.instruction}</p></li>)}</ol>
       </section> : <section className="rr-stack"><h2 className="t-h">{raw ? "Replace unreadable course" : "Plan a race rehearsal"}</h2>
         {raw && <p>The saved course could not be opened. Save a new course to replace it.</p>}
         <p>Draw your road or trail course, or import its GPX file. Add split targets and station stops to practice on your phone or Watch.</p>

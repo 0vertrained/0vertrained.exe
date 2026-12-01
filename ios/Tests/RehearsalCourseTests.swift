@@ -26,6 +26,10 @@ struct RehearsalCourseTests {
         precondition(!attempt.prompt(at: start.addingTimeInterval(350), fix: nil))
         attempt.mark(taken: true, at: start.addingTimeInterval(302))
         precondition(attempt.atStop && attempt.marks[0].elapsedSeconds == 302)
+        var trace = WorkoutZoneReplay()
+        trace.append(from: 15, to: 40, zone: 3, target: 2)
+        attempt.zoneReplay = trace
+        attempt.course.checkpoints[0].targetZone = 2
         var restored = try JSONDecoder().decode(RehearsalAttempt.self, from: JSONEncoder().encode(attempt))
         precondition(restored == attempt && restored.owner == "athlete-a")
         restored.mark(taken: true, at: start.addingTimeInterval(304))
@@ -39,6 +43,8 @@ struct RehearsalCourseTests {
         let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as! [String: Any]
         precondition(object["type"] as? String == "rehearsal" && object["courseId"] as? String == "race")
         precondition(object["owner"] as? String == "athlete-a" && object["date"] as? String == course.date)
+        let wireTrace = object["zoneReplay"] as? [String: Any]
+        precondition(wireTrace?["spans"] as? [[Int]] == [[15,40,3,2]] && restored.course.checkpoints[0].targetZone == 2)
         // An out-and-back also works when the finish is the only checkpoint.
         var loop = course
         loop.checkpoints.removeFirst()

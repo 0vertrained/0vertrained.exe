@@ -12,6 +12,7 @@ import { runWorkoutsFor, stableUuid } from "./runWorkouts";
 import { cardioModality, hasCardioResult } from "../cardioLog";
 import { METERS_PER_MILE } from "../runPaces";
 import { runSplits } from "./runSplits";
+import { readZoneReplay } from "./zoneReplay";
 
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 // How many Health workout ids are remembered as dealt with.
@@ -247,6 +248,8 @@ export function planRunDetails({ runs = [], data = {}, detailed = [], filled = [
 /** The log writes for a run's detail: its splits and its effort. */
 export function detailWrites(detail, path = "workout.cardio", modality = "run") {
   const writes = [];
+  const replay = readZoneReplay(detail?.zoneReplay, detail?.elapsedSeconds);
+  if (replay) writes.push({ path: `${path}.zoneReplay`, value: replay });
   const splits = modality === "run" ? runSplits(detail) : [];
   if (splits.length) writes.push({ path: `${path}.splits`, value: splits });
   const segments = Array.isArray(detail?.segments) ? detail.segments.slice(0, 150).filter(s => Number.isFinite(s?.seconds) && s.seconds > 0).map(s => ({

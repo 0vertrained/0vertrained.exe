@@ -49,9 +49,10 @@ export function buildCourse({ id, name, date, points, checkpoints = [] }) {
     check(checkpointKinds.includes(cp.kind) && label(cp.name, 120), "Choose a type and name for each checkpoint.");
     check(cp.kind !== "finish" || cp.pointIndex === line.length - 1, "Place the finish at the final route point.");
     check(cp.targetSeconds == null || (Number.isSafeInteger(cp.targetSeconds) && cp.targetSeconds > 0), "Enter a positive elapsed time for checkpoint targets.");
+    check(cp.targetZone == null || (Number.isInteger(cp.targetZone) && cp.targetZone >= 1 && cp.targetZone <= 5), "Choose a heart rate zone from 1 to 5 for this leg.");
     check(cp.instruction == null || (typeof cp.instruction === "string" && cp.instruction.length <= 240), "Keep checkpoint instructions under 241 characters.");
     return { id: cp.id, name: cp.name.trim(), kind: cp.kind, pointIndex: cp.pointIndex, meters: cumulative[cp.pointIndex],
-      targetSeconds: cp.targetSeconds ?? null, instruction: cp.instruction?.trim() || "" };
+      targetSeconds: cp.targetSeconds ?? null, ...(cp.targetZone != null && { targetZone: cp.targetZone }), instruction: cp.instruction?.trim() || "" };
   }).sort((a, b) => a.pointIndex - b.pointIndex || Number(a.kind === "finish") - Number(b.kind === "finish"));
   check(ordered.filter(cp => cp.kind === "finish").length <= 1, "Keep a single finish checkpoint.");
   if (ordered.at(-1)?.kind !== "finish") {

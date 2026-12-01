@@ -86,6 +86,7 @@ struct FreeLiftLiveView: View {
     private let catalog = FreeLiftCatalog.bundled
 
     private var template: FreeLiftWorkout? { store.freeTemplate(for: session) }
+    private var canConfirmFromWrist: Bool { draft == nil && !confirmingEnd && workout.phase == .running }
     private var nextStep: FreeLiftWorkoutStep? {
         template?.steps.first { step in free.sets.filter { $0.movementID == step.movementID }.count < step.sets }
     }
@@ -186,14 +187,20 @@ struct FreeLiftLiveView: View {
                     quickField(weight, label: assistance ? "Last assist" : "Last load",
                                accessibility: assistance ? "Edit last assistance" : "Edit last weight", prop: prop, candidate: candidate)
                 }
-                Button(movement.perSide ? "Log both sides" : "Log set") {
+                let confirm = {
                     guard store.confirmFreeSet(movement, workoutID: session.id, setID: candidate.id, values: values,
                                                candidateID: candidate.id) else {
                         saveProblem = "Set changed. Review the current set."
                         return
                     }
                     store.listenForFreeSet()
-                }.buttonStyle(PrimaryButtonStyle())
+                }
+                Button(movement.perSide ? "Log both sides" : "Log set", action: confirm)
+                    .buttonStyle(PrimaryButtonStyle())
+                    .wristWorkoutAction(canConfirmFromWrist ? session.id + ":" + candidate.id.uuidString : nil) {
+                        guard canConfirmFromWrist else { return }
+                        confirm()
+                    }
             }
             .listRowInsets(EdgeInsets(top: 2, leading: 2, bottom: 2, trailing: 2))
             .id(candidate.id)
@@ -264,6 +271,7 @@ private struct FreeLiftReview: View {
     @State private var edited: [String: Double] = [:]
     @State private var originals: [String: Double] = [:]
     @State private var showingLibrary = false
+    @State private var motionReview: RepMotionEvidence?
     @State private var initialized = false
     @State private var problem: String?
     private let catalog = FreeLiftCatalog.bundled
@@ -282,6 +290,14 @@ private struct FreeLiftReview: View {
                     }
                 } header: { Text(selected.name) }
                   footer: { Text("Tap a value and turn the Crown.") }
+                if draft.candidate == nil, let exercise = RepMotionExercise(name: selected.name),
+                   exercise.supportsTempo, let reps = fields.first(where: { $0.prop == "reps" }) {
+                    RepCounterButton(exercise: exercise, name: selected.name, owner: store.athleteOwner,
+                                     limit: Int(reps.max), onOpen: { motionReview = nil }) { count, evidence in
+                        edited["reps"] = Double(count)
+                        motionReview = evidence
+                    }
+                }
                 if selected.perSide {
                     Text("Confirm after both sides. Enter the reps, time or distance and load for one side.")
                         .font(.footnote).foregroundStyle(Ledger.ink2)
@@ -326,6 +342,7 @@ private struct FreeLiftReview: View {
     private var stored: [String: Double] { store.freeUnit.storedValues(edited, preserving: originals) }
 
     private func select(_ movement: FreeLiftMovement) {
+        motionReview = nil
         selected = movement
         let keys = Set(FreeLiftSession.fields(for: movement.trackingMode).map(\.prop))
         originals = store.lastFreeValues(for: movement.id).filter { keys.contains($0.key) }
@@ -363,7 +380,7 @@ private struct FreeLiftReview: View {
 
     private func confirm(_ movement: FreeLiftMovement) {
         guard store.confirmFreeSet(movement, workoutID: draft.workoutID, setID: draft.id, values: stored,
-                                   candidateID: draft.candidate?.id) else {
+                                   candidateID: draft.candidate?.id, motionReview: motionReview) else {
             problem = "Couldn't confirm this set. Reopen it from the workout."
             return
         }

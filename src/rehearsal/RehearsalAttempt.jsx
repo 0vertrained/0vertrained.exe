@@ -6,6 +6,7 @@ import { formatDuration } from "../runPaces";
 import { useConfirm } from "../ui/ConfirmDialog";
 import { nativeKeepAwake } from "../native";
 import CourseMap from "./CourseMap";
+import { ZoneReplay } from "../sections/ZoneReplay";
 
 const time = seconds => formatDuration(Math.max(0, seconds)) || "0:00";
 const distance = meters => (meters / 1000).toFixed(2) + " km";
@@ -33,6 +34,7 @@ export function AttemptBreakdown({ attempt }) {
   const stopped = attempt.marks.reduce((sum, mark) => sum + (mark.departedSeconds == null ? 0 : Math.max(0, mark.departedSeconds - mark.elapsedSeconds)), 0);
   return <div className="rr-stack">
     <p className="n-s">{distance(attempt.distanceMeters || 0)} · {time(duration)} elapsed · {time(stopped)} stopped</p>
+    <ZoneReplay replay={attempt.zoneReplay} marks={attempt.marks} />
     <ol className="rows" aria-label="Checkpoint splits">{checkpointSplits(attempt.marks).map(({ mark, split, segmentTarget }) => {
       if (mark.status === "skipped") return <li key={mark.checkpointId} className="row"><span className="grow">{mark.name}</span><span className="t-s c2">Skipped</span></li>;
       return <li key={mark.checkpointId} className="rr-split">
@@ -112,6 +114,7 @@ function ActiveTimer({ session, onUpdate, onSaveAttempt, onSaved }) {
       <p className="t-s c2">Checkpoint {attempt.marks.length + 1} of {course.checkpoints.length} · {distance(next.meters)}</p>
       <h3 className="t-h">{next.name}</h3>
       {next.targetSeconds > 0 && <p className="n-s">Target elapsed {time(next.targetSeconds)}</p>}
+      {next.targetZone && <p className="t-s">Approach in heart rate zone {next.targetZone}</p>}
       {next.instruction && <p>{next.instruction}</p>}
       <p className="t-s c2">Tap when you reach this checkpoint.</p>
       <button className="btn btn-p" type="button" onClick={() => markNext("taken")}>{next.kind === "finish" ? "Mark finish" : "Mark arrival"}</button>

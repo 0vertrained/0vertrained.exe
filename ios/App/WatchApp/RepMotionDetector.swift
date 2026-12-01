@@ -38,6 +38,47 @@ private struct ArcRepTracker {
     }
 }
 
+/// Time only arcs accepted by the active counter. Wait for a return close to
+/// the calibrated bottom so the counting threshold doesn't shorten each phase.
+private struct ArcTempoTracker {
+    private var samples: [(time: Double, angle: Double)] = []
+    private var countAtStart = 0
+    private var waitingForBottom = false
+
+    mutating func sample(time: Double, angle: Double, count: Int) -> RepTempo? {
+        if waitingForBottom {
+            if angle <= 3 { waitingForBottom = false }
+            return nil
+        }
+        if samples.isEmpty {
+            guard angle > 3 else { return nil }
+            countAtStart = count
+        }
+        samples.append((time, angle))
+        if samples.count > 512 || time - samples[0].time > 14 {
+            samples.removeAll(keepingCapacity: true)
+            waitingForBottom = true
+            return nil
+        }
+        guard angle <= 3 else { return nil }
+        defer { samples.removeAll(keepingCapacity: true) }
+        guard count == countAtStart + 1, let start = samples.first?.time,
+              let peak = samples.map(\.angle).max(),
+              let topArrival = samples.first(where: { $0.angle >= peak - 1 }),
+              let topDeparture = samples.last(where: { $0.angle >= peak - 1 }) else { return nil }
+        // A double pump can pass the rep counter while its phase boundary is
+        // ambiguous. Keep its count but withhold timing from that set.
+        var reverseTravel = 0.0
+        for (first, next) in zip(samples, samples.dropFirst()) {
+            if next.time <= topArrival.time { reverseTravel += max(0, first.angle - next.angle) }
+            else if first.time >= topDeparture.time { reverseTravel += max(0, next.angle - first.angle) }
+            else if next.angle < peak * 0.8 { return nil }
+        }
+        guard reverseTravel < peak * 0.2 else { return nil }
+        return RepTempo(lift: topArrival.time - start, lower: time - topDeparture.time)
+    }
+}
+
 /// The alternative trackers see the exact same samples. Only the active count
 /// is displayed; their five totals allow a logged correction to test whether a
 /// different sensitivity would actually have improved this set.
@@ -54,6 +95,8 @@ struct RepMotionDetector {
     private var filteredAngle = 0.0
     private var arcs: [ArcRepTracker]
     private var vertical = VerticalRepTracker()
+    private var arcTiming = ArcTempoTracker()
+    private var tempos: [RepTempo] = []
 
     init(exercise: RepMotionExercise, calibration: RepCalibrationProfile = .init(), asOf date: Date = Date()) {
         self.exercise = exercise
@@ -70,7 +113,9 @@ struct RepMotionDetector {
 
     var evidence: RepMotionEvidence {
         let counts = exercise.verticalStart != nil ? vertical.counts : arcs.map(\.count)
-        return RepMotionEvidence(exercise: exercise, counts: counts, detected: count, uninterrupted: calibrated && !interrupted)
+        return RepMotionEvidence(exercise: exercise, counts: counts, detected: count, uninterrupted: calibrated && !interrupted,
+                                 tempos: exercise.supportsTempo && !interrupted &&
+                                     (exercise.verticalStart == nil || vertical.consistent(at: index)) ? tempos : [])
     }
 
     private static func dot(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double {
@@ -139,11 +184,19 @@ struct RepMotionDetector {
             return
         }
         if exercise.verticalStart != nil {
+            let before = count
             vertical.sample(time: time, acceleration: verticalAcceleration)
+            if exercise.supportsTempo, !interrupted, count > before, let stroke = vertical.lastStroke, tempos.count < 100 {
+                tempos.append(RepTempo(lift: stroke.lift, lower: stroke.lower))
+            }
         } else {
             let angle = Self.angle(unit, origin)
             filteredAngle += (angle - filteredAngle) * (1 - exp(-delta / 0.08))
             for i in arcs.indices { arcs[i].sample(time: time, angle: filteredAngle) }
+            if exercise.supportsTempo, !interrupted, tempos.count < 100,
+               let tempo = arcTiming.sample(time: time, angle: filteredAngle, count: count) {
+                tempos.append(tempo)
+            }
         }
     }
 }

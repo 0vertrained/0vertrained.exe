@@ -17,19 +17,37 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
     @Published private(set) var record: Record?
     @Published private(set) var heartRate: Int?
     private var measuredMeters: Double?
+    private var zoneCoach = WorkoutZoneCoach()
+    private var zoneMinimums: [Double] = []
+    private var lastZoneSave = Date.distantPast
+    private var acceptZonesSince = Date.distantPast
+    @Published private(set) var liveZone: Int?
+    @Published var zoneCues: Bool = UserDefaults.standard.object(forKey: "ot.watch.zoneCues") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(zoneCues, forKey: "ot.watch.zoneCues") }
+    }
     @Published var problem: String?
 
     typealias Record = CardioProgress
 
     var isActive: Bool { starting || record != nil }
     var startDate: Date? { record?.start }
-    var hasSavedRecord: Bool {
-        guard let data = try? PrivateWorkoutStorage.local.read(key, migrating: .standard),
-              let saved = try? JSONDecoder().decode(Record.self, from: data) else { return false }
-        return SessionStore.shared.isCurrentOwner(saved.owner)
+    var hasSavedRecord: Bool { recoveryIdentity != nil }
+
+    var recoveryIdentity: CardioRecoveryIdentity? {
+        let store = SessionStore.shared
+        guard !isActive, let data = try? PrivateWorkoutStorage.local.read(key, migrating: .standard),
+              let saved = try? JSONDecoder().decode(Record.self, from: data), store.isCurrentOwner(saved.owner) else { return nil }
+        return CardioRecoveryIdentity(saved, generation: generation, account: store.athleteOwner)
     }
 
-    func start(_ spec: RunSpec, rehearsal: RehearsalCourse? = nil) {
+    func reconcileRecovery(_ requested: CardioRecoveryIdentity?, recovered: HKWorkoutSession?, error: Error?) {
+        guard let requested,
+              requested.canClear(recoveredSession: recovered != nil, error: error, current: recoveryIdentity) else { return }
+        // The rehearsal journal, including its checkpoints and replay, is separate.
+        try? PrivateWorkoutStorage.local.remove(key, from: .standard)
+    }
+
+    func start(_ spec: RunSpec, rehearsal: RehearsalCourse? = nil, targetZone: Int? = nil) {
         let store = SessionStore.shared
         guard !isActive, !WorkoutManager.shared.blocksCardioStart, store.activeLift == nil, store.rehearsalAttempt == nil else { return }
         if let rehearsal, !rehearsal.valid || rehearsal.date != store.today?.date || store.athleteOwner == nil { return }
@@ -42,6 +60,7 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
         starting = true
         problem = nil
         var read: Set<HKObjectType> = [HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned)]
+        if #available(watchOS 27.0, *) { read.insert(HKObjectType.workoutType()) }
         if let type = Self.distanceType(spec.healthActivity) { read.insert(type) }
         health.requestAuthorization(toShare: [HKObjectType.workoutType()], read: read) { _, _ in
             DispatchQueue.main.async {
@@ -62,7 +81,7 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
                     builder.dataSource = HKLiveWorkoutDataSource(healthStore: self.health, workoutConfiguration: config)
                     self.attach(session)
                     let now = Date()
-                    self.record = Record(spec: spec, start: now, index: 0, beganStep: now, owner: owner)
+                    self.record = Record(spec: spec, start: now, index: 0, beganStep: now, owner: owner, fallbackTargetZone: targetZone)
                     if let rehearsal, let owner {
                         store.startRehearsal(rehearsal, owner: owner, at: now)
                         RehearsalTracker.shared.start()
@@ -120,19 +139,26 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
         let taggedID = metadata["OTCardioID"] as? String
         guard taggedOwner == nil || taggedOwner == store.athleteOwner else { return false }
         var saved: Record
-        if let attempt = store.rehearsalAttempt, attempt.owner == store.athleteOwner, taggedID == nil || taggedID == attempt.id,
-           session.workoutConfiguration.activityType == .running, abs(actualStart.timeIntervalSince(attempt.start)) < 2 {
-            saved = Record(spec: attempt.course.run, start: attempt.start, index: 0, beganStep: attempt.start,
-                           owner: attempt.owner, workoutID: attempt.id)
-        } else {
-            guard let data = try? PrivateWorkoutStorage.local.read(key, migrating: .standard),
-                  let existing = try? JSONDecoder().decode(Record.self, from: data),
-                  store.isCurrentOwner(existing.owner), taggedID == nil || taggedID == existing.workoutID,
-                  existing.spec.healthActivity == session.workoutConfiguration.activityType,
-                  abs(actualStart.timeIntervalSince(existing.start)) < 2 else { return false }
+        if let data = try? PrivateWorkoutStorage.local.read(key, migrating: .standard),
+           let existing = try? JSONDecoder().decode(Record.self, from: data),
+           store.isCurrentOwner(existing.owner), taggedID == nil || taggedID == existing.workoutID,
+           existing.spec.healthActivity == session.workoutConfiguration.activityType,
+           abs(actualStart.timeIntervalSince(existing.start)) < 2 {
             saved = existing
+        } else if let attempt = store.rehearsalAttempt, attempt.owner == store.athleteOwner,
+                  taggedID == nil || taggedID == attempt.id, session.workoutConfiguration.activityType == .running,
+                  abs(actualStart.timeIntervalSince(attempt.start)) < 2 {
+            saved = Record(spec: attempt.course.run, start: attempt.start, index: 0, beganStep: attempt.start,
+                           owner: attempt.owner, workoutID: attempt.id, zoneReplay: attempt.zoneReplay)
+        } else {
+            return false
         }
         if saved.workoutID == nil { saved.workoutID = UUID().uuidString }
+        if let attempt = store.rehearsalAttempt, attempt.id == saved.workoutID, attempt.owner == saved.owner,
+           let journalReplay = attempt.zoneReplay,
+           (journalReplay.spans.last?[1] ?? 0) > (saved.zoneReplay?.spans.last?[1] ?? 0) {
+            saved.zoneReplay = journalReplay
+        }
         record = saved
         persist()
         attach(session)
@@ -155,11 +181,26 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
         builder = session.associatedWorkoutBuilder()
         session.delegate = self
         builder?.delegate = self
+        zoneCoach = WorkoutZoneCoach()
+        zoneMinimums = []
+        liveZone = nil
+        acceptZonesSince = Date()
+        if #available(watchOS 27.0, *) {
+            Task { @MainActor in
+                guard let configuration = try? await health.preferredWorkoutZoneConfiguration(for: HKQuantityType(.heartRate)),
+                      self.session === session, self.zoneMinimums.isEmpty else { return }
+                self.applyZoneConfiguration(configuration)
+                if let builder = self.builder { self.updateMetrics(builder, types: [HKQuantityType(.heartRate)]) }
+            }
+        }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
     }
 
     private func persist() {
+        if matchesRehearsal, let replay = record?.zoneReplay, !replay.spans.isEmpty {
+            SessionStore.shared.editRehearsal { $0.zoneReplay = replay }
+        }
         if let record, let data = try? JSONEncoder().encode(record) { try? PrivateWorkoutStorage.local.write(data, for: key, replacing: .standard) }
         else { try? PrivateWorkoutStorage.local.remove(key, from: .standard) }
     }
@@ -167,6 +208,28 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
     var matchesRehearsal: Bool {
         guard let attempt = SessionStore.shared.rehearsalAttempt, let record else { return false }
         return attempt.owner == record.owner && record.spec.sessionId == "rehearsal:" + attempt.course.id && record.start == attempt.start
+    }
+
+    var targetZone: Int? {
+        guard let record else { return nil }
+        let target: Int?
+        if matchesRehearsal, let attempt = SessionStore.shared.rehearsalAttempt {
+            guard !attempt.atStop, let next = attempt.next else { return nil }
+            target = next.targetZone ?? record.fallbackTargetZone
+        } else {
+            let steps = record.spec.orderedSteps
+            guard steps.indices.contains(record.index) else { return nil }
+            let alert = steps[record.index].step.alert
+            target = alert?.kind == "hrZone" ? alert?.zone : record.fallbackTargetZone
+        }
+        guard let target, (1...5).contains(target) else { return nil }
+        return target
+    }
+
+    func setFallbackZone(_ zone: Int) {
+        guard #available(watchOS 27.0, *), !finishing, (0...5).contains(zone) else { return }
+        record?.fallbackTargetZone = zone == 0 ? nil : zone
+        persist()
     }
 
     var canMirror: Bool { record != nil && !finishing }
@@ -219,6 +282,9 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
 
     private func tick() {
         if matchesRehearsal { RehearsalTracker.shared.tick() }
+        if let start = record?.start, liveZone != nil, !zoneCoach.isFresh(at: Date().timeIntervalSince(start)) {
+            liveZone = nil
+        }
         guard !finishing, var active = record, active.catchUp(at: Date()) else { return }
         record = active
         persist()
@@ -235,6 +301,7 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
         guard let session, !finishing else { return }
         tick()
         finishing = true
+        persist()
         WatchLiftMirror.shared.stop(session: session)
         if matchesRehearsal {
             SessionStore.shared.finishRehearsal(at: Date())
@@ -243,7 +310,12 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
         if let record, let builder {
             let segments = record.segments(until: Date())
             if let data = try? JSONSerialization.data(withJSONObject: segments), let json = String(data: data, encoding: .utf8) {
-                builder.addMetadata(["OTCardioSteps": json]) { _, _ in session.end() }
+                var metadata = ["OTCardioSteps": json]
+                if let replay = record.zoneReplay, !replay.spans.isEmpty,
+                   let bytes = try? JSONEncoder().encode(replay) {
+                    metadata["OTZoneReplay"] = String(data: bytes, encoding: .utf8)
+                }
+                builder.addMetadata(metadata) { _, _ in session.end() }
                 return
             }
         }
@@ -252,7 +324,12 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
 
     private func clear(_ error: Error?) {
         WatchLiftMirror.shared.stop(session: session)
+        persist()
         measuredMeters = nil
+        liveZone = nil
+        zoneMinimums = []
+        zoneCoach = WorkoutZoneCoach()
+        lastZoneSave = .distantPast
         if matchesRehearsal {
             SessionStore.shared.finishRehearsal(at: Date())
             RehearsalTracker.shared.stop()
@@ -269,10 +346,27 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from oldState: HKWorkoutSessionState, date: Date) {
+        if toState == .paused || (oldState == .paused && toState == .running) {
+            DispatchQueue.main.async {
+                guard self.session === workoutSession else { return }
+                self.acceptZonesSince = max(date, self.acceptZonesSince)
+                self.zoneCoach = WorkoutZoneCoach()
+                self.liveZone = nil
+                self.persist()
+            }
+        }
         guard workoutSession === session, toState == .ended, let builder else { return }
         builder.endCollection(withEnd: date) { _, error in
             guard error == nil else { DispatchQueue.main.async { if self.session === workoutSession { self.clear(error) } }; return }
-            builder.finishWorkout { _, error in DispatchQueue.main.async { if self.session === workoutSession { self.clear(error) } } }
+            builder.finishWorkout { _, error in
+                DispatchQueue.main.async {
+                    guard self.session === workoutSession else { return }
+                    if error == nil, let record = self.record, record.spec.sessionId?.hasPrefix("rehearsal:") != true {
+                        SessionStore.shared.finishedActionCardio(record.spec, owner: record.owner)
+                    }
+                    self.clear(error)
+                }
+            }
         }
     }
 
@@ -296,10 +390,50 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
         }
     }
 
+    @available(watchOS 27.0, *)
+    private func applyZoneConfiguration(_ configuration: HKWorkoutZoneConfiguration) {
+        let unit = HKUnit.count().unitDivided(by: .minute())
+        zoneMinimums = configuration.zones.map { $0.minimum?.doubleValue(for: unit) ?? 0 }
+    }
+
+    @available(watchOS 27.0, *)
+    func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didUpdateWorkoutZone update: HKLiveWorkoutZoneUpdate) {
+        DispatchQueue.main.async {
+            guard self.builder === workoutBuilder, let group = update.zoneGroup,
+                  group.configuration.quantityType == HKQuantityType(.heartRate) else { return }
+            self.applyZoneConfiguration(group.configuration)
+            if let current = update.currentZoneDuration, let date = update.lastSampleProcessedDate {
+                self.observeZone(current.zone.index + 1, at: date)
+            }
+        }
+    }
+
+    private func observeZone(_ zone: Int, at date: Date) {
+        guard !finishing, session?.state == .running, let start = record?.start, date >= acceptZonesSince,
+              date <= Date(), (1...9).contains(zone) else { return }
+        let elapsed = date.timeIntervalSince(start)
+        guard elapsed >= 0, zoneCoach.sampledAt.map({ elapsed >= $0 }) ?? true else { return }
+        var replay = record?.zoneReplay ?? WorkoutZoneReplay()
+        let cue = zoneCoach.observe(zone: zone, target: targetZone ?? 0, at: elapsed, replay: &replay)
+        record?.zoneReplay = replay
+        let fresh = abs(date.timeIntervalSinceNow) <= WorkoutZoneCoach.freshness
+        liveZone = fresh ? zone : nil
+        if cue, fresh, zoneCues { WKInterfaceDevice.current().play(.directionDown) }
+        if date.timeIntervalSince(lastZoneSave) >= 15 {
+            persist()
+            lastZoneSave = date
+        }
+    }
+
     private func updateMetrics(_ builder: HKLiveWorkoutBuilder, types: Set<HKSampleType>) {
         let hr = HKQuantityType(.heartRate)
-        if types.contains(hr), let bpm = builder.statistics(for: hr)?.mostRecentQuantity()?.doubleValue(for: HKUnit.count().unitDivided(by: .minute())) {
+        if types.contains(hr), let stats = builder.statistics(for: hr),
+           let bpm = stats.mostRecentQuantity()?.doubleValue(for: HKUnit.count().unitDivided(by: .minute())), bpm.isFinite {
             heartRate = Int(bpm.rounded())
+            if #available(watchOS 27.0, *), let date = stats.mostRecentQuantityDateInterval()?.end,
+               let index = zoneMinimums.lastIndex(where: { bpm >= $0 }) {
+                observeZone(index + 1, at: date)
+            }
         }
         if let activity = record?.spec.healthActivity, let distance = Self.distanceType(activity), types.contains(distance) {
             measuredMeters = builder.statistics(for: distance)?.sumQuantity()?.doubleValue(for: .meter())
@@ -328,11 +462,14 @@ struct CardioWorkoutView: View {
                             if let meters = item.step.goal.meters { Text("\(Int(meters)) m") }
                             Text(record.beganStep, style: .timer).monospacedDigit()
                         }
-                        if let zone = item.step.alert?.zone { Text("Aim for heart rate zone \(zone)").font(.footnote) }
+                        if #unavailable(watchOS 27.0), let zone = item.step.alert?.zone {
+                            Text("Aim for heart rate zone \(zone)").font(.footnote)
+                        }
                         Button("Next step") { manager.advance() }
                     } else {
                         Text("Planned steps complete").foregroundStyle(Ledger.good)
                     }
+                    if #available(watchOS 27.0, *) { WorkoutZoneReadout(manager: manager) }
                     if let bpm = manager.heartRate { Text("\(bpm) bpm").monospacedDigit() }
                     Text(record.start, style: .timer).font(.footnote)
                     Button(manager.finishing ? "Saving…" : "Finish cardio") { confirmEnd = true }
@@ -343,5 +480,31 @@ struct CardioWorkoutView: View {
         .confirmationDialog("Finish and save this workout?", isPresented: $confirmEnd) {
             Button("Finish workout") { manager.finish() }
         }
+    }
+}
+
+@available(watchOS 27.0, *)
+struct WorkoutZoneReadout: View {
+    @ObservedObject var manager: CardioWorkoutManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let zone = manager.liveZone {
+                Text("Heart rate · Zone \(zone)").font(.headline).monospacedDigit()
+            } else {
+                Text("Waiting for heart rate zone").font(.footnote)
+            }
+            if let target = manager.targetZone {
+                Text("Target · Zone \(target)").font(.footnote)
+                Toggle("Tap above target", isOn: $manager.zoneCues).font(.footnote)
+            }
+            Picker("Default target", selection: Binding(get: { manager.record?.fallbackTargetZone ?? 0 },
+                                                        set: manager.setFallbackZone)) {
+                Text("None").tag(0)
+                ForEach(1...5, id: \.self) { Text("Zone \($0)").tag($0) }
+            }
+            .font(.footnote)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

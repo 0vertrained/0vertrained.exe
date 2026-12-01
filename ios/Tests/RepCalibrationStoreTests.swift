@@ -24,6 +24,21 @@ struct RepCalibrationStoreTests {
         precondition(reopened.profile(owner: "athleteA", exerciseID: id).setting(asOf: date) < 0)
         precondition(reopened.profile(owner: "athleteB", exerciseID: id).reviewCount() == 0)
         precondition(reopened.profile(owner: "athleteA", exerciseID: other).reviewCount() == 0)
+        let legacyJSON = """
+        {"exercise":"Dumbbell Curl","reviews":[{"id":"legacy","date":\(date.timeIntervalSinceReferenceDate),"counts":[10,10,8,7,6],"detected":8,"confirmed":10}]}
+        """
+        let legacyProfile = try! JSONDecoder().decode(RepCalibrationProfile.self, from: Data(legacyJSON.utf8))
+        precondition(legacyProfile.reviewCount(asOf: date) == 1 && legacyProfile.lastTempo(asOf: date) == nil)
+        var timed = RepMotionEvidence(exercise: .curl, counts: [6,6,6,6,6], detected: 6, uninterrupted: true)
+        timed.tempos = Array(repeating: RepTempo(lift: 1, lower: 1.2), count: 6)
+        timed.correctedTempo = RepTempo(lift: 1.2, lower: 1.4)
+        var isolated = RepCalibrationProfile()
+        for i in 0..<3 { precondition(isolated.review(timed, confirmed: 6, setID: "rep-\(i)", on: date)) }
+        store.save(isolated, owner: "athleteB", exerciseID: id)
+        precondition(reopened.profile(owner: "athleteB", exerciseID: id).tempoScale(asOf: date).lift == 1.2)
+        precondition(reopened.profile(owner: "athleteA", exerciseID: id).tempoScale(asOf: date) == .unchanged)
+        store.undo(setID: "rep-1", owner: "athleteB", exerciseName: "DB Curl")
+        precondition(reopened.profile(owner: "athleteB", exerciseID: id).tempoScale(asOf: date) == .unchanged)
         store.undo(setID: "set-1", owner: "athleteA", exerciseName: "DB Curl")
         let afterUndo = reopened.profile(owner: "athleteA", exerciseID: id)
         precondition(afterUndo.reviewCount() == 2 && afterUndo.setting() == 0)

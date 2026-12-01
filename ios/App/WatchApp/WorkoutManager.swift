@@ -158,10 +158,13 @@ final class WorkoutManager: NSObject, ObservableObject {
         if store.rehearsalAttempt != nil { RehearsalTracker.shared.recoverIfNeeded(); return }
         recovering = true
         let owner = store.athleteOwner
-        healthStore.recoverActiveWorkoutSession { [weak self] recovered, _ in
+        let cardio = CardioWorkoutManager.shared
+        let cardioRecord = cardio.recoveryIdentity
+        healthStore.recoverActiveWorkoutSession { [weak self] recovered, error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.recovering = false
+                cardio.reconcileRecovery(cardioRecord, recovered: recovered, error: error)
                 guard let recovered, self.phase == .idle else { return }
                 guard store.isCurrentOwner(owner) else { Self.closeOrphan(recovered); return }
                 if recovered.workoutConfiguration.activityType != .traditionalStrengthTraining {

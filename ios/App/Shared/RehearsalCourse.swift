@@ -20,6 +20,7 @@ struct RehearsalCourse: Codable, Equatable {
         var meters: Double
         var targetSeconds: Double?
         var instruction: String?
+        var targetZone: Int?
         var isStop: Bool { ["aid", "fuel", "water"].contains(kind) }
     }
     var id: String
@@ -98,7 +99,9 @@ struct RehearsalAttempt: Codable, Equatable {
         var endedAt: String
         var marks: [Mark]
         var distanceMeters: Double
+        var zoneReplay: WorkoutZoneReplay?
     }
+    var zoneReplay: WorkoutZoneReplay?
     var id = UUID().uuidString
     var owner: String
     var course: RehearsalCourse
@@ -147,6 +150,6 @@ struct RehearsalAttempt: Codable, Equatable {
         let format = Date.ISO8601FormatStyle.iso8601(timeZone: .gmt, includingFractionalSeconds: true)
         return Result(id: id, owner: owner, date: course.date, courseId: course.id, name: course.name,
                       startedAt: start.formatted(format), endedAt: max(start, end).formatted(format), marks: copy.marks,
-                      distanceMeters: min(course.distanceMeters, distanceMeters.rounded()))
+                      distanceMeters: min(course.distanceMeters, distanceMeters.rounded()), zoneReplay: zoneReplay)
     }
 }

@@ -284,6 +284,11 @@ public class RunsPlugin: CAPPlugin, CAPBridgedPlugin {
                 "heartRate": heartRate,
                 "pauses": Self.pauses(of: workout)
             ]
+            if let raw = workout.metadata?["OTZoneReplay"] as? String, raw.utf8.count <= 100_000,
+               let data = raw.data(using: .utf8), let replay = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                detail["zoneReplay"] = replay
+                detail["elapsedSeconds"] = Int(ceil(workout.endDate.timeIntervalSince(workout.startDate)))
+            }
             if let stored = workout.metadata?["OTCardioSteps"] as? String, let data = stored.data(using: .utf8),
                let steps = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
                 detail["segments"] = steps

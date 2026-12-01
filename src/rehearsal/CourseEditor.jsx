@@ -201,6 +201,10 @@ export function CourseEditor({ owner, program, initialCourse, todayKey, onSavePr
             {k[0].toUpperCase() + k.slice(1)}</option>)}</select></label>
         <label className="field"><span className="lbl">Target elapsed time</span><input className="input n" placeholder="m:ss or h:mm:ss" value={active.time} onChange={e => editCheckpoint(active.id, { time: e.target.value })} /></label>
       </div>
+      <label className="field"><span className="lbl">Heart rate target on approach</span><select className="input" value={active.targetZone ?? ""} onChange={e => editCheckpoint(active.id, { targetZone: e.target.value ? Number(e.target.value) : null })}>
+        <option value="">Use session target</option>
+        {[1, 2, 3, 4, 5].map(zone => <option key={zone} value={zone}>Zone {zone}</option>)}
+      </select></label>
       <label className="field"><span className="lbl">Station instructions</span><input className="input" placeholder="e.g. Take gel and refill bottle" value={active.instruction || ""} maxLength={240} onChange={e => editCheckpoint(active.id, { instruction: e.target.value })} /></label>
       <button type="button" className="btn btn-g btn-sm" onClick={() => { change({ ...draft, checkpoints: draft.checkpoints.filter(cp => cp.id !== selected) }); setSelected(null); }}>Remove checkpoint</button>
     </fieldset>}

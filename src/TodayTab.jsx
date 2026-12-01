@@ -45,6 +45,7 @@ import { addToDay, removeFromDay, withAdded } from "./addedExercises";
 import { AddExerciseSheet } from "./AddExercise";
 import { OuraBedtimeLine, OuraStressLine } from "./sections/OuraSignals";
 import { RunSplits } from "./sections/RunSplits";
+import { ZoneReplay } from "./sections/ZoneReplay";
 import { buildWearableLoadRows } from "./wearableWorkoutLoad";
 import { TRACKING_MODES, completedSetCount, exerciseTargetSummary, isCompletedSet, isExerciseHandled, reconcileExerciseSets, resolveTrackingMode, validateSet } from "./workoutLogging";
 import { isFirstWeekUser, countLoggedDays, buildFirstWeekChecklist, summarizeChecklist, buildFirstWeekCoachCopy, buildBetaFeedbackText, resolveDataMode } from "./firstWeekJourney";
@@ -652,6 +653,7 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
         {cardio.notes && <CardioNotes notes={cardio.notes} />}
         <CardioFields logged={logged} planned={cardio} running={running} onChange={(field, value) => logCardioField(path, cardio, field, value)} />
         {running && <PaceCheck cardio={cardio} logged={logged} />}
+        <ZoneReplay replay={logged.zoneReplay} />
         {running && <RunSplits cardio={logged} />}
         {running && raceLine(path, logged, cardio)}
         {hasCardioResult(logged) && renderNextSession?.({ kind: "cardio", date: todayKey, block: { ...cardio, ...logged } })}
@@ -863,6 +865,7 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
             {runOpen && (
               <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingBottom: 8 }}>
                 <CardioFields logged={wo.cardio || {}} running={plainRunning} onChange={(field, value) => logCardioField("workout.cardio", null, field, value)} />
+                <ZoneReplay replay={wo.cardio?.zoneReplay} />
                 {plainRunning && <RunSplits cardio={wo.cardio || {}} />}
                 {plainRunning && raceLine("workout.cardio", wo.cardio || {})}
               </div>

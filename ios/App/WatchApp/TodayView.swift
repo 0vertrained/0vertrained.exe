@@ -38,6 +38,12 @@ struct TodayView: View {
             }
         }
         .navigationTitle(navigationTitle)
+        .alert("Couldn’t save on Watch", isPresented: $store.saveFailed) {
+            Button("OK") {}
+        } message: {
+            Text("Check available storage and try the workout edit again.")
+        }
+        .navigationDestination(item: $store.actionExercise) { key in SetLoggerView(key: key) }
         .sheet(isPresented: $startingFreeLift) {
             NavigationStack { FreeLiftStartView { startingFreeLift = false } }
         }
@@ -113,6 +119,9 @@ struct TodayView: View {
             freeLiftEntry
             ForEach(plan.sessions) { session in
                 Section {
+                    if store.activeLift != nil && !session.movableStretches.isEmpty {
+                        NavigationLink("Reorder exercises") { WorkoutOrderView(section: session.id) }
+                    }
                     ForEach(session.exercises, id: \.name) { exercise in
                         let key = ExerciseKey(session: session.id, name: exercise.name)
                         NavigationLink(value: key) {
@@ -259,6 +268,13 @@ struct RunRow: View {
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(opening || lifting || cardio.isActive)
+            if #available(watchOS 27.0, *), RunWorkout.plan(for: run) != nil {
+                Button("Track with live zones") {
+                    problem = nil
+                    cardio.start(run)
+                }
+                .disabled(opening || lifting || cardio.isActive)
+            }
             if lifting {
                 Text("End the lifting workout first.")
                     .font(.footnote)
@@ -320,5 +336,45 @@ struct EmptyStateView: View {
             .frame(maxWidth: .infinity)
             .padding(.top, 8)
         }
+    }
+}
+
+private struct WorkoutOrderView: View {
+    let section: String
+    @EnvironmentObject private var store: SessionStore
+    var body: some View {
+        let stretches = store.today?.sessions.first(where: { $0.id == section })?.movableStretches ?? []
+        List {
+            ForEach(stretches, id: \.first?.id) { stretch in
+                Section {
+                    if #available(watchOS 27, *) {
+                        VStack(alignment: .leading) {
+                            ForEach(stretch) { block in
+                                Label(block.exercises.map(\.display).joined(separator: " + "), systemImage: "line.3.horizontal")
+                                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                            }.reorderable()
+                        }
+                        .reorderContainer(for: GymExerciseBlock.self) { difference in
+                            guard let id = difference.sources.first, difference.sources.count == 1 else { return }
+                            let before: String?
+                            switch difference.destination.position {
+                            case .end: before = nil
+                            case .before(let successor): before = successor
+                            }
+                            store.moveExerciseBlock(id, before: before, in: section, stretch: stretch.map(\.id))
+                        }
+                    } else {
+                        ForEach(Array(stretch.enumerated()), id: \.element.id) { index, block in
+                            Button {
+                                guard index > 0 else { return }
+                                store.moveExerciseBlock(block.id, before: stretch[index - 1].id, in: section, stretch: stretch.map(\.id))
+                            } label: {
+                                Label(block.exercises.map(\.display).joined(separator: " + "), systemImage: "arrow.up")
+                            }.disabled(index == 0).accessibilityHint("Move earlier")
+                        }
+                    }
+                }
+            }
+        }.navigationTitle("Reorder exercises")
     }
 }

@@ -1,6 +1,17 @@
 import Foundation
 
 extension SessionStore {
+    func moveExerciseBlock(_ block: String, before successor: String?, in section: String, stretch: [String]) {
+        guard athleteOwner != nil, activeLift != nil, let plan = today, let session = plan.sessions.first(where: { $0.id == section }),
+              let exercises = session.moving(block, before: successor, within: stretch) else { return }
+        let event = WorkoutOrderEvent(date: plan.date, session: section, names: exercises.map(\.name),
+            at: Date().ISO8601Format(.iso8601(timeZone: .gmt, includingFractionalSeconds: true)))
+        commitGymEdit(event) { day in
+            guard let index = day.sessions.firstIndex(where: { $0.id == section }) else { return }
+            day.sessions[index].exercises = exercises
+        }
+    }
+
     /// A swap changes the performed movement inside its original log slot.
     /// Keep the old option so it can be restored while no sets are logged.
     func swapExercise(_ key: ExerciseKey, to name: String) {
@@ -75,10 +86,8 @@ extension SessionStore {
         guard let date = today?.date, let last = lastWatchSet else { return nil }
         let event = GymEditEvent(type: "undo", date: date, session: last.key.session, exercise: last.key.name,
                                  setIndex: last.slot, targetID: last.id)
-        if let performed = today?.exercise(last.key)?.display {
-            RepCalibrationStore(defaults: .standard).undo(setID: last.id, owner: athleteOwner, exerciseName: performed)
-        }
-        commitGymEdit(event, undoing: last.id) { day in
+        let performed = today?.exercise(last.key)?.display
+        let saved = commitGymEdit(event, undoing: last.id) { day in
             day.mutateExercise(last.key) { exercise in
                 guard exercise.sets.indices.contains(last.slot), exercise.sets[last.slot].watchEventID == last.id else { return }
                 exercise.sets[last.slot].done = false
@@ -87,6 +96,10 @@ extension SessionStore {
                 exercise.sets[last.slot].source = nil
                 exercise.sets[last.slot].sourceLabel = nil
             }
+        }
+        guard saved else { return nil }
+        if let performed {
+            RepCalibrationStore(defaults: .standard).undo(setID: last.id, owner: athleteOwner, exerciseName: performed)
         }
         endRest()
         return last.key

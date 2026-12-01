@@ -1,0 +1,9 @@
+.zone-replay { min-width: 0; }
+.zone-replay summary { cursor: pointer; padding: .55rem 0; font-weight: 600; }
+.zone-replay-body { display: grid; gap: .5rem; }
+.zone-replay svg { width: 100%; height: 46px; background: var(--sunk); border-bottom: 1px solid var(--line); }
+.zone-replay .zone-observed { fill: var(--ink-2, currentColor); }
+.zone-replay .zone-above { fill: var(--caution); }
+.zone-replay line { stroke: currentColor; stroke-width: 2; }
+.zone-replay input { width: 100%; min-height: 28px; margin: 0; }
+.zone-leg { display: flex; justify-content: space-between; gap: .75rem; flex-wrap: wrap; padding: .35rem 0; }

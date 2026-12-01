@@ -13,6 +13,7 @@ import { buildCourse, validCourseDate } from "../rehearsal/course";
 import { freeLiftHints, freeLiftRecord } from "./freeLiftSync";
 import { rehearsalAttempt } from "../rehearsal/attempts";
 import { applyRaceBuild } from "../raceBuild";
+import { hasCardioResult } from "../cardioLog";
 import { getProgramSessions } from "../programSessions";
 import { withAdded } from "../addedExercises";
 import { resolveCustomTrainingDay, sessionPrescription } from "../customTrainingDay";
@@ -177,7 +178,21 @@ export function buildWatchPlan({ owner = null, weightUnit = "lb", builderPrefere
   if (program?.__rehearsal?.date === dateKey) {
     try { rehearsal = buildCourse(program.__rehearsal); } catch { /* An invalid saved course cannot be run on the Watch. */ }
   }
+  const workout = data[dateKey]?.workout;
+  const actionOrder = [];
+  for (const session of getProgramSessions(withAdded(day, workout))) {
+    const slot = session.id;
+    if (["complete", "partial", "skipped"].includes(workout?.sessionState?.[slot]?.status)) continue;
+    if (session.lifting.length && !isSessionHandled(session.lifting, workout || {})) actionOrder.push("lift:" + slot);
+    const run = cardio.find(spec => spec.sessionId === slot);
+    const log = day.sessions?.length ? workout?.cardioSessions?.[slot] : workout?.cardio;
+    if (run && !hasCardioResult(log) && !log?.skipped) actionOrder.push("cardio:" + run.id);
+  }
+  if (rehearsal && !Object.values(workout?.raceRehearsals || {}).some(attempt => attempt?.courseId === rehearsal.id)) {
+    actionOrder.push("rehearsal:" + rehearsal.id);
+  }
   return {
+    actionOrder,
     ...(rehearsal && { rehearsal }),
     ...(weightUnit === "kg" && { weightUnit, metricBarbellRules: barbellRulesFor("kg") }),
     v: WATCH_PLAN_VERSION,
@@ -261,9 +276,9 @@ export function parseWatchEvent(raw) {
   }
   if (!event || typeof event !== "object") return null;
   if (typeof event.id !== "string" || !event.id) return null;
-  if (!["set", "finish", "swap", "undo", "pair", "warmup", "rehearsal", "freeLift"].includes(event.type)) return null;
+  if (!["set", "finish", "swap", "undo", "pair", "warmup", "reorder", "rehearsal", "freeLift"].includes(event.type)) return null;
   if (typeof event.date !== "string" || !DATE_KEY.test(event.date)) return null;
-  if (["rehearsal", "freeLift"].includes(event.type) && (!event.owner || !validCourseDate(event.date))) return null;
+  if (["rehearsal", "freeLift", "reorder"].includes(event.type) && (!event.owner || !validCourseDate(event.date))) return null;
   return event;
 }
 
@@ -364,6 +379,41 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {},
     write(event.date, ["workout", "exercises", exercise.name], logged);
     return true;
   };
+
+  function applyReorder(event) {
+    const { names, session: id } = event;
+    if (!safeName(id) || !Array.isArray(names) || !names.length || names.length > 100 ||
+        !names.every(safeName) || new Set(names).size !== names.length || !Number.isFinite(Date.parse(event.at))) return false;
+    const workout = working[event.date]?.workout || {};
+    const prior = workout.exerciseOrder?.[id];
+    if (prior && Date.parse(prior.at) >= Date.parse(event.at)) return false;
+    const { sessions, dayName } = liftingSessionsFor(program, event.date, workout,
+      { data: working, currentDateKey, wearableScore, readiness });
+    const exercises = sessions.find(session => session.id === id)?.lifting;
+    if (!exercises || exercises.length !== names.length) return false;
+    // Completed and skipped blocks anchor their original slots. A superset is
+    // indivisible, including when one half was logged on the iPhone offline.
+    let stretch = [];
+    const sameStretch = (start, end) => names.slice(start, end).every(name => stretch.includes(name));
+    for (let i = 0; i < exercises.length;) {
+      const first = exercises[i], log = workout.exercises?.[first.name] || {};
+      const paired = (log.pairNext ?? (readSupersetPref(owner, dayName, first.name) || first.pairNext)) && i + 1 < exercises.length;
+      const group = exercises.slice(i, i + (paired ? 2 : 1));
+      const at = names.indexOf(first.name);
+      if (at < 0 || group.some((exercise, offset) => names[at + offset] !== exercise.name)) return false;
+      if (group.some(exercise => {
+        const entry = workout.exercises?.[exercise.name];
+        return entry?.skipped || entry?.sets?.some(set => set.done);
+      })) {
+        if (at !== i || !sameStretch(i - stretch.length, i)) return false;
+        stretch = [];
+      } else stretch.push(...group.map(exercise => exercise.name));
+      i += group.length;
+    }
+    if (!sameStretch(names.length - stretch.length, names.length)) return false;
+    write(event.date, ["workout", "exerciseOrder", id], { names: [...names], at: event.at });
+    return true;
+  }
 
   function applyGymEdit(event) {
     if (!safeName(event.exercise) || !safeName(event.session)) return false;
@@ -470,6 +520,7 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, data = {},
     processed.push(event.id);
     let done;
     if (event.type === "set") done = applySet(event);
+    else if (event.type === "reorder") done = applyReorder(event);
     else if (event.type === "rehearsal") {
       const attempt = rehearsalAttempt(event);
       if (attempt && !working[event.date]?.workout?.raceRehearsals?.[attempt.id]) {

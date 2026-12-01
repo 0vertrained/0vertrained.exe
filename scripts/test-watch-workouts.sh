@@ -4,11 +4,12 @@ cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 private=ios/App/Shared/PrivateWorkoutStorage.swift
+zones=ios/App/Shared/WorkoutZoneReplay.swift
 if [ "$(uname -s)" = Darwin ]; then
     swiftc "$private" ios/Tests/NativePrivacyStorageTests.swift -o "$out/private-storage"
     "$out/private-storage"
 fi
-swiftc "$private" ios/App/Shared/FreeLiftQueue.swift ios/App/WatchApp/FreeLiftCatalog.swift ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/FreeLiftMotion.swift ios/App/WatchApp/FreeLiftSession.swift ios/App/WatchApp/LiftJournal.swift ios/App/App/WatchInbox.swift ios/Tests/WatchJournalTests.swift -o "$out/journal"
+swiftc "$private" ios/App/Shared/FreeLiftQueue.swift ios/App/WatchApp/FreeLiftCatalog.swift "$zones" ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/FreeLiftMotion.swift ios/App/WatchApp/FreeLiftSession.swift ios/App/WatchApp/LiftJournal.swift ios/App/App/WatchInbox.swift ios/Tests/WatchJournalTests.swift -o "$out/journal"
 "$out/journal"
 swiftc ios/App/Shared/FreeLiftQueue.swift ios/Tests/FreeLiftQueueTests.swift -o "$out/free-queue"
 "$out/free-queue"
@@ -18,24 +19,25 @@ catalog=ios/App/WatchApp/RepExerciseCatalog.swift
 swiftc "$catalog" ios/App/WatchApp/FreeLiftCatalog.swift ios/Tests/FreeLiftCatalogTests.swift -o "$out/free-catalog"
 "$out/free-catalog" ios/App/WatchApp/FreeLiftCatalog.json
 profile=ios/App/WatchApp/RepCalibration.swift
+tempo=ios/App/WatchApp/RepTempo.swift
 store=ios/App/WatchApp/RepCalibrationStore.swift
 vertical=ios/App/WatchApp/VerticalRepTracker.swift
-swiftc "$catalog" "$profile" "$vertical" ios/App/WatchApp/RepMotionDetector.swift ios/Tests/RepMotionTests.swift -o "$out/reps"
+swiftc "$catalog" "$tempo" "$profile" "$vertical" ios/App/WatchApp/RepMotionDetector.swift ios/Tests/RepMotionTests.swift -o "$out/reps"
 "$out/reps"
 swiftc "$catalog" ios/Tests/RepExerciseCatalogTests.swift -o "$out/catalog"
 "$out/catalog"
 swiftc "$vertical" ios/Tests/VerticalRepTests.swift -o "$out/vertical"
 "$out/vertical"
-swiftc "$private" "$catalog" "$profile" "$store" ios/Tests/RepCalibrationStoreTests.swift -o "$out/calibration-store"
+swiftc "$private" "$catalog" "$tempo" "$profile" "$store" ios/Tests/RepCalibrationStoreTests.swift -o "$out/calibration-store"
 "$out/calibration-store"
-swiftc "$private" "$catalog" "$profile" "$store" ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/GymSession.swift ios/Tests/WatchGymTests.swift -o "$out/gym"
+swiftc "$private" "$catalog" "$tempo" "$profile" "$store" "$zones" ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/GymSession.swift ios/Tests/WatchGymTests.swift -o "$out/gym"
 "$out/gym"
-swiftc ios/App/Shared/RunWorkout.swift ios/Tests/WatchCardioTests.swift -o "$out/cardio"
+swiftc "$zones" ios/App/Shared/RunWorkout.swift ios/Tests/WatchCardioTests.swift -o "$out/cardio"
 "$out/cardio"
 swiftc ios/App/Shared/LiftMirrorProtocol.swift ios/Tests/LiftMirrorTests.swift -o "$out/mirror"
 "$out/mirror"
 
-swiftc ios/App/Shared/RehearsalCourse.swift ios/Tests/RehearsalCourseTests.swift -o "$out/rehearsal"
+swiftc "$zones" ios/App/Shared/RehearsalCourse.swift ios/Tests/RehearsalCourseTests.swift -o "$out/rehearsal"
 "$out/rehearsal"
 
 swiftc ios/App/App/ClimbProtocol.swift ios/Tests/ClimbProtocolTests.swift -o "$out/climb-protocol"

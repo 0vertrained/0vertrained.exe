@@ -14,6 +14,7 @@ struct SetLoggerView: View {
     @State private var edits: [String: Double] = [:]
     @State private var editsFor = ""
     @State private var motionReview: (owner: String, slot: String, exerciseID: String, evidence: RepMotionEvidence)?
+    @State private var motionSheetOpen = false
     @State private var showingOptions = false
     @State private var showingBarbell = false
     @FocusState private var focus: String?
@@ -24,6 +25,9 @@ struct SetLoggerView: View {
 
     private var unit: LiftingUnit { store.today?.liftingUnit ?? .lb }
     private var exercise: PlanExercise? { store.today?.exercise(key) }
+    private var canConfirmFromWrist: Bool {
+        !motionSheetOpen && !showingOptions && !showingBarbell && !store.saveFailed && workout.phase == .running
+    }
 
     var body: some View {
         Group {
@@ -110,7 +114,7 @@ struct SetLoggerView: View {
                     let slot = setKey(current)
                     let owner = store.athleteOwner
                     RepCounterButton(exercise: motionExercise, name: exercise.display, owner: owner, limit: Int(reps.max),
-                                     onOpen: { motionReview = nil }) { count, evidence in
+                                     onOpen: { motionReview = nil; motionSheetOpen = true }, onClose: { motionSheetOpen = false }) { count, evidence in
                         guard owner == store.athleteOwner, slot == setKey(current),
                               store.nextOpenSet(for: key)?.index == current.index,
                               store.today?.exercise(key)?.display == exercise.display else { return }
@@ -144,6 +148,12 @@ struct SetLoggerView: View {
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(!isValid(exercise, current: current))
                     .doubleTapPresses()
+                    .wristWorkoutAction(canConfirmFromWrist &&
+                        isValid(exercise, current: current) ? store.activeLift.map { $0.id + ":" + setKey(current) } : nil) {
+                        guard canConfirmFromWrist, store.rest == nil, store.nextOpenSet(for: key)?.index == current.index,
+                              store.today?.exercise(key)?.display == exercise.display else { return }
+                        log(exercise, current: current)
+                    }
 
                 Button("Workout options") { showingOptions = true }
                     .buttonStyle(SecondaryButtonStyle())

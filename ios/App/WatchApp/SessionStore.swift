@@ -26,6 +26,35 @@ final class SessionStore: NSObject, ObservableObject {
     func isCurrentOwner(_ owner: String?) -> Bool {
         owner == athleteOwner || (owner == nil && athleteOwner == defaults.string(forKey: Key.legacyOwner))
     }
+    @Published var saveFailed = false
+    @Published var actionExercise: ExerciseKey?
+    var actionPlan: WatchPlan? { week?.days.first { $0.date == Self.dateKey(Date()) } ?? today }
+    func actionSlot(in plan: WatchPlan, matching kind: String?) -> String? {
+        let liftIDs = plan.sessions.filter { $0.exercises.contains { ex in ex.skipped != true && ex.sets.contains { !$0.done } } }.map { "lift:" + $0.id }
+        let cardioIDs = plan.cardioWorkouts.filter { !$0.orderedSteps.isEmpty }.map { "cardio:" + $0.id }
+        let courseIDs = plan.rehearsal.flatMap { $0.valid ? ["rehearsal:" + $0.id] : nil } ?? []
+        return WristActionSelection.next(order: plan.actionOrder, eligible: liftIDs + cardioIDs + courseIDs,
+                                        finished: journal.completedActionSlots?[plan.date] ?? [], kind: kind)
+    }
+    func beginActionLift(_ section: String, plan: WatchPlan) {
+        guard let owner = athleteOwner, plan.owner == nil || plan.owner == owner, journal.active == nil,
+              let first = plan.sessions.first(where: { $0.id == section })?.exercises.first(where: {
+                  $0.skipped != true && $0.sets.contains { !$0.done }
+              }) else { return }
+        let before = journal
+        journal.begin(plan, at: Date())
+        let key = ExerciseKey(session: section, name: first.name)
+        journal.active?.exercise = key
+        journal.active?.actionSection = section
+        guard persist() else { journal = before; return }
+        actionExercise = key
+        WorkoutManager.shared.start()
+    }
+    func finishedActionCardio(_ spec: RunSpec, owner: String?) {
+        guard isCurrentOwner(owner) else { return }
+        journal.finishActionSlot("cardio:" + spec.id, day: spec.date)
+        persist()
+    }
     var activeLift: LiftJournal.Session? { journal.active }
     let freeMotion = FreeLiftMotionSession()
     private var motionObservation: AnyCancellable?
@@ -203,7 +232,7 @@ final class SessionStore: NSObject, ObservableObject {
     }
 
     func confirmFreeSet(_ movement: FreeLiftMovement, workoutID: String, setID: UUID,
-                        values: [String: Double], candidateID: UUID?) -> Bool {
+                        values: [String: Double], candidateID: UUID?, motionReview: RepMotionEvidence? = nil) -> Bool {
         guard let session = journal.active, session.id == workoutID, let owner = athleteOwner,
               owner == session.plan.owner, var free = session.free else { return false }
         let now = Date()
@@ -211,11 +240,22 @@ final class SessionStore: NSObject, ObservableObject {
         let performedAt = candidateID.flatMap { _ in free.pendingAt } ?? timestamp.string(from: now)
         let set = FreeLiftSet(id: setID.uuidString, movementID: movement.id, values: values, at: performedAt)
         guard free.confirm(set, mode: movement.trackingMode, candidateID: candidateID) else { return false }
+        let before = journal
         journal.active?.free = free
         queueFreeSnapshot(at: now)
-        persist()
+        guard persist() else { journal = before; return false }
         if let candidate, let reps = values["reps"], movement.motionFamily != nil {
             freeMotion.learn(candidate, movementID: movement.id, confirmedReps: Int(reps), owner: owner)
+        } else if let motionReview, motionReview.exercise == RepMotionExercise(name: movement.name),
+                  let reps = values["reps"] {
+            let calibration = RepCalibrationStore(defaults: defaults)
+            let exerciseID = motionReview.exercise.rawValue
+            if calibration.isLearningEnabled(owner: owner, exerciseID: exerciseID) {
+                var profile = calibration.profile(owner: owner, exerciseID: exerciseID)
+                if profile.review(motionReview, confirmed: Int(reps), setID: set.id) {
+                    calibration.save(profile, owner: owner, exerciseID: exerciseID)
+                }
+            }
         }
         flush()
         return true
@@ -224,11 +264,15 @@ final class SessionStore: NSObject, ObservableObject {
     func undoFreeSet(_ id: String, workoutID: String) {
         guard journal.active?.id == workoutID, let owner = athleteOwner, var free = journal.active?.free,
               let last = free.sets.last, free.undo(id: id) else { return }
+        let before = journal
         journal.markFreeUndone(last)
         journal.active?.free = free
         queueFreeSnapshot(at: Date())
-        persist()
+        guard persist() else { journal = before; return }
         if let uuid = UUID(uuidString: id) { FreeLiftMotionMemory.forget(candidateID: uuid, owner: owner) }
+        if let movement = FreeLiftCatalog.bundled.movement(id: last.movementID) {
+            RepCalibrationStore(defaults: defaults).undo(setID: id, owner: owner, exerciseName: movement.name)
+        }
         flush()
         listenForFreeSet()
     }
@@ -262,14 +306,16 @@ final class SessionStore: NSObject, ObservableObject {
         return active.id
     }
 
-    func commitGymEdit<Event: Encodable>(_ event: Event, undoing id: String? = nil, _ mutate: (inout WatchPlan) -> Void) {
+    @discardableResult
+    func commitGymEdit<Event: Encodable>(_ event: Event, undoing id: String? = nil, _ mutate: (inout WatchPlan) -> Void) -> Bool {
         beginLift()
-        guard var session = journal.active, session.free == nil else { return }
+        guard var session = journal.active, session.free == nil else { return false }
+        let before = journal
         mutate(&session.plan)
         session.mirrorRevision = UUID().uuidString
         journal.active = session
         if let id { journal.pending.removeAll { $0.id == id } }
-        send(event)
+        return send(event, restoring: before)
     }
 
     /// The local calendar day, written as the phone writes it: 2026-11-26.
@@ -344,6 +390,7 @@ final class SessionStore: NSObject, ObservableObject {
         guard var session = journal.active,
               let section = session.plan.sessions.firstIndex(where: { $0.id == key.session }),
               let row = session.plan.sessions[section].exercises.firstIndex(where: { $0.name == key.name }) else { return nil }
+        let before = journal
         var exercise = session.plan.sessions[section].exercises[row]
         guard exercise.sets.indices.contains(setIndex), !exercise.sets[setIndex].done else { return nil }
         let id = UUID().uuidString
@@ -359,9 +406,9 @@ final class SessionStore: NSObject, ObservableObject {
         journal.active = session
         journal.pending.append(PendingSet(id: id, date: session.plan.date, session: key.session, exercise: key.name,
                                          setIndex: setIndex, values: values, loggedAt: now))
-        send(SetEvent(id: id, date: session.plan.date, session: key.session, exercise: key.name,
-                      setIndex: setIndex, values: values, at: at, performedName: exercise.display))
-        return id
+        let event = SetEvent(id: id, date: session.plan.date, session: key.session, exercise: key.name,
+                             setIndex: setIndex, values: values, at: at, performedName: exercise.display)
+        return send(event, restoring: before) ? id : nil
     }
 
     /// A bench-display edit is a target until the athlete logs the set.
@@ -427,10 +474,15 @@ final class SessionStore: NSObject, ObservableObject {
         }
     }
 
-    func send<Event: Encodable>(_ event: Event) {
+    private func send<Event: Encodable>(_ event: Event, restoring before: LiftJournal) -> Bool {
         enqueue(event)
-        persist()
+        guard journal.outbox.count == before.outbox.count + 1, persist() else {
+            journal = before
+            saveFailed = true
+            return false
+        }
         flush()
+        return true
     }
 
     private func journalKey(for owner: String?) -> String { owner.map { Key.journal + ".athlete." + $0 } ?? Key.journal }
@@ -542,6 +594,7 @@ final class SessionStore: NSObject, ObservableObject {
         let legacy = defaults.string(forKey: Key.legacyOwner) == owner
         if athleteOwner == owner || (athleteOwner == nil && legacy) {
             RehearsalTracker.shared.stop()
+            actionExercise = nil
             WorkoutManager.shared.endForAccountChange()
             CardioWorkoutManager.shared.closeForAccountChange()
             retry?.cancel()
@@ -611,6 +664,7 @@ final class SessionStore: NSObject, ObservableObject {
             if athleteOwner != nil {
                 RehearsalTracker.shared.stop()
                 finishRehearsal(at: Date())
+                actionExercise = nil
                 WorkoutManager.shared.endForAccountChange()
                 CardioWorkoutManager.shared.closeForAccountChange()
                 persist()

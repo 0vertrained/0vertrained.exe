@@ -41,10 +41,13 @@ final class RehearsalTracker: NSObject, ObservableObject, CLLocationManagerDeleg
               recoveringAttempt != attempt.id else { return }
         recovering = true
         recoveringAttempt = attempt.id
+        let cardio = CardioWorkoutManager.shared
+        let saved = cardio.recoveryIdentity
         HKHealthStore().recoverActiveWorkoutSession { session, error in
             DispatchQueue.main.async {
                 guard self.recoveringAttempt == attempt.id, store.rehearsalAttempt?.id == attempt.id else { return }
                 self.recovering = false
+                cardio.reconcileRecovery(saved, recovered: session, error: error)
                 if let session, session.state != .ended, !CardioWorkoutManager.shared.isActive,
                    !CardioWorkoutManager.shared.restore(session) { WorkoutManager.closeOrphan(session) }
                 if error != nil { self.recoveringAttempt = nil }
@@ -165,6 +168,7 @@ private struct RehearsalMap: View {
 
 struct RehearsalPreview: View {
     let course: RehearsalCourse
+    @State private var targetZone = 0
     @ObservedObject private var cardio = CardioWorkoutManager.shared
     @EnvironmentObject private var store: SessionStore
     @EnvironmentObject private var workout: WorkoutManager
@@ -175,7 +179,15 @@ struct RehearsalPreview: View {
                 Text("\(lengthLabel(course.distanceMeters)) · \(course.checkpoints.count) checkpoints").font(.footnote)
                 RehearsalTrace(course: course, next: course.checkpoints.first?.id)
                 NavigationLink("Course map") { RehearsalMap(course: course) }
-                Button("Start rehearsal") { cardio.start(course.run, rehearsal: course) }
+                if #available(watchOS 27.0, *) {
+                    Picker("Default target zone", selection: $targetZone) {
+                        Text("None").tag(0)
+                        ForEach(1...5, id: \.self) { zone in Text("Zone \(zone)").tag(zone) }
+                    }
+                }
+                Button("Start rehearsal") {
+                    cardio.start(course.run, rehearsal: course, targetZone: targetZone == 0 ? nil : targetZone)
+                }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(workout.phase != .idle || store.activeLift != nil || cardio.isActive || store.athleteOwner == nil)
                 if workout.phase != .idle || store.activeLift != nil { Text("End your lift to start.").font(.footnote) }
@@ -215,10 +227,23 @@ struct RehearsalWorkoutView: View {
                     }.buttonStyle(PrimaryButtonStyle()).disabled(tracker.recovering)
                     Button("Skip checkpoint") { store.editRehearsal { $0.mark(taken: false, at: Date()) } }
                 } else { Text("Checkpoints complete").foregroundStyle(Ledger.good) }
+                if #available(watchOS 27.0, *), cardio.matchesRehearsal {
+                    WorkoutZoneReadout(manager: cardio)
+                }
                 Text(tracker.gps).font(.caption2)
                 NavigationLink("Course map") { RehearsalMap(course: attempt.course, position: tracker.position) }
                 Button("Finish rehearsal") { confirmFinish = true }.disabled(tracker.recovering || cardio.finishing)
             }
+        }
+        .wristWorkoutAction(!confirmFinish && !tracker.recovering && !cardio.finishing && cardio.matchesRehearsal && !attempt.atStop
+            ? attempt.next.map { attempt.id + ":" + $0.id } : nil) {
+            guard let target = attempt.next?.id else { return }
+            store.editRehearsal { live in
+                guard live.id == attempt.id, live.next?.id == target, !live.atStop else { return }
+                live.mark(taken: true, at: Date())
+                WKInterfaceDevice.current().play(.success)
+            }
+            // Finishing a recording always stays an explicit on-screen action.
         }
         .onAppear { tracker.recoverIfNeeded() }
         .navigationTitle("Rehearsal")

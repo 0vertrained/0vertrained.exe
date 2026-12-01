@@ -1,11 +1,18 @@
 import Foundation
 
-/// Only the five alternative counts and the count actually shown leave a capture.
+/// Raw motion stays in the capture. Only summaries of confirmed sets are saved.
 struct RepMotionEvidence: Equatable {
     let exercise: RepMotionExercise
     let counts: [Int]
     let detected: Int
     let uninterrupted: Bool
+    var tempos: [RepTempo] = []
+    var correctedTempo: RepTempo?
+
+    func summary(confirmed: Int, scale: RepTempo = .unchanged) -> RepTempoSummary? {
+        guard uninterrupted, exercise.supportsTempo, detected == confirmed else { return nil }
+        return RepTempoSummary(reps: tempos, confirmedCount: confirmed, scale: scale)
+    }
 }
 
 struct RepCalibrationProfile: Codable, Equatable {
@@ -21,6 +28,8 @@ struct RepCalibrationProfile: Codable, Equatable {
         let counts: [Int]
         let detected: Int
         let confirmed: Int
+        var measuredTempo: RepTempo?
+        var correctedTempo: RepTempo?
 
         var usable: Bool {
             guard !id.isEmpty, id.utf8.count <= 128, date.timeIntervalSince1970.isFinite,
@@ -61,6 +70,33 @@ struct RepCalibrationProfile: Codable, Equatable {
         recent(asOf: now).filter { $0.detected == $0.confirmed }.count
     }
 
+    /// Use the median of recent, mutually consistent corrections. An athlete
+    /// can choose a slower tempo on purpose: only explicit timing edits teach
+    /// measurement bias, never a difference from an earlier workout.
+    func tempoScale(asOf now: Date = Date()) -> RepTempo {
+        let feedback = recent(asOf: now).compactMap { review -> RepTempo? in
+            guard let measured = review.measuredTempo, measured.plausible,
+                  let corrected = review.correctedTempo, corrected.plausible else { return nil }
+            return RepTempo(lift: corrected.lift / measured.lift, lower: corrected.lower / measured.lower)
+        }.suffix(8)
+
+        func factor(_ values: [Double]) -> Double {
+            let valid = values.filter { (0.65...1.55).contains($0) }
+            guard valid.count >= 3 else { return 1 }
+            let center = RepTempo.median(valid)
+            let agreeing = valid.filter { abs($0 - center) <= 0.15 }
+            guard agreeing.count >= 3, agreeing.count * 2 > valid.count else { return 1 }
+            return RepTempo.median(agreeing)
+        }
+        return RepTempo(lift: factor(feedback.map(\.lift)), lower: factor(feedback.map(\.lower)))
+    }
+
+    func lastTempo(asOf now: Date = Date()) -> RepTempo? {
+        guard let review = recent(asOf: now).last(where: { $0.measuredTempo?.plausible == true }) else { return nil }
+        if let corrected = review.correctedTempo, corrected.plausible { return corrected }
+        return review.measuredTempo?.scaled(by: tempoScale(asOf: now))
+    }
+
     /// Positive settings require stronger excursions. Re-evaluating the small
     /// review window makes undo exact and allows a change in technique to age in.
     func setting(asOf now: Date = Date()) -> Int {
@@ -90,7 +126,10 @@ struct RepCalibrationProfile: Codable, Equatable {
     @discardableResult
     mutating func review(_ evidence: RepMotionEvidence, confirmed: Int, setID: String, on date: Date = Date()) -> Bool {
         guard evidence.uninterrupted, exercise == nil || exercise == evidence.exercise else { return false }
-        let example = Review(id: setID, date: date, counts: evidence.counts, detected: evidence.detected, confirmed: confirmed)
+        let measured = evidence.summary(confirmed: confirmed)?.typical
+        let example = Review(id: setID, date: date, counts: evidence.counts, detected: evidence.detected, confirmed: confirmed,
+                             measuredTempo: measured,
+                             correctedTempo: measured != nil && evidence.correctedTempo?.plausible == true ? evidence.correctedTempo : nil)
         guard example.usable, !reviews.contains(where: { $0.id == setID }) else { return false }
         exercise = evidence.exercise
         // Keep a later review if the watch clock has just moved backwards.
