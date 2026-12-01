@@ -218,7 +218,7 @@ export function buildTodayDecision({
     const proteinGap = typeof fuelNeeds.stillNeedProtein === "number" ? fuelNeeds.stillNeedProtein : (fuelNeeds.protein || 0);
     if (calGap > 300 || proteinGap > 30) {
       fuelGap = true;
-      fuelAction = `Add ${Math.round(calGap)}kcal${proteinGap > 0 ? ` and ${Math.round(proteinGap)}g protein` : ""} before bed.`;
+      fuelAction = `Add ${Math.round(calGap).toLocaleString("en-US")} kcal${proteinGap > 0 ? ` and ${Math.round(proteinGap)} g protein` : ""} before bed.`;
     }
   }
 
@@ -373,4 +373,24 @@ export function buildDecisionResponseEntry(decisionCall, response, recoveryConte
     recordedAt: new Date().toISOString(),
     ...(recoveryContext ? { recoveryContext } : {}),
   };
+}
+
+// Readiness memory: the one piece of state here. Hysteresis needs the band a
+// day last showed so a score sitting on a cut point does not flicker. Keyed
+// by athlete and date, a day keeps its band when Today remounts or the
+// athlete looks at another date and comes back.
+const readinessByDay = new Map();
+const READINESS_DAYS_KEPT = 62;
+const readinessKey = (owner, dateKey) => `${owner || ""}|${dateKey}`;
+
+export function rememberedReadiness(owner, dateKey) {
+  return readinessByDay.get(readinessKey(owner, dateKey)) ?? null;
+}
+
+export function rememberReadiness(owner, dateKey, readiness) {
+  if (!dateKey || !readiness) return;
+  const key = readinessKey(owner, dateKey);
+  readinessByDay.delete(key);
+  readinessByDay.set(key, readiness);
+  if (readinessByDay.size > READINESS_DAYS_KEPT) readinessByDay.delete(readinessByDay.keys().next().value);
 }

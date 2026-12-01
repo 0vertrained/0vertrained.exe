@@ -25,7 +25,7 @@ import { buildDecisionContext, getDailyRecommendation } from "./decisionEngine";
 import { suggestWorkoutAdjustments } from "./adaptiveTraining";
 import { computeStillNeeded } from "./fuelNeeds";
 import { MorningCheckin } from "./MorningCheckin";
-import { buildTodayDecision, buildDecisionResponseEntry } from "./todayDecision";
+import { buildTodayDecision, buildDecisionResponseEntry, rememberedReadiness, rememberReadiness } from "./todayDecision";
 import { recoveryReadFromLoad, recordRecoveryContext, resolveSharedCall } from "./sharedCall";
 import { getDecisionFeedbackBrief } from "./decisionFeedback";
 import { SessionComplete } from "./SessionComplete";
@@ -180,7 +180,7 @@ function CardioFields({ logged = {}, planned = null, running, onChange }) {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
       {showMiles && <label className="field"><span className="lbl">Miles</span><input className="input n" type="number" inputMode="decimal" autoComplete="off" placeholder={String(planned?.miles || "")} value={logged.miles || ""} onChange={(e) => onChange("miles", e.target.value)} /></label>}
-      <label className="field"><span className="lbl">Time</span><input className="input n" type="text" autoComplete="off" placeholder="minutes or mm:ss" value={logged.time || ""} onChange={(e) => onChange("time", e.target.value)} /></label>
+      <label className="field"><span className="lbl">Time</span><input className="input n" type="text" autoComplete="off" placeholder="mm:ss" value={logged.time || ""} onChange={(e) => onChange("time", e.target.value)} /></label>
       {running && <label className="field"><span className="lbl">Pace</span><input className="input n" type="text" autoComplete="off" placeholder="/mi" value={logged.pace || ""} onChange={(e) => onChange("pace", e.target.value)} /></label>}
       <label className="field"><span className="lbl">Avg heart rate</span><input className="input n" type="number" inputMode="numeric" autoComplete="off" placeholder="bpm" value={logged.hr || ""} onChange={(e) => onChange("hr", e.target.value)} /></label>
     </div>
@@ -227,11 +227,25 @@ function QuickEdit({ lifting, unit, workout, allData, todayKey, updateToday, onP
   );
 }
 
+// A Race the Climb workout still open on this device, so Today can offer to
+// resume it. The climb library loads only when it is needed.
+function useActiveClimb(owner, enabled) {
+  const [climb, setClimb] = useState(null);
+  useEffect(() => {
+    if (!owner || !enabled) return undefined;
+    let current = true;
+    import("./climb/library").then(({ readActiveClimb }) => readActiveClimb(owner))
+      .then((value) => { if (current) setClimb(value); })
+      .catch(() => { /* Today works without the climb library. */ });
+    return () => { current = false; };
+  }, [owner, enabled]);
+  return owner && enabled ? climb : null;
+}
+
 export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb, onLogWorkout, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, storageRisk = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
   // Broadsheet: below 1440px every wrapper is display:contents and
   // this component lays out as before.
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
-  const prevReadinessRef = useRef(null); // remembers last band so readiness doesn't flicker (hysteresis)
   const activeProgram = program || DEFAULT_PROGRAM;
   const wo  = todayData.workout;
   // The day's plan, with any exercises added for this day alone.
@@ -245,6 +259,7 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
   const realToday = getTodayKey();
   const todayKey  = logDate || realToday;
   const isLoggingPast = logDate && logDate !== realToday;
+  const activeClimb = useActiveClimb(owner, Boolean(onOpenClimb));
   // Load grouped Oura + Whoop data for the aggregation model. Only
   // fetches when both wearables are connected; otherwise the aggregated
   // context is null and the decision engine runs its existing Oura-only path.
@@ -324,9 +339,14 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
     todayKey,
     recovery,
     personal: recoveryPersonal,
-    previousReadiness: prevReadinessRef.current,
+    // The band this day last showed keeps it from flickering at a cut point.
+    // It is kept per day, so navigating to another date and back, or
+    // reopening Today, shows the same band.
+    previousReadiness: rememberedReadiness(owner, todayKey),
   }));
-  prevReadinessRef.current = dailyRecommendation.readiness;
+  useEffect(() => {
+    rememberReadiness(owner, todayKey, dailyRecommendation.readiness);
+  }, [owner, todayKey, dailyRecommendation.readiness]);
   const adaptiveSuggestion = p.adaptation ? null : suggestWorkoutAdjustments({
     recommendation: dailyRecommendation,
     todayProgram: p,
@@ -779,7 +799,9 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
 
         {p.adaptation?.reason && <p className="t-s c2" aria-label="Custom training adjustment">{p.adaptation.reason}</p>}
         {/* Race plan line: week of the plan, phase, countdown. Renders nothing without a plan. */}
-        {!isLoggingPast && onOpenClimb && baseProgram?.__climbs?.[todayKey] && <LinkRow label="Race the Climb" sub={baseProgram.__climbs[todayKey].name} onClick={onOpenClimb} />}
+        {!isLoggingPast && onOpenClimb && (activeClimb
+          ? <LinkRow label="Resume climb" sub={activeClimb.name || "Race the Climb"} onClick={onOpenClimb} />
+          : baseProgram?.__climbs?.[todayKey] && <LinkRow label="Race the Climb" sub={baseProgram.__climbs[todayKey].name} onClick={onOpenClimb} />)}
         <RaceWeekLine program={activeProgram} dateKey={todayKey} />
         {movedFrom(baseProgram || activeProgram, todayKey) && <p className="t-s c2">Moved here from {movedFrom(baseProgram || activeProgram, todayKey)} this week.</p>}
 
