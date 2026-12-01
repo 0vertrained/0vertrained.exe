@@ -2,6 +2,7 @@ import { AppStoreServerAPIClient, Environment, SignedDataVerifier, Status, Type 
 import { Buffer } from "node:buffer";
 import { createPrivateKey } from "node:crypto";
 import { PRO_PRODUCTS } from "../../src/billing/products.js";
+import { hasProfile } from "./_profile.js";
 
 export const result = (status, body) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -21,11 +22,16 @@ export function billingMode(request, context, env = process.env) {
   return null;
 }
 
-export function environmentFor(owner, mode, env = process.env) {
-  if (typeof owner !== "string" || !uuid.test(owner)) return null;
+// The App Store environments an athlete's purchases may come from, in the
+// order to verify them. Live checkout tries Production first and falls back
+// to Sandbox, which is how App Review and TestFlight purchase; Sandbox
+// subscriptions lapse within hours. The internal TestFlight backend serves
+// only the athletes listed in PRO_SANDBOX_ATHLETES, in Sandbox.
+export function environmentsFor(owner, mode, env = process.env) {
+  if (typeof owner !== "string" || !uuid.test(owner)) return [];
+  if (mode === "live") return [Environment.PRODUCTION, Environment.SANDBOX];
   const testers = (env.PRO_SANDBOX_ATHLETES || "").toLowerCase().split(",").map(value => value.trim());
-  if (testers.includes(owner.toLowerCase())) return Environment.SANDBOX;
-  return mode === "live" ? Environment.PRODUCTION : null;
+  return mode === "testflight" && testers.includes(owner.toLowerCase()) ? [Environment.SANDBOX] : [];
 }
 
 // Configure two App Store notification URLs, one per environment. The router
@@ -55,6 +61,18 @@ export function belongsTo(tx, owner, environment) {
     tx.type === Type.AUTO_RENEWABLE_SUBSCRIPTION && PRO_PRODUCTS.includes(tx.productId));
 }
 
+// Apple's newest transaction in a purchase chain names a different athlete,
+// for example after another 0vertrained account bought with the same Apple
+// Account. `state` is that athlete's status to record, or null when the
+// transaction names no athlete.
+export class OwnedElsewhere extends Error {
+  constructor(state) {
+    super("Purchase belongs to another athlete");
+    this.name = "OwnedElsewhere";
+    this.state = state;
+  }
+}
+
 // Resolve current state with Apple even when an old signed purchase is replayed.
 // The original purchase alone cannot establish continued access after a refund.
 export async function currentAppleStatus(store, owner, original) {
@@ -64,7 +82,10 @@ export async function currentAppleStatus(store, owner, original) {
   const item = rows.find(row => row.originalTransactionId === original);
   if (!item?.signedTransactionInfo) throw Error("Transaction not found in subscription group");
   const tx = await store.verifier.verifyAndDecodeTransaction(item.signedTransactionInfo);
-  if (!belongsTo(tx, owner, store.environment) || tx.originalTransactionId !== original) throw Error("Purchase ownership mismatch");
+  // Apart from the athlete, it must be this app's subscription and this chain.
+  if (!belongsTo({ ...tx, appAccountToken: owner }, owner, store.environment) || tx.originalTransactionId !== original) {
+    throw Error("Purchase ownership mismatch");
+  }
   let until = null;
   if (!tx.revocationDate && !tx.isUpgraded) {
     if (item.status === Status.ACTIVE) until = tx.expiresDate;
@@ -73,8 +94,12 @@ export async function currentAppleStatus(store, owner, original) {
       if (renewal.originalTransactionId === original) until = renewal.gracePeriodExpiresDate;
     }
   }
-  return { p_environment: store.environment, p_original: original, p_owner: owner,
-    p_product: tx.productId, p_active_until: Number.isFinite(until) ? new Date(until).toISOString() : null, p_checked_at: checkedAt };
+  const state = { p_environment: store.environment, p_original: original, p_owner: owner,
+    p_product: tx.productId, p_active_until: Number.isFinite(until) ? new Date(until).toISOString() : null, p_checked_at: checkedAt,
+    p_purchased_at: Number.isFinite(tx.purchaseDate) ? new Date(tx.purchaseDate).toISOString() : null };
+  const holder = typeof tx.appAccountToken === "string" ? tx.appAccountToken.toLowerCase() : null;
+  if (holder !== owner.toLowerCase()) throw new OwnedElsewhere(belongsTo(tx, holder, store.environment) ? { ...state, p_owner: holder } : null);
+  return state;
 }
 
 export function storeDatabase(mode, env = process.env) {
@@ -85,16 +110,12 @@ export function storeDatabase(mode, env = process.env) {
   const headers = { apikey: key, authorization: "Bearer " + key, "content-type": "application/json" };
   async function rows(filter) {
     const response = await fetch(base + "store_subscriptions?" + new URLSearchParams({
-      select: "user_id,original_transaction_id,product_id,active_until,checked_at", ...filter,
+      select: "user_id,environment,original_transaction_id,product_id,active_until,checked_at", ...filter,
     }), { headers });
     if (!response.ok) throw Error("Could not read subscription");
     return response.json();
   }
-  return { rows, async admitted(owner) {
-    const response = await fetch(base + "profiles?" + new URLSearchParams({ select: "id", id: "eq." + owner, limit: 1 }), { headers });
-    if (!response.ok) throw Error("Could not check athlete profile");
-    return (await response.json())[0]?.id === owner;
-  }, async apply(state) {
+  return { rows, admitted: owner => hasProfile(url, key, owner), async apply(state) {
     const response = await fetch(base + "rpc/apply_store_status", { method: "POST", headers, body: JSON.stringify(state) });
     if (!response.ok) throw Error("Could not store subscription");
   } };

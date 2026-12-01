@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Environment, Type } from "@apple/app-store-server-library";
+import { Environment, Type, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
 import { PRO_MONTHLY } from "../../src/billing/products";
 import subscriptionRoute from "../functions/pro-subscription";
 import notificationRoute from "../functions/pro-store-notifications";
-import { appleStore, currentAppleStatus, storeDatabase, verifyAthlete } from "../functions/_store-subscription";
+import { OwnedElsewhere, appleStore, currentAppleStatus, storeDatabase, verifyAthlete } from "../functions/_store-subscription";
 vi.mock("../functions/_store-subscription.js", async load => ({
   ...await load(), appleStore: vi.fn(), currentAppleStatus: vi.fn(), storeDatabase: vi.fn(), verifyAthlete: vi.fn(),
 }));
@@ -57,7 +57,7 @@ describe("subscription HTTP routes", () => {
     db.rows.mockResolvedValueOnce([]).mockResolvedValueOnce([{ product_id: PRO_MONTHLY, active_until }]);
     const response = await subscription(request("pro-subscription", { owner: "untrusted", transaction: "signed" }));
     expect(await response.json()).toEqual({ owner, activeUntil: active_until, productId: PRO_MONTHLY });
-    expect(db.rows).toHaveBeenCalledWith({ user_id: "eq." + owner, environment: "eq.Production" });
+    expect(db.rows).toHaveBeenCalledWith({ user_id: "eq." + owner });
     expect(currentAppleStatus).toHaveBeenCalledWith(store, owner, "101");
     expect(db.apply).toHaveBeenCalledWith({ p_owner: owner });
   });
@@ -72,6 +72,114 @@ describe("subscription HTTP routes", () => {
     expect((await notification(get())).status).toBe(200);
     expect(currentAppleStatus).toHaveBeenCalledWith(store, owner, "101");
     expect(db.apply).toHaveBeenCalledOnce();
+  });
+});
+
+describe("App Review and TestFlight purchases on the live backend", () => {
+  const wrongEnvironment = () => new VerificationException(VerificationStatus.INVALID_ENVIRONMENT);
+  let sandbox;
+  beforeEach(() => {
+    sandbox = { environment: Environment.SANDBOX, verifier: { verifyAndDecodeTransaction: vi.fn().mockResolvedValue({ ...tx, environment: Environment.SANDBOX }) } };
+    appleStore.mockImplementation(environment => environment === Environment.SANDBOX ? sandbox : store);
+  });
+
+  it("verifies in Production and retries a Sandbox transaction with the Sandbox verifier for any athlete", async () => {
+    store.verifier.verifyAndDecodeTransaction.mockRejectedValue(wrongEnvironment());
+    const active_until = new Date(Date.now() + 100_000).toISOString();
+    db.rows.mockResolvedValueOnce([]).mockResolvedValueOnce([{ environment: "Sandbox", product_id: PRO_MONTHLY, active_until }]);
+    const response = await subscription(request("pro-subscription", { transaction: "review-purchase" }));
+    expect(await response.json()).toEqual({ owner, activeUntil: active_until, productId: PRO_MONTHLY });
+    expect(appleStore.mock.calls.map(([environment]) => environment)).toEqual([Environment.PRODUCTION, Environment.SANDBOX]);
+    expect(sandbox.verifier.verifyAndDecodeTransaction).toHaveBeenCalledWith("review-purchase");
+    expect(currentAppleStatus).toHaveBeenCalledWith(sandbox, owner, "101");
+  });
+
+  it("does not retry in Sandbox after any other verification failure", async () => {
+    store.verifier.verifyAndDecodeTransaction.mockRejectedValue(new VerificationException(VerificationStatus.VERIFICATION_FAILURE));
+    expect((await subscription(request("pro-subscription", { transaction: "forged" }))).status).toBe(422);
+    store.verifier.verifyAndDecodeTransaction.mockRejectedValue(wrongEnvironment());
+    sandbox.verifier.verifyAndDecodeTransaction.mockRejectedValue(wrongEnvironment());
+    expect((await subscription(request("pro-subscription", { transaction: "xcode" }))).status).toBe(422);
+    expect(sandbox.verifier.verifyAndDecodeTransaction).toHaveBeenCalledOnce();
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+
+  it("queries Apple for each stale row in that row's own environment", async () => {
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    db.rows.mockResolvedValue([
+      { environment: "Production", original_transaction_id: "1", checked_at: old },
+      { environment: "Sandbox", original_transaction_id: "2", checked_at: old },
+    ]);
+    expect((await subscription(request("pro-subscription"))).status).toBe(200);
+    expect(currentAppleStatus.mock.calls).toEqual([[store, owner, "1"], [sandbox, owner, "2"]]);
+  });
+});
+
+describe("one Apple Account on two athlete accounts", () => {
+  const other = owner.replace("0001", "0002");
+  const old = () => new Date(Date.now() - 3_600_000).toISOString();
+  const soon = () => new Date(Date.now() + 100_000).toISOString();
+
+  it("says when a purchase belongs to another account instead of crediting it", async () => {
+    store.verifier.verifyAndDecodeTransaction.mockResolvedValueOnce({ ...tx, appAccountToken: other.toUpperCase() });
+    const response = await subscription(request("pro-subscription", { transaction: "theirs" }));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ ownedByAnotherAccount: true });
+    store.verifier.verifyAndDecodeTransaction.mockResolvedValueOnce({ ...tx, productId: "another.subscription" });
+    expect(await (await subscription(request("pro-subscription", { transaction: "other-product" }))).json()).not.toHaveProperty("ownedByAnotherAccount");
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+
+  it("drops a row Apple now credits to another athlete, hands it over, and keeps the caller's other rows", async () => {
+    const until = soon();
+    const rows = [
+      { environment: "Production", original_transaction_id: "101", product_id: PRO_MONTHLY, active_until: soon(), checked_at: old() },
+      { environment: "Production", original_transaction_id: "202", product_id: PRO_MONTHLY, active_until: until, checked_at: old() },
+    ];
+    db.rows.mockResolvedValue(rows);
+    const handover = { p_owner: other, p_original: "101", p_purchased_at: new Date().toISOString() };
+    currentAppleStatus.mockImplementation(async (_store, _owner, original) => {
+      if (original === "101") throw new OwnedElsewhere(handover);
+      return { p_owner: owner, p_original: original };
+    });
+    const response = await subscription(request("pro-subscription"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: until, productId: PRO_MONTHLY, ownedByAnotherAccount: true });
+    expect(db.admitted).toHaveBeenCalledWith(other);
+    expect(db.apply.mock.calls).toEqual([[handover], [{ p_owner: owner, p_original: "202" }]]);
+  });
+
+  it("keeps a moved row from the caller even when its new owner has no account here", async () => {
+    db.rows.mockResolvedValue([{ environment: "Production", original_transaction_id: "101", product_id: PRO_MONTHLY, active_until: soon(), checked_at: old() }]);
+    db.admitted.mockImplementation(async athlete => athlete === owner);
+    currentAppleStatus.mockRejectedValue(new OwnedElsewhere({ p_owner: other }));
+    expect(await (await subscription(request("pro-subscription"))).json()).toEqual({ owner, activeUntil: null, productId: null, ownedByAnotherAccount: true });
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+
+  it("answers a replayed purchase that another athlete has since taken over", async () => {
+    currentAppleStatus.mockRejectedValue(new OwnedElsewhere({ p_owner: other }));
+    const response = await subscription(request("pro-subscription", { transaction: "older" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: null, productId: null, ownedByAnotherAccount: true });
+  });
+
+  it("still fails the request when Apple can't be reached", async () => {
+    db.rows.mockResolvedValue([{ environment: "Production", original_transaction_id: "101", checked_at: old() }]);
+    currentAppleStatus.mockRejectedValue(new Error("Apple unavailable"));
+    expect((await subscription(request("pro-subscription"))).status).toBe(503);
+  });
+
+  it("moves a chain claimed by another athlete when a notification names an admitted account", async () => {
+    const post = () => notification(request("pro-store-notifications", { signedPayload: "notification" }));
+    db.rows.mockResolvedValue([{ user_id: other }]);
+    db.admitted.mockResolvedValueOnce(false);
+    expect((await post()).status).toBe(200);
+    expect(db.rows).toHaveBeenCalledWith({ original_transaction_id: "eq.101", environment: "eq.Production" });
+    expect(currentAppleStatus).not.toHaveBeenCalled();
+    expect((await post()).status).toBe(200);
+    expect(currentAppleStatus).toHaveBeenCalledWith(store, owner, "101");
+    expect(db.apply).toHaveBeenCalledWith({ p_owner: owner });
   });
 });
 
