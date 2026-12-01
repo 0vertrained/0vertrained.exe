@@ -1,0 +1,159 @@
+// Two devices editing one day. The merge keeps both devices' changes; the
+// server-copy store says what each shown day was built on.
+import { beforeEach, describe, expect, it } from "vitest";
+import { defaultDay } from "../constants";
+import {
+  adoptServerRows, coverServerDays, forgetOtherAccounts, forgetServerDays, mergeEntryDay, omitDays, rememberServerDays,
+  sameValue, serverClock, serverCopy,
+} from "../entrySync";
+
+const day = (change = {}) => {
+  const base = defaultDay();
+  return { ...base, ...change, workout: { ...base.workout, ...change.workout }, nutrition: { ...base.nutrition, ...change.nutrition }, body: { ...base.body, ...change.body } };
+};
+const breakfast = { id: "m1", name: "Oats", calories: 400 };
+const lunch = { id: "m2", name: "Rice", calories: 600 };
+const benchSet = { Bench: { sets: [{ done: true, weight: "100", reps: "8" }] } };
+
+describe("mergeEntryDay", () => {
+  it("keeps breakfast logged on the web when the phone saves a set to the same day", () => {
+    const morning = day();
+    const phone = day({ workout: { exercises: benchSet } });
+    const web = day({ nutrition: { calories: "400", meals: [breakfast] } });
+    const merged = mergeEntryDay(morning, phone, web);
+    expect(merged.workout.exercises).toEqual(benchSet);
+    expect(merged.nutrition.meals).toEqual([breakfast]);
+    expect(merged.nutrition.calories).toBe("400");
+  });
+
+  it("answers the other side's day when only one side changed", () => {
+    const base = day({ body: { weight: "180" } });
+    const changed = day({ body: { weight: "181" } });
+    expect(mergeEntryDay(base, base, changed)).toEqual(changed);
+    expect(mergeEntryDay(base, changed, base)).toEqual(changed);
+    expect(mergeEntryDay(base, changed, changed)).toEqual(changed);
+  });
+
+  it("merges records field by field and keeps this device's value when both changed it", () => {
+    const base = day({ body: { weight: "180", sleep: "7" } });
+    const phone = day({ body: { weight: "181", sleep: "7" }, workout: { exercises: benchSet } });
+    const web = day({ body: { weight: "182", sleep: "8" }, workout: { exercises: { Squat: { sets: [{ done: true }] } } } });
+    const merged = mergeEntryDay(base, phone, web);
+    expect(merged.body).toMatchObject({ weight: "181", sleep: "8" });
+    expect(Object.keys(merged.workout.exercises).sort()).toEqual(["Bench", "Squat"]);
+  });
+
+  it("merges lists by id: both additions kept, a removal kept unless the other device changed the item", () => {
+    const base = day({ nutrition: { meals: [breakfast, lunch] } });
+    const snack = { id: "m3", name: "Apple", calories: 95 };
+    const dinner = { id: "m4", name: "Pasta", calories: 800 };
+    // Phone removed lunch and added a snack; web added dinner.
+    const merged = mergeEntryDay(base, day({ nutrition: { meals: [breakfast, snack] } }), day({ nutrition: { meals: [breakfast, lunch, dinner] } }));
+    expect(merged.nutrition.meals.map(m => m.id)).toEqual(["m1", "m3", "m4"]);
+    // Web edited lunch's servings after the phone removed it: the edit survives.
+    const edited = { ...lunch, qty: 2 };
+    expect(mergeEntryDay(base, day({ nutrition: { meals: [breakfast] } }), day({ nutrition: { meals: [breakfast, edited] } })).nutrition.meals)
+      .toEqual([breakfast, edited]);
+    // Both changed the same item: its fields merge.
+    const phoneItem = { ...breakfast, qty: 2 };
+    const webItem = { ...breakfast, note: "with milk" };
+    expect(mergeEntryDay(base, day({ nutrition: { meals: [phoneItem, lunch] } }), day({ nutrition: { meals: [webItem, lunch] } })).nutrition.meals[0])
+      .toEqual({ ...breakfast, qty: 2, note: "with milk" });
+  });
+
+  it("adds both devices' amounts to the day's nutrition totals", () => {
+    const base = day({ nutrition: { calories: "500", water: "16" } });
+    const phone = day({ nutrition: { calories: "1100", water: "24", meals: [lunch] } });
+    const web = day({ nutrition: { calories: "900", water: "32", meals: [breakfast] } });
+    const merged = mergeEntryDay(base, phone, web);
+    expect(merged.nutrition).toMatchObject({ calories: "1500", water: "40" });
+    expect(merged.nutrition.meals.map(m => m.id)).toEqual(["m2", "m1"]);
+  });
+
+  it("keeps this device's list when items have no ids", () => {
+    const base = day({ workout: { exercises: { Bench: { sets: [{ reps: "5" }] } } } });
+    const phone = day({ workout: { exercises: { Bench: { sets: [{ reps: "5" }, { reps: "6" }] } } } });
+    const web = day({ workout: { exercises: { Bench: { sets: [{ reps: "7" }] } } } });
+    expect(mergeEntryDay(base, phone, web).workout.exercises.Bench.sets).toEqual([{ reps: "5" }, { reps: "6" }]);
+  });
+
+  it("treats a missing copy as the empty day both devices start from", () => {
+    const phone = day({ workout: { exercises: benchSet } });
+    const web = day({ nutrition: { meals: [breakfast] } });
+    const merged = mergeEntryDay(null, phone, web);
+    expect(merged.workout.exercises).toEqual(benchSet);
+    expect(merged.nutrition.meals).toEqual([breakfast]);
+    // A sparse stored day compares in its filled-in shape: no phantom changes.
+    expect(mergeEntryDay({ body: { weight: "180" } }, day({ body: { weight: "180" } }), { body: { weight: "181" } }).body.weight).toBe("181");
+  });
+
+  it("compares JSON values regardless of key order or undefined fields", () => {
+    expect(sameValue({ a: 1, b: [1, { c: 2 }] }, { b: [1, { c: 2 }], a: 1 })).toBe(true);
+    expect(sameValue({ a: 1, b: undefined }, { a: 1 })).toBe(true);
+    expect(sameValue({ a: 1 }, { a: "1" })).toBe(false);
+    expect(sameValue([1], { 0: 1 })).toBe(false);
+  });
+});
+
+describe("server copies", () => {
+  beforeEach(() => forgetOtherAccounts(null));
+
+  it("remembers versions, content-only copies, unknown days and a covered window", () => {
+    rememberServerDays("alice", { "2026-11-01": { a: 1 }, "2026-11-02": { b: 2 } }, { "2026-11-01": "v1" });
+    expect(serverCopy("alice", "2026-11-01")).toMatchObject({ payload: { a: 1 }, version: "v1" });
+    expect(serverCopy("alice", "2026-11-02")).toMatchObject({ payload: { b: 2 }, version: undefined });
+    expect(serverCopy("alice", "2026-11-03")).toBeNull();
+    coverServerDays("alice", "2026-11-03");
+    expect(serverCopy("alice", "2026-11-04")).toMatchObject({ payload: null, version: null });
+    expect(serverCopy("alice", "2026-10-01")).toBeNull();
+    forgetServerDays("alice", ["2026-11-05", "2026-11-01"]);
+    expect(serverCopy("alice", "2026-11-05")).toBeNull();
+    expect(serverCopy("alice", "2026-11-01")).toBeNull();
+    expect(serverCopy("bob", "2026-11-02")).toBeNull();
+    // Loading the same account again keeps the copies its unsent edits were built on.
+    forgetOtherAccounts("alice");
+    expect(serverCopy("alice", "2026-11-02")).toMatchObject({ payload: { b: 2 } });
+    forgetOtherAccounts("bob");
+    expect(serverCopy("alice", "2026-11-02")).toBeNull();
+  });
+
+  it("omits days already shown", () => {
+    expect(omitDays({ a: 1, b: 2, c: 3 }, { b: {}, d: {} })).toEqual({ a: 1, c: 3 });
+    expect(omitDays(undefined, {})).toEqual({});
+  });
+
+  it("adopts re-read days except those waiting to upload or saved during the read", () => {
+    const shown = {
+      "2026-11-10": day({ body: { weight: "180" } }),
+      "2026-11-11": day({ body: { weight: "170" } }),
+      "2026-11-12": day({ body: { weight: "160" } }),
+      "2026-11-13": day({ body: { weight: "150" } }),
+    };
+    rememberServerDays("alice", shown, { "2026-11-10": "v1", "2026-11-11": "v1", "2026-11-12": "v1", "2026-11-13": "v1" });
+    const since = serverClock();
+    // A save finished while the read was out.
+    rememberServerDays("alice", { "2026-11-12": shown["2026-11-12"] }, { "2026-11-12": "v3" });
+    const rows = [
+      { entry_date: "2026-11-10", payload: day({ body: { weight: "181" } }), updated_at: "v2" },
+      { entry_date: "2026-11-11", payload: day({ body: { weight: "171" } }), updated_at: "v2" },
+      { entry_date: "2026-11-12", payload: day({ body: { weight: "161" } }), updated_at: "v2" },
+      { entry_date: "2026-11-13", payload: shown["2026-11-13"], updated_at: "v1" },
+      { entry_date: "2026-11-14", payload: { nutrition: { water: "8" } }, updated_at: "v1" },
+    ];
+    const updates = adoptServerRows("alice", shown, rows, { pending: { "2026-11-11": shown["2026-11-11"] }, since });
+    expect(Object.keys(updates).sort()).toEqual(["2026-11-10", "2026-11-14"]);
+    expect(updates["2026-11-10"].body.weight).toBe("181");
+    expect(updates["2026-11-14"]).toEqual(day({ nutrition: { water: "8" } }));
+    expect(serverCopy("alice", "2026-11-10").version).toBe("v2");
+    expect(serverCopy("alice", "2026-11-11").version).toBe("v1");
+    expect(serverCopy("alice", "2026-11-12").version).toBe("v3");
+  });
+
+  it("keeps a shown change that isn't saved yet when adopting another device's change", () => {
+    const base = day({ body: { weight: "180" } });
+    rememberServerDays("alice", { "2026-11-10": base }, { "2026-11-10": "v1" });
+    const shown = { "2026-11-10": day({ body: { weight: "180", sleep: "7" } }) };
+    const updates = adoptServerRows("alice", shown, [{ entry_date: "2026-11-10", payload: day({ body: { weight: "181" } }), updated_at: "v2" }], { since: serverClock() });
+    expect(updates["2026-11-10"].body).toMatchObject({ weight: "181", sleep: "7" });
+  });
+});

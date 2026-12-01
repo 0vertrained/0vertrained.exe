@@ -1,3 +1,4 @@
+import { mergeEntryDay } from "./entrySync";
 import { readPendingSaves, writePendingSaves } from "./pendingSavesStore";
 
 const DEBOUNCE_MS = 700;
@@ -5,7 +6,11 @@ const RETRY_MAX_MS = 60_000;
 
 // Journal first, throttle the network second. Keep each day's request in order;
 // an acknowledgement belongs to the exact payload and account that sent it.
+// An upload may answer { ok, payload } when the server merged another device's
+// changes into the day: queue.onMerged(handler) hears (day, sent, merged) so
+// the caller can show them.
 export function createEntrySaveQueue({ upload, notify, online = () => navigator.onLine }) {
+  let mergedHandler = null;
   let owner = null;
   let enabled = false;
   let entries = {};
@@ -64,6 +69,15 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     const promise = Promise.resolve().then(() => upload(day, payload, sendingOwner)).catch(() => ({ error: "Save failed" })).then(result => {
       flights.delete(key);
       if (owner !== sendingOwner) return;
+      const merged = result?.ok && result.payload && result.payload !== payload ? result.payload : null;
+      if (merged && entries[day] && entries[day] !== payload) {
+        // A newer edit was built on the day as sent. Carry the other device's
+        // changes into it, or its upload would undo them.
+        const next = { ...entries, [day]: mergeEntryDay(payload, entries[day], merged) };
+        entries = next;
+        storageRisk = !write({ ...readPendingSaves(owner), ...next });
+      }
+      if (merged) mergedHandler?.(day, payload, merged);
       if (entries[day] === payload) {
         if (result?.ok) {
           // Preserve changes made by another open window while this one uploaded.
@@ -110,6 +124,10 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
 
   return {
     open, stage, suspend, retry,
+    onMerged(handler) {
+      mergedHandler = handler;
+      return () => { if (mergedHandler === handler) mergedHandler = null; };
+    },
     isPaused: () => pauses.size > 0,
     pauseUploads() {
       const token = {};

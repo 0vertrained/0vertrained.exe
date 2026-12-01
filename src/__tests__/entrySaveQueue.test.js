@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createEntrySaveQueue } from "../entrySaveQueue";
 import { readPendingSaves } from "../pendingSavesStore";
+import { defaultDay } from "../constants";
 
 const day = "2026-10-26";
 const first = { workout: { sets: [8] } };
@@ -109,4 +110,38 @@ it("resumes staged edits when the last owner-scoped restore lock is released", a
   releaseOld();
   expect(queue.isPaused()).toBe(true);
   releaseNew();
+});
+
+it("hands over another device's merged changes and carries them into an edit made during the upload", async () => {
+  const breakfast = { id: "m1", name: "Oats" };
+  const sent = { ...defaultDay(), workout: { ...defaultDay().workout, notes: "first set" } };
+  const merged = { ...sent, nutrition: { ...sent.nutrition, meals: [breakfast] } };
+  const finish = [];
+  const { queue, upload } = harness(vi.fn(() => new Promise(resolve => finish.push(resolve))));
+  const heard = vi.fn();
+  const stop = queue.onMerged(heard);
+  queue.stage("alice", { [day]: sent });
+  await tick(700);
+  const newer = { ...sent, workout: { ...sent.workout, notes: "second set" } };
+  queue.stage("alice", { [day]: newer });
+  finish.shift()({ ok: true, payload: merged });
+  await tick(1);
+  expect(heard).toHaveBeenCalledExactlyOnceWith(day, sent, merged);
+  // The newer edit keeps its own change and gains breakfast, in memory and on disk.
+  expect(queue.pending()[day]).toMatchObject({ workout: { notes: "second set" }, nutrition: { meals: [breakfast] } });
+  expect(readPendingSaves("alice")[day]).toEqual(queue.pending()[day]);
+  await tick(700);
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(upload.mock.calls[1][1]).toEqual(queue.pending()[day]);
+  finish.shift()({ ok: true });
+  await queue.whenIdle();
+  expect(readPendingSaves("alice")).toEqual({});
+  expect(heard).toHaveBeenCalledTimes(1);
+  stop();
+  queue.stage("alice", { [day]: sent });
+  await tick(700);
+  finish.shift()({ ok: true, payload: merged });
+  await queue.whenIdle();
+  expect(heard).toHaveBeenCalledTimes(1);
+  expect(queue.pending()).toEqual({});
 });

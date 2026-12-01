@@ -93,6 +93,7 @@ import App from "../App";
 import * as dataLayer from "../data";
 import * as authLayer from "../auth";
 import { DEFAULT_PROGRAM, defaultDay } from "../constants";
+import { APP_FOREGROUND_EVENT } from "../integrations/appForeground";
 import { flushCacheWrites } from "../appDataCache";
 import { THEMES } from "../theme";
 import { createTrainingBackup } from "../trainingBackup";
@@ -835,6 +836,46 @@ it("restores the logs of a backup whose program can't be read and keeps the curr
     expect(cache.settings.weightUnit).toBe("kg");
   } finally { write.mockRestore(); }
 }, 20000);
+
+describe("another device's changes", () => {
+  beforeEach(() => {
+    h.store.settings = { onboarded: true, setup: { goal: "strength", dataMode: "manual", completedAt: "2026-10-25T00:00:00Z" } };
+    h.store.program = DEFAULT_PROGRAM;
+  });
+
+  it("coming back to the app shows a recent day changed on another device", async () => {
+    const monday = defaultDay();
+    monday.nutrition.water = "8";
+    h.store.entries = { "2026-10-26": monday };
+    render(<App />);
+    await liveToday();
+    tab("Fuel");
+    expect(await screen.findByRole("img", { name: "Water: 8 of 128 ounces" }, WAIT)).toBeTruthy();
+    const web = defaultDay();
+    web.nutrition.water = "24";
+    const read = vi.spyOn(dataLayer, "loadRecentEntryRows").mockResolvedValue({ rows: [{ entry_date: "2026-10-26", payload: web, updated_at: "v2" }] });
+    try {
+      await act(async () => { window.dispatchEvent(new Event(APP_FOREGROUND_EVENT)); });
+      expect(await screen.findByRole("img", { name: "Water: 24 of 128 ounces" }, WAIT)).toBeTruthy();
+      expect(read).toHaveBeenCalledWith(h.user.id);
+      expect(dataLayer.saveEntry).not.toHaveBeenCalled();
+    } finally { read.mockRestore(); }
+  });
+
+  it("a save that met another device's change shows both, and the next edit builds on them", async () => {
+    h.store.entries = { "2026-10-26": defaultDay() };
+    render(<App />);
+    await liveToday();
+    tab("Fuel");
+    dataLayer.saveEntry.mockImplementationOnce(async (date, payload) => ({ ok: true, payload: { ...payload, nutrition: { ...payload.nutrition, water: "32" } } }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add 8 ounces of water" }, WAIT));
+    expect(await screen.findByRole("img", { name: "Water: 32 of 128 ounces" }, WAIT)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add 8 ounces of water" }));
+    await waitFor(() => expect(dataLayer.saveEntry).toHaveBeenLastCalledWith("2026-10-26", expect.objectContaining({
+      nutrition: expect.objectContaining({ water: "40" }),
+    }), h.user.id), WAIT);
+  });
+});
 
 describe("signing out", () => {
   const coachKey = () => "ovt_coach_history_" + h.user.id;

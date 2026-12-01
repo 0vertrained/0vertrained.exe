@@ -32,10 +32,11 @@ import { CommandPalette } from "./ui/CommandPalette";
 import { supabase } from "./supabaseClient";
 import { PASTE_LIMIT_BYTES, createTrainingBackup, readTrainingBackup } from "./trainingBackup";
 import { hydrateEntryDays, entryStatsCsv } from "./entryBackup";
-import { backupSession, loadAllEntriesChecked, loadRecentEntries, loadOlderEntries, loadEntryForLog, entriesWindowCutoff, saveEntry, restoreTrainingBackup, loadProgramChecked, saveProgram, loadSettingsChecked, saveSettings, patchSettings, DEFAULT_SETTINGS, setCachedUserId, clearCachedUserId } from "./data";
+import { backupSession, loadAllEntriesChecked, loadRecentEntries, loadRecentEntryRows, loadOlderEntries, loadEntryForLog, entriesWindowCutoff, saveEntry, restoreTrainingBackup, loadProgramChecked, saveProgram, loadSettingsChecked, saveSettings, patchSettings, DEFAULT_SETTINGS, setCachedUserId, clearCachedUserId } from "./data";
 import { readCache, writeCache, writeCacheSoon, getCacheStatus } from "./appDataCache";
 import { offlineSessionOwner } from "./offlineSession";
 import { createEntrySaveQueue } from "./entrySaveQueue";
+import { adoptServerRows, coverServerDays, forgetOtherAccounts, forgetServerDays, mergeEntryDay, omitDays, rememberServerDays, serverClock, serverCopy } from "./entrySync";
 import { APP_FOREGROUND_EVENT } from "./integrations/appForeground";
 import AuthScreen from "./AuthScreen";
 import { clearSetupDraft } from "./onboardingDraft";
@@ -240,7 +241,21 @@ function AppInner({ onThemeChange }) {
   const [importOpen, setImportOpen]   = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [entrySync, setEntrySync] = useState({ pending: {} });
+  // What the cache keeps beside the entries, for saves and reads that finish
+  // outside a render. Null until this account's settings are known.
+  const entryCacheFields = useRef(null);
+  const cacheEntriesSoon = useCallback((entries) => {
+    const fields = entryCacheFields.current;
+    if (fields) writeCacheSoon(fields.owner, { entries, program: fields.program, settings: fields.settings, myUsername: fields.myUsername });
+  }, []);
+  // A day saved together with another device's changes shows both, and an
+  // edit made during the save keeps its own.
+  const showMergedDay = useCallback((day, sent, merged) => {
+    setData(previous => ({ ...previous, [day]: previous[day] ? mergeEntryDay(sent, previous[day], merged) : merged }));
+    cacheEntriesSoon(currentEntries.current);
+  }, [setData, cacheEntriesSoon]);
   const [entryQueue] = useState(() => createEntrySaveQueue({ upload: saveEntry, notify: setEntrySync }));
+  useEffect(() => entryQueue.onMerged(showMergedDay), [entryQueue, showMergedDay]);
   const pendingSaves = entrySync.owner === user?.id ? entrySync.pending : {};
   const [bootRecovery, setBootRecovery] = useState(null);
   // One call across the app (sharedCall.js): Recovery's latest data load and
@@ -260,6 +275,9 @@ function AppInner({ onThemeChange }) {
     return () => { localBackupSession.current = null; };
   }, [accountOwner, offlineIdentity]);
   const localAccountReady = accountReady && !demoMode && Boolean(accountOwner) && loadedOwner === accountOwner;
+  useEffect(() => {
+    entryCacheFields.current = localAccountReady ? { owner: accountOwner, program, settings, myUsername } : null;
+  }, [localAccountReady, accountOwner, program, settings, myUsername]);
   const integrationAccountReady = localAccountReady && !offlineIdentity;
   const pro = useProSubscription(localAccountReady ? accountOwner : null, integrationAccountReady, demoMode);
   const trainingProgram = useMemo(() => trainingProgramForAccess(program, pro.allowed), [program, pro.allowed]);
@@ -485,7 +503,7 @@ function AppInner({ onThemeChange }) {
       // page: its settings and username, its in-memory save queue (persisted
       // under its own key, it flushes when that account signs back in), and
       // any save still waiting on its debounce timer.
-      setSettings(DEFAULT_SETTINGS); setMyUsername(null); entryQueue.open(null);
+      setSettings(DEFAULT_SETTINGS); setMyUsername(null); entryQueue.open(null); forgetOtherAccounts(null);
       setShowTutorial(false); setAccountUnavailable(null);
       setQuickWorkout(null); setExploringOwner(null); setTodayIntent(null);
       // Any way of being signed out (Log out, or another tab), not just Log out:
@@ -518,6 +536,11 @@ function AppInner({ onThemeChange }) {
     const storedPending = entryQueue.open(user.id);
     olderHistoryOwner.current = null;
     setShowTutorial(false);
+    // What each shown day was built on, for saves that meet another device's
+    // changes. A day journaled by an earlier launch is this device's own edit
+    // on a copy no longer known.
+    forgetOtherAccounts(user.id);
+    forgetServerDays(user.id, Object.keys(storedPending).filter(date => !serverCopy(user.id, date)));
 
     // A cache without settings can't stand in for the account (the
     // paint would run on defaults with Profile and Settings open), so it gets
@@ -525,6 +548,8 @@ function AppInner({ onThemeChange }) {
     if (cachedData?.settings) {
       // Cache hit — hydrate immediately (fast perceived load)
       setData(hydrateEntryDays({ ...(cachedData.entries || {}), ...storedPending }));
+      // Edits made before the fresh read arrives are built on the cached days.
+      rememberServerDays(user.id, omitDays(cachedData.entries, storedPending));
       perfMark("boot", "cache-paint");
       setProgram(cachedData.program || DEFAULT_PROGRAM);
       setMyUsername(cachedData.myUsername || null);
@@ -577,7 +602,8 @@ function AppInner({ onThemeChange }) {
         // merges UNDER current state, so fresher keys always win; (3) the
         // final cache write persists the fully merged map for the next boot.
         const HISTORY_CUTOFF = entriesWindowCutoff(180);
-        const [recent, programRead, settingsRead] = await Promise.all([loadRecentEntries(180), loadProgramChecked(), loadSettingsChecked()]);
+        const recentRead = {};
+        const [recent, programRead, settingsRead] = await Promise.all([loadRecentEntries(180, recentRead), loadProgramChecked(), loadSettingsChecked()]);
         if (cancelled) return;
 
         // A failed read is not a new account. The plain loaders answer
@@ -608,8 +634,14 @@ function AppInner({ onThemeChange }) {
         // precedence): cached history · fresh recent window · queued offline
         // days (their server copy is by definition stale or absent).
         const cachedHistory = cachedData?.entries || {};
-        let mergedEntries = { ...cachedHistory, ...recent, ...entryQueue.finishBootRead() };
+        const bootEdits = entryQueue.finishBootRead();
+        let mergedEntries = { ...cachedHistory, ...recent, ...bootEdits };
         setData(hydrateEntryDays(mergedEntries));
+        // Days shown from this read are built on it; this device's edits keep
+        // the copy they were made on. A complete read also says which days
+        // have no row yet.
+        rememberServerDays(user.id, omitDays(recent, bootEdits), recentRead.versions);
+        if (recentRead.complete) coverServerDays(user.id, HISTORY_CUTOFF);
         perfMark("boot", "revalidate-done");
         setProgram(prog || DEFAULT_PROGRAM);
         setMyUsername(username);
@@ -637,10 +669,11 @@ function AppInner({ onThemeChange }) {
         // key — it holds the fresh window, any cached-history edits, and the
         // offline queue). Fire-and-forget; a failure leaves the cached history
         // in place and never affects the visible boot.
-        loadOlderEntries(HISTORY_CUTOFF, (chunk) => {
+        loadOlderEntries(HISTORY_CUTOFF, (chunk, versions) => {
           if (cancelled) throw new Error("cancelled");
           mergedEntries = { ...chunk, ...mergedEntries };
           const olderDays = hydrateEntryDays(chunk);
+          rememberServerDays(user.id, omitDays(chunk, currentEntries.current), versions);
           setData((prev) => ({ ...olderDays, ...prev }));
         }, () => { if (!cancelled) olderHistoryOwner.current = user.id; }).then((count) => {
           if (cancelled) return;
@@ -755,6 +788,41 @@ function AppInner({ onThemeChange }) {
       window.removeEventListener(APP_FOREGROUND_EVENT, entryQueue.retry);
     };
   }, [entryQueue, showToast]);
+
+  // Another device may have changed recent days while this one was in the
+  // background or offline. Coming back re-reads the last two weeks and shows
+  // the server's days, except those with edits still waiting to upload: they
+  // keep this device's changes and merge when they save.
+  useEffect(() => {
+    if (!integrationAccountReady) return undefined;
+    const owner = accountOwner;
+    let active = true;
+    let reading = false;
+    const refresh = async () => {
+      if (reading || !navigator.onLine || entryQueue.isPaused()) return;
+      reading = true;
+      const since = serverClock();
+      try {
+        const { rows } = await loadRecentEntryRows(owner);
+        if (!active || !rows || entryQueue.isPaused()) return;
+        const updates = adoptServerRows(owner, currentEntries.current, rows, { pending: entryQueue.pending(), since });
+        if (!Object.keys(updates).length) return;
+        setData(previous => ({ ...previous, ...updates }));
+        cacheEntriesSoon(currentEntries.current);
+      } catch {
+        // The next return to the app reads again.
+      } finally {
+        reading = false;
+      }
+    };
+    window.addEventListener("online", refresh);
+    window.addEventListener(APP_FOREGROUND_EVENT, refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("online", refresh);
+      window.removeEventListener(APP_FOREGROUND_EVENT, refresh);
+    };
+  }, [integrationAccountReady, accountOwner, entryQueue, setData, cacheEntriesSoon]);
 
   const updateEntryAtDate = (dateKey, path, value, source = "manual") => {
     setData(prev => {
@@ -1208,6 +1276,9 @@ function AppInner({ onThemeChange }) {
       }
       const imported = { ...hydrateEntryDays(backup.entries), ...(!demoMode && entryQueue.pending()) };
       const nextSettings = { ...settingsRef.current, ...backup.preferences };
+      // The restored days are the server's copies now (a day edited during
+      // the restore keeps the copy its edit was made on).
+      if (!demoMode) rememberServerDays(accountOwner, omitDays(backup.entries, entryQueue.pending()));
       setData(previous => ({ ...previous, ...imported }));
       if (!backup.legacy) {
         // A program the file couldn't hold stays as it is.
