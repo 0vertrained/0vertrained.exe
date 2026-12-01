@@ -52,6 +52,12 @@ async function confirmNative(provider, returned) {
   }
 }
 
+// True when the app starts and confirms this provider's connection itself, so
+// a caller needn't fetch a web authorize address first.
+export function connectsInApp(provider) {
+  return typeof nativePlugin("OTDevice")?.authorizeProvider === "function" && Object.hasOwn(ROUTES, provider);
+}
+
 export async function openProvider(url, provider) {
   const device = nativePlugin("OTDevice");
   if (typeof device?.authorizeProvider !== "function" || !Object.hasOwn(ROUTES, provider)) {

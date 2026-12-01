@@ -10,7 +10,7 @@ vi.mock("../supabaseClient", () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: auth.session } }) } },
 }));
 
-import { openProvider } from "../integrations/openProvider.js";
+import { connectsInApp, openProvider } from "../integrations/openProvider.js";
 
 const authorizeUrl = "https://api.prod.whoop.com/oauth/oauth2/auth?state=native01";
 const webUrl = "https://api.prod.whoop.com/oauth/oauth2/auth?state=web00001";
@@ -113,5 +113,19 @@ describe("on the web", () => {
     expect(location.href).toBe(webUrl);
     expect(fetch).not.toHaveBeenCalled();
     expect(authorizeProvider).not.toHaveBeenCalled();
+  });
+});
+
+describe("connectsInApp", () => {
+  it("lets callers skip the web start in the iPhone app", () => {
+    expect(connectsInApp("whoop")).toBe(true);
+    expect(connectsInApp("oura")).toBe(true);
+    expect(connectsInApp("strava")).toBe(true);
+    expect(connectsInApp("garmin")).toBe(false);
+  });
+
+  it("is false in a browser without the native plugin", () => {
+    vi.stubGlobal("Capacitor", undefined);
+    expect(connectsInApp("whoop")).toBe(false);
   });
 });

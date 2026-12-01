@@ -1,4 +1,4 @@
-import { openProvider } from "./integrations/openProvider";
+import { connectsInApp, openProvider } from "./integrations/openProvider";
 import { ProOffer } from "./billing/ProOffer";
 import { usePro } from "./billing/useProSubscription";
 import { weightUnit } from "./weightUnits";
@@ -310,8 +310,9 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
 
   const handleStravaConnect = async () => {
     setStravaMsg("");
-    const url = await getStravaAuthUrl();
-    if (url) await openProvider(url, "strava").catch(() => setStravaMsg("Connection closed. You can try again."));
+    const inApp = connectsInApp("strava");
+    const url = inApp ? null : await getStravaAuthUrl();
+    if (inApp || url) await openProvider(url, "strava").catch(() => setStravaMsg("Connection closed. You can try again."));
     else setStravaMsg("Could not start Strava connection.");
   };
 
@@ -349,8 +350,9 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
 
   const handleWhoopConnect = async () => {
     setWhoopMsg("");
-    const url = await getWhoopAuthUrl();
-    if (url) await openProvider(url, "whoop").catch(() => setWhoopMsg("Connection closed. You can try again."));
+    const inApp = connectsInApp("whoop");
+    const url = inApp ? null : await getWhoopAuthUrl();
+    if (inApp || url) await openProvider(url, "whoop").catch(() => setWhoopMsg("Connection closed. You can try again."));
     else setWhoopMsg("Could not start Whoop connection.");
   };
 
@@ -411,8 +413,9 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
 
   const handleOuraConnect = async () => {
     setOuraMsg("");
-    const url = await getOuraAuthUrl();
-    if (url) await openProvider(url, "oura").catch(() => setOuraMsg("Connection closed. You can try again."));
+    const inApp = connectsInApp("oura");
+    const url = inApp ? null : await getOuraAuthUrl();
+    if (inApp || url) await openProvider(url, "oura").catch(() => setOuraMsg("Connection closed. You can try again."));
     else setOuraMsg("Could not start Oura connection.");
   };
 
