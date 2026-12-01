@@ -653,6 +653,75 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
     await waitFor(() => expect(ink()).toBe(THEMES.whitepaperLight.mode), WAIT); // the server's answer wins
   }, 20000);
 
+  const ink = () => document.documentElement.getAttribute("data-theme");
+  const keptTheme = () => JSON.parse(localStorage.getItem("ovt-theme-v1") || "null");
+  const darkPhone = () => {
+    const original = window.matchMedia;
+    window.matchMedia = (query) => ({ matches: /dark/.test(query), media: query, addEventListener() {}, removeEventListener() {} });
+    return () => { window.matchMedia = original; };
+  };
+
+  it("a cold start paints the theme this device kept for the account before anything loads", async () => {
+    // Phone light, account dark: the first paint is already dark.
+    h.store.settings = { ...PROFILE, theme: "whitepaperDark" };
+    localStorage.setItem("ovt-theme-v1", JSON.stringify({ owner: h.user.id, theme: "whitepaperDark" }));
+    render(<App />);
+    expect(ink()).toBe("dark");
+    await liveToday();
+    expect(ink()).toBe("dark");
+    expect(keptTheme()).toEqual({ owner: h.user.id, theme: "whitepaperDark" });
+  }, 20000);
+
+  it("an account that never chose a theme keeps following a dark phone after it loads", async () => {
+    const restore = darkPhone();
+    try {
+      const { theme: _unset, ...noTheme } = PROFILE;
+      h.store.settings = noTheme;
+      render(<App />);
+      expect(ink()).toBe("dark");
+      await liveToday();
+      expect(ink()).toBe("dark");
+      expect(keptTheme()).toEqual({ owner: h.user.id, theme: "system" });
+    } finally {
+      restore();
+    }
+  }, 20000);
+
+  it("Settings merges the theme into the stored profile, and puts it back with a message when the save fails", async () => {
+    h.store.settings = { ...PROFILE, coachPreferences: { enabled: true } };
+    render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    expect(ink()).toBe("dark");
+    await waitFor(() => expect(dataLayer.patchSettings).toHaveBeenCalledWith({ theme: "whitepaperDark" }), WAIT);
+    expect(dataLayer.saveSettings).not.toHaveBeenCalled();
+    expect(h.store.settings).toMatchObject({ theme: "whitepaperDark", coachPreferences: { enabled: true } });
+    expect(keptTheme()?.theme).toBe("whitepaperDark");
+
+    h.store.failSettingsSaves = 1;
+    fireEvent.click(themes().getByRole("radio", { name: "Light" }));
+    expect(await screen.findByText("Theme not saved. Check your connection and try again.", {}, WAIT)).toBeTruthy();
+    await waitFor(() => expect(ink()).toBe("dark"), WAIT);
+    expect(themes().getByRole("radio", { name: "Dark" }).getAttribute("aria-checked")).toBe("true");
+    expect(keptTheme()?.theme).toBe("whitepaperDark");
+    expect(h.store.settings.theme).toBe("whitepaperDark");
+  }, 20000);
+
+  it("signed out, the app follows the phone and the device forgets the account's theme", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperDark" };
+    render(<App />);
+    await liveToday();
+    expect(ink()).toBe("dark");
+    await act(async () => { h.authCb("SIGNED_OUT", null); });
+    await waitFor(() => expect(ink()).toBe("light"), WAIT);
+    expect(keptTheme()).toBeNull();
+  }, 20000);
+
   it("discards a paged backup after the athlete switches directly to another signed-in account", async () => {
     h.store.settings = { ...PROFILE };
     let complete;

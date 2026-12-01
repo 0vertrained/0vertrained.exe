@@ -70,6 +70,19 @@ describe("Settings", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it("offers System, shows it for an account with no fixed theme, and says the choice is saved to the account", () => {
+    const { ui, onThemeChange } = mount({ currentTheme: "system" });
+    const group = within(ui.getByRole("radiogroup", { name: "Theme" }));
+    expect(group.getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["System", "Light", "Dark"]);
+    expect(group.getByRole("radio", { name: "System" }).getAttribute("aria-checked")).toBe("true");
+    expect(ui.getByText(/saved to your account/).textContent).not.toMatch(/this device\./);
+    fireEvent.click(group.getByRole("radio", { name: "Light" }));
+    expect(onThemeChange).toHaveBeenCalledWith("whitepaperLight");
+    cleanup();
+    const legacy = mount({ currentTheme: "terminal" });
+    expect(within(legacy.ui.getByRole("radiogroup", { name: "Theme" })).getByRole("radio", { name: "Dark" }).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("checks a new recovery phrase before sending it", () => {
     const { ui } = mount({ initialSection: "account" });
     expect(ui.getByRole("heading", { level: 1, name: "Account" })).toBeTruthy();

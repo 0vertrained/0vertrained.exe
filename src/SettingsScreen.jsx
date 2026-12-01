@@ -3,7 +3,7 @@ import { ProOffer } from "./billing/ProOffer";
 import { usePro } from "./billing/useProSubscription";
 import { weightUnit } from "./weightUnits";
 import { Fragment, useState, useEffect, useRef } from "react";
-import { THEMES, PRIMARY_THEMES } from "./theme";
+import { THEMES, THEME_CHOICES, SYSTEM_THEME } from "./theme";
 import { FoldRow, Flow, Icon, LinkRow, Seg, Switch, TopBar } from "./ui/ledger";
 import { DIETARY_TAGS } from "./mealPlan";
 import { getOuraAuthUrl, disconnectOura, getOuraSyncEvents, getOuraTokenStatus, getOuraSyncCounts, syncOuraNow } from "./oura";
@@ -568,8 +568,8 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
       </section>
       <div style={column(6)}>
         <span id="set-theme" className="lbl">Theme</span>
-        <Seg labelledBy="set-theme" options={PRIMARY_THEMES.map((id) => THEMES[id]).filter(Boolean).map((theme) => ({ value: theme.id, label: theme.desc }))} value={currentTheme || "whitepaperLight"} onChange={(id) => onThemeChange?.(id)} />
-        <p className="t-s c2">Changes at once, and is kept for this device.</p>
+        <Seg labelledBy="set-theme" options={THEME_CHOICES.map((id) => ({ value: id, label: id === SYSTEM_THEME ? "System" : THEMES[id].desc }))} value={THEMES[currentTheme]?.id || SYSTEM_THEME} onChange={(id) => onThemeChange?.(id)} />
+        <p className="t-s c2">Changes at once and is saved to your account. System follows this device’s light or dark setting.</p>
       </div>
       <ul className="rows" style={{ borderTop: "1px solid var(--line)" }}>
         <li><LinkRow label="Supplements" sub={supps.length ? supps.join(", ") : "None yet"} onClick={() => setSection("supps")} /></li>

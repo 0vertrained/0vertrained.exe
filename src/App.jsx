@@ -9,7 +9,7 @@ import { recordClimb } from "./climb/ledger";
 import { rehearsalAttempt } from "./rehearsal/attempts";
 import { preserveRehearsal, validCourseDate } from "./rehearsal/course";
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from "react";
-import { ThemeProvider, useTheme } from "./theme";
+import { ThemeProvider, useTheme, SYSTEM_THEME, deviceTheme, rememberDeviceTheme, forgetDeviceTheme } from "./theme";
 import { DEFAULT_PROGRAM, defaultDay, getTodayKey, getDayName, presetProgram } from "./constants";
 import { recoveryVerdictFromLoad } from "./sharedCall";
 import { shiftDate } from "./coachWindows";
@@ -233,6 +233,18 @@ function AppInner({ onThemeChange }) {
     return () => window.removeEventListener("keydown", h);
   }, [isBroadsheet]);
   const [toast, setToast]         = useState(null);
+  // A toast says what just happened. Pass { action, onAction } and it carries
+  // a button (Undo) and stays up longer; the newest toast replaces the last.
+  const showToast = useCallback((msg, options) => {
+    setToast(options?.action ? { text: msg, action: options.action, onAction: options.onAction } : { text: msg });
+  }, []);
+  // Each toast is a new object, so a repeat of the same words starts its own
+  // time on screen.
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(null), toast.action ? 6000 : 2200);
+    return () => clearTimeout(timer);
+  }, [toast]);
   const [exportModal, setExportModal] = useState(null);
   const [restorePreview, setRestorePreview] = useState(null);
   const [fileImportError, setFileImportError] = useState(null);
@@ -254,7 +266,16 @@ function AppInner({ onThemeChange }) {
     setData(previous => ({ ...previous, [day]: previous[day] ? mergeEntryDay(sent, previous[day], merged) : merged }));
     cacheEntriesSoon(currentEntries.current);
   }, [setData, cacheEntriesSoon]);
-  const [entryQueue] = useState(() => createEntrySaveQueue({ upload: saveEntry, notify: setEntrySync }));
+  // A failed upload says so once, as it happens; the queue keeps retrying.
+  const [entryQueue] = useState(() => {
+    let failed = false;
+    const queue = createEntrySaveQueue({ upload: saveEntry, notify: (state) => {
+      setEntrySync(state);
+      if (state.failed && !failed) showToast("Save pending — will retry", { action: "Retry now", onAction: queue.retry });
+      failed = state.failed;
+    } });
+    return queue;
+  });
   useEffect(() => entryQueue.onMerged(showMergedDay), [entryQueue, showMergedDay]);
   const pendingSaves = entrySync.owner === user?.id ? entrySync.pending : {};
   const [bootRecovery, setBootRecovery] = useState(null);
@@ -492,7 +513,6 @@ function AppInner({ onThemeChange }) {
       setProgram(DEFAULT_PROGRAM);
       setMyUsername(DEMO_SETTINGS.username);
       setSettings(DEMO_SETTINGS);
-      if (themeId !== DEMO_SETTINGS.theme) onThemeChange(DEMO_SETTINGS.theme);
       setShowTutorial(false);
       setLoaded(true);
       return;
@@ -554,9 +574,6 @@ function AppInner({ onThemeChange }) {
       setProgram(cachedData.program || DEFAULT_PROGRAM);
       setMyUsername(cachedData.myUsername || null);
       setSettings(cachedData.settings || DEFAULT_SETTINGS);
-      if (cachedData.settings?.theme && cachedData.settings.theme !== themeId) {
-        onThemeChange(cachedData.settings.theme);
-      }
       setLoadedOwner(user.id);
       setLoaded(true);
       setRefreshing(true);
@@ -646,10 +663,6 @@ function AppInner({ onThemeChange }) {
         setProgram(prog || DEFAULT_PROGRAM);
         setMyUsername(username);
         setSettings(userSettings);
-        // Set unconditionally: the launch value of themeId is stale once the
-        // cached paint has switched themes, so comparing against it could skip
-        // a switch back (setting the theme it already has is a no-op).
-        if (userSettings.theme) onThemeChange(userSettings.theme);
         // Update cache with fresh data
         writeCache(user.id, {
           entries: mergedEntries,
@@ -700,24 +713,11 @@ function AppInner({ onThemeChange }) {
       }
     })();
     return () => { cancelled = true; };
-    // ThemeId is read above but deliberately not a dependency. The
-    // cached boot switches to the saved theme, and as a dependency that change
-    // cancelled this run before the revalidation (and the OAuth return) could
-    // finish, leaving stale data and the refresh bar up whenever the saved
-    // theme differed from the phone's light/dark setting. (In demo mode it also
-    // rebuilt the demo data on every theme change.) bootAttempt is the retry
-    // panel's "Try again".
-  }, [user, authReady, demoMode, onThemeChange, bootAttempt, entryQueue, setData, offlineIdentity]);
-
-
-  // A toast says what just happened. Pass { action, onAction } and it carries
-  // a button (Undo) and stays up longer; the newest toast replaces the last.
-  const toastTimer = useRef(null);
-  const showToast = useCallback((msg, options) => {
-    clearTimeout(toastTimer.current);
-    setToast(options?.action ? { text: msg, action: options.action, onAction: options.onAction } : msg);
-    toastTimer.current = setTimeout(() => setToast(null), options?.action ? 6000 : 2200);
-  }, []);
+    // The saved theme is applied by the theme effect below, not here: as a
+    // dependency, the cached paint's theme switch cancelled this run before
+    // the revalidation (and the OAuth return) could finish. bootAttempt is the
+    // retry panel's "Try again".
+  }, [user, authReady, demoMode, bootAttempt, entryQueue, setData, offlineIdentity, showToast]);
 
   useEffect(() => {
     const onUpdate = () => setAppUpdateReady(true);
@@ -752,10 +752,6 @@ function AppInner({ onThemeChange }) {
     else entryQueue.suspend();
     return () => entryQueue.suspend();
   }, [entryQueue, integrationAccountReady, accountOwner]);
-
-  useEffect(() => {
-    if (entrySync.failed) showToast("Save pending — will retry", { action: "Retry now", onAction: entryQueue.retry });
-  }, [entryQueue, entrySync.failed, showToast]);
 
   // A device that turned notifications on before the push endpoint was
   // routed holds a subscription the server never stored. Send it again once
@@ -1098,15 +1094,43 @@ function AppInner({ onThemeChange }) {
     showToast("Setup complete");
   };
 
-  // Handle theme change — update context + save to profile
+  // The theme follows the account once its settings are known, and the
+  // phone while signed out. This device keeps the account's choice so the
+  // next cold start paints it at once (see App); until this account's
+  // settings are known, the launch's theme stays.
+  const themeOwner = !demoMode && user && loadedOwner === user.id ? user.id : null;
+  const accountTheme = demoMode ? (loaded && settings.theme) || DEMO_SETTINGS.theme
+    : user === null ? SYSTEM_THEME
+    : themeOwner ? settings.theme || SYSTEM_THEME
+    : null;
+  useEffect(() => {
+    if (!accountTheme) return;
+    onThemeChange(accountTheme);
+    if (themeOwner) rememberDeviceTheme(themeOwner, accountTheme);
+    else if (!demoMode) forgetDeviceTheme();
+  }, [accountTheme, themeOwner, demoMode, onThemeChange]);
+
+  // A theme from Settings shows at once and is merged into the stored
+  // settings on the server. Saving this device's whole settings object could
+  // overwrite newer settings saved from another device.
+  const latestThemeChoice = useRef(null);
   const handleThemeChange = async (newThemeId) => {
+    const previous = settingsRef.current.theme;
+    latestThemeChoice.current = newThemeId;
     onThemeChange(newThemeId);
-    const newSettings = { ...settings, theme: newThemeId };
-    setSettings(newSettings);
-    if (!demoMode) await saveSettings(newSettings);
-    if (!demoMode && user?.id) {
-      writeCache(user.id, { entries: data, program, settings: newSettings, myUsername });
+    setSettings(prev => ({ ...prev, theme: newThemeId }));
+    if (demoMode) return;
+    const owner = user?.id;
+    const session = localBackupSession.current;
+    const res = await patchSettings({ theme: newThemeId });
+    // A later choice, or another account, owns the theme now.
+    if (!owner || session !== localBackupSession.current || latestThemeChoice.current !== newThemeId || !accountReadyRef.current) return;
+    if (res?.error) {
+      setSettings(prev => ({ ...prev, theme: previous }));
+      showToast("Theme not saved. Check your connection and try again.");
+      return;
     }
+    writeCache(owner, { entries: data, program, settings: { ...settingsRef.current, theme: newThemeId }, myUsername });
   };
 
   // Save updated program to Supabase + local state
@@ -1689,15 +1713,12 @@ function ImportModal({ onImport, onClose, busy }) {
   );
 }
 export default function App() {
-  // Logged-out first paint (landing/auth) follows the OS colour
-  // scheme, matching the static /legal pages. Once a session loads, the
-  // user's saved theme still overrides this (handled in AppInner's settings
-  // effects), so signed-in behavior is unchanged.
-  const [themeId, setThemeId] = useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "whitepaperDark"
-      : "whitepaperLight"
-  );
+  // The first paint uses the theme this device kept for the signed-in
+  // account, so a cold start doesn't flash the other theme (or flip the
+  // iPhone's status bar) while the account loads. Signed out, or with nothing
+  // kept, it follows the phone's appearance, live, as the static /legal pages
+  // do. AppInner's theme effect takes over once it knows the account.
+  const [themeId, setThemeId] = useState(() => (isDemoMode() ? DEMO_SETTINGS.theme : deviceTheme() || SYSTEM_THEME));
   return (
     <ThemeProvider themeId={themeId}>
       <ErrorBoundary label="App">

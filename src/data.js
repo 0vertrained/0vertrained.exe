@@ -322,7 +322,7 @@ export const DEFAULT_SETTINGS = {
     "Fish Oil", "Vitamin D", "Magnesium", "BCAAs", "Caffeine", "Electrolytes"
   ],
   dietaryRestrictions: [],
-  theme: "whitepaperLight",
+  theme: "system",
   trainingCues: { haptics: true, restAudio: false },
   onboarded: false,
   // First-run setup summary. Null fields until onboarding completes; the
@@ -394,8 +394,10 @@ function normalizeStoredSettings(data) {
     theme: (function(th) {
       if (th === "minimal" || th === "instrumentLight") return "whitepaperLight";
       if (th === "instrument") return "whitepaperDark";
-      if (th === "whitepaperLight" || th === "whitepaperDark" || th === "terminal") return th;
-      return "whitepaperLight";
+      if (th === "whitepaperLight" || th === "whitepaperDark" || th === "terminal" || th === "system") return th;
+      // No saved choice: follow the phone's appearance, as the sign-in
+      // screens do, rather than switching a dark phone to light at signup.
+      return "system";
     })(s.theme),
     onboarded: s.onboarded === true || s.onboarded === "true",
     trainingCues: { ...DEFAULT_SETTINGS.trainingCues, ...(s.trainingCues || {}) },

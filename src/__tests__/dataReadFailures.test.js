@@ -60,6 +60,19 @@ describe("settings reads", () => {
     expect(await loadSettings()).toEqual(r.settings);
   });
 
+  it("an account that never chose a theme follows the phone; a saved or older choice is kept", async () => {
+    const themeFor = async (theme) => {
+      db.profiles = { data: { settings: theme === undefined ? { onboarded: true } : { onboarded: true, theme } }, error: null };
+      return (await loadSettingsChecked()).settings.theme;
+    };
+    expect(await themeFor(undefined)).toBe("system");
+    expect(await themeFor("system")).toBe("system");
+    expect(await themeFor("whitepaperLight")).toBe("whitepaperLight");
+    expect(await themeFor("instrument")).toBe("whitepaperDark");
+    expect(await themeFor("minimal")).toBe("whitepaperLight");
+    expect(DEFAULT_SETTINGS.theme).toBe("system");
+  });
+
   it("no profile row is not a failed read, and is reported as missing", async () => {
     db.profiles = NO_ROW;
     const r = await loadSettingsChecked();
