@@ -6,11 +6,10 @@
          failure that modern iOS Safari ignores anyway, so it only ever blocked
          pinch-zoom on Android. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <!-- theme-color matches the page colour of the light and dark themes
-         (--bg in src/ledger.css). Browsers without media-query support on
-         theme-color fall back to the first tag. -->
-    <meta name="theme-color" content="#FAF9F6" />
+    <!-- Before the saved theme loads, use the device appearance. The first
+         matching theme-color wins, so the unrestricted fallback comes last. -->
     <meta name="theme-color" content="#141412" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#FAF9F6" />
     <!-- Landing/SEO meta. The description mirrors the home page. -->
     <meta name="description" content="Plan your lifts and runs together in 0VERTRAINED. Log training, food and recovery, and see how hard to go each morning. Try a sample hybrid day without an account." />
     <meta property="og:type" content="website" />

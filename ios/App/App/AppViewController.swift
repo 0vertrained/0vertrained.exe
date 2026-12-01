@@ -26,11 +26,7 @@ class AppViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(WhoopBluetoothPlugin())
         bridge?.registerPluginInstance(StoreSubscriptionPlugin())
 
-        // Until the page paints, show the launch colour for the phone's
-        // appearance, so a dark launch doesn't flash white.
-        let launch = UIColor(named: "LaunchBackground") ?? .systemBackground
-        webView?.backgroundColor = launch
-        webView?.scrollView.backgroundColor = launch
+        applyPageBackground(for: preferredStatusBarStyle)
 
         // Pages bounce at their ends, as lists do in iOS apps. Capacitor turns
         // this off; the page allows it inside the app (html.native-app).
@@ -43,6 +39,30 @@ class AppViewController: CAPBridgeViewController {
             name: UIContentSizeCategory.didChangeNotification,
             object: nil
         )
+    }
+
+    override func setStatusBarStyle(_ style: UIStatusBarStyle) {
+        super.setStatusBarStyle(style)
+        applyPageBackground(for: style)
+    }
+
+    // SystemBars sends the foreground style for the selected app theme.
+    // Match the surfaces visible at the safe area and during scroll bounce.
+    private func applyPageBackground(for style: UIStatusBarStyle) {
+        guard let webView else { return }
+        let palette = UIColor(named: "LaunchBackground") ?? .systemBackground
+        let background: UIColor
+        switch style {
+        case .lightContent:
+            background = palette.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+        case .darkContent:
+            background = palette.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        default:
+            background = palette // Follow the phone until the page selects its theme.
+        }
+        webView.backgroundColor = background
+        webView.scrollView.backgroundColor = background
+        webView.underPageBackgroundColor = background
     }
 
     override func viewDidLayoutSubviews() {

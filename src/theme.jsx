@@ -3,7 +3,7 @@
 // data-theme on <html>; this module holds the choice and writes data-theme.
 // The ids stay whitepaperLight and whitepaperDark because saved settings hold
 // them, and the ids from earlier builds map onto the two.
-import { createContext, useContext, useEffect } from "react";
+import { createContext, useContext, useLayoutEffect } from "react";
 import { setNativeBarStyle } from "./native";
 
 // The two themes Settings offers.
@@ -29,14 +29,16 @@ export function ThemeProvider({ children, themeId = "whitepaperLight" }) {
   const C = THEMES[themeId] || LIGHT;
   // data-switching is held for one frame so nothing transitions because the
   // theme changed.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.setAttribute("data-switching", "");
     root.setAttribute("data-theme", C.mode);
+    // A saved theme can differ from the phone's system appearance.
+    document.head.querySelectorAll('meta[name="theme-color"]').forEach(tag => { tag.content = C.bg; });
     setNativeBarStyle(C.mode); // the iPhone app's status bar; nothing in a browser
     const frame = requestAnimationFrame(() => root.removeAttribute("data-switching"));
     return () => { cancelAnimationFrame(frame); root.removeAttribute("data-switching"); };
-  }, [C.mode]);
+  }, [C.mode, C.bg]);
   return <ThemeContext.Provider value={{ C, themeId }}>{children}</ThemeContext.Provider>;
 }
 
