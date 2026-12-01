@@ -48,8 +48,8 @@ describe("Home page", () => {
   });
 
   it.each([
-    [{ open: false, locked: true }, /paused/i],
-    [{ open: false, current: 25, max: 25 }, /registration is full/i],
+    [{ open: false, locked: true }, /^New accounts are paused right now\.$/],
+    [{ open: false, current: 25, max: 25 }, /^New accounts are paused right now\.$/],
     [{ open: null }, /check signup availability/i],
   ])("keeps the demo available when signup status is %o", async (status, explanation) => {
     auth.getSignupStatus.mockResolvedValue(status);
