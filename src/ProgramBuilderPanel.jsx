@@ -71,6 +71,10 @@ const STEPS = ["Goal and time", "Your week", "Cardio and preview"];
 // Train's top bar goes back (and so cancels); nothing is saved until Apply.
 export function ProgramBuilderPanel({ settings, onApply, initialGoal, hasRacePlan = false }) {
   const pro = usePro();
+  // Until the server answers, a locked account and one still being checked
+  // look alike. Say it is checking instead of offering Pro to a subscriber.
+  // A failed check shows the offer, which can retry it.
+  const checkingPro = pro.required && !pro.allowed && !pro.ready && !pro.message;
   const [draft, setDraft] = useState(() => initialDraft(settings, initialGoal));
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(0);
@@ -176,10 +180,12 @@ export function ProgramBuilderPanel({ settings, onApply, initialGoal, hasRacePla
             )}
             {pro.allowed && summary.liftingDays > 0 && <AdaptiveLiftingChoice enabled={norm.adaptiveTraining} onChange={(v) => set("adaptiveTraining", v)} />}
             <BuilderWeekPreview id="pb-preview" summary={summary} plan={plan} />
-            {summary.liftingDays > 0 && pro.required && !pro.allowed && <>
-              <p className="t-s c2">Apply this weekly plan for free. Pro adjusts the working sets and weights as you log workouts.</p>
-              <PreviewProOffer />
-            </>}
+            {summary.liftingDays > 0 && pro.required && !pro.allowed && (checkingPro
+              ? <p className="t-s c2" role="status">Checking your subscription…</p>
+              : <>
+                <p className="t-s c2">Apply this weekly plan for free. Pro adjusts the working sets and weights as you log workouts.</p>
+                <PreviewProOffer />
+              </>)}
             {plan.rationale?.length > 0 && (
               <section aria-labelledby="pb-why" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <h2 id="pb-why" className="t-h">Why this plan</h2>

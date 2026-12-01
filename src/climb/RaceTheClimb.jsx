@@ -176,6 +176,10 @@ function CourseSetup({ course, owner, unit, profile, onProfile, treadmill, resul
 function AthleteClimb({ owner, courses = empty, results = empty, checks = empty, onSaveCheck, onDeleteCheck, active, onUpdateActive, onSaveCourse, onDeleteCourse, onSaveResult, onScheduleCourse, initialCourse,
   initialSetup, initialHealthRun, scheduledSlot, getScheduleSlots, todayKey, watchReading, onConnectWatch, courseSources, storageError, missingCourse, weightUnit }) {
   const pro = usePro();
+  // Until the server answers, a locked account and one still being checked
+  // look alike. Say it is checking instead of offering Pro to a subscriber.
+  // A failed check shows the offer, which can retry it.
+  const checkingPro = pro.required && !pro.allowed && !pro.ready && !pro.message;
   const [selected, setSelected] = useState(validCourse(initialCourse) ? initialCourse : SAMPLE_COURSE);
   // An athlete's own choice here wins. Otherwise distances follow the rest of
   // the app: miles, or kilometres for an athlete who weighs in kilograms.
@@ -243,7 +247,7 @@ function AthleteClimb({ owner, courses = empty, results = empty, checks = empty,
         {library.map(c => <option value={c.revision} key={c.revision}>{c.name}{c.ghostName ? " · " + c.ghostName : ""} · {distanceText(c.distanceMeters,unit)}</option>)}</select></label>}
       {pro.allowed ? <CourseSetup key={selected.revision} course={selected} {...{ owner, unit, profile, onProfile:setProfile, treadmill, results:history,
         initialSetup:initialCourse?.revision === selected.revision ? initialSetup : null, scheduledSlot, todayKey, getScheduleSlots, onScheduleCourse, onSaveCheck, watchReading }}
-        onUpdateActive={startActive} onCourse={saveCourse} /> : <ProOffer />}
+        onUpdateActive={startActive} onCourse={saveCourse} /> : checkingPro ? <p className="t-s c2" role="status">Checking your subscription…</p> : <ProOffer />}
       <SessionReplay course={selected} unit={unit} checks={checks} onDelete={onDeleteCheck} confirm={confirm}/>
       <ClimbImports initialHealthRun={initialHealthRun} selectedName={selected.name} onGhost={selected.source === "sample" ? null : recorded => saveCourse(withRecordedGhost(selected, recorded))}
         onCourse={saveCourse} owner={owner} courseSources={courseSources} />
