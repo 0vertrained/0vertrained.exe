@@ -105,7 +105,7 @@ function FirstWeekCard({ settings, entries, program, ouraConnected, setTab, onLo
     const ok = await copyToClipboard(text);
     if (ok) {
       setFallbackText(null);
-      showToast?.("Beta note copied");
+      showToast?.("Feedback note copied");
     } else {
       setFallbackText(text);
       showToast?.("Select all, then copy");

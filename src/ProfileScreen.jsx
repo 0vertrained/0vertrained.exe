@@ -62,7 +62,7 @@ function CoachSettings({ settings, allData, onSaveCoachPreferences, onSaveCoachi
       <div className="main" style={{ gap: 16 }}>
         <section aria-labelledby="coach-memory" style={column(16)}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 48 }}>
-            <span className="kv grow"><span id="coach-memory" className="t-bs">Coach memory</span><span className="t-s c2">Let the coach use the preferences below</span></span>
+            <span className="kv grow"><span id="coach-memory" className="t-bs">Coach memory</span><span className="t-s c2">Keep the preferences below for coaching</span></span>
             <Switch checked={draft.enabled === true} onChange={(value) => update("enabled", value)} labelledBy="coach-memory" />
           </div>
           <Choice id="coach-tone" label="Tone" list={TONES} value={draft.tone} onChange={(value) => update("tone", value)} />
@@ -82,7 +82,7 @@ function CoachSettings({ settings, allData, onSaveCoachPreferences, onSaveCoachi
             <button type="button" className="btn btn-s btn-sm" onClick={reset}>Reset</button>
           </div>
           {fallbackText && <textarea className="input area" readOnly rows={7} value={fallbackText} onFocus={(event) => event.target.select()} aria-label="Coach memory, to copy" />}
-          <p className="t-s c2">These change how the coach talks to you and what it weighs. They never change your program, your scores or what stays private. Copy puts the preferences and a short summary of recent training on your clipboard.</p>
+          <p className="t-s c2">These are saved with your account for future coaching. Coach replies don’t use them yet. They never change your program, your scores or what stays private. Copy puts the preferences and a short summary of recent training on your clipboard.</p>
         </section>
         <ClinicianGuardrailsCard settings={settings} onSaveCoachingSettings={onSaveCoachingSettings} showToast={showToast} />
       </div>
