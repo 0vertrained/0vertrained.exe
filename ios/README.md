@@ -97,6 +97,9 @@ To use the public build on the same phone, select **App** and press **Run**. Its
   the set shown in the logger, a recognized free-lift set with a one-tap
   suggestion, or arrival at the next rehearsal checkpoint. Undo a set using the
   same control as a touch log. Finish the workout on screen.
+  If First Press still shows **Today's lifting** after an update, open
+  0VERTRAINED on the Watch, then reopen **Settings → Action Button → First Press**.
+  The Watch app asks watchOS to refresh the available workouts when it launches.
 - During an active lift, choose **Reorder exercises** to move the remaining work
   for that day. On watchOS 27, drag the exercise or superset. Earlier versions
   offer move-up controls. Logged and skipped exercises anchor the surrounding

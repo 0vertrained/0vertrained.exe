@@ -1,7 +1,13 @@
+import AppIntents
 import SwiftUI
 import WatchKit
 
 final class WatchWorkoutDelegate: NSObject, WKApplicationDelegate {
+    func applicationDidFinishLaunching() {
+        // Watch Settings can retain a previous build’s First Press choices.
+        StartLiftIntent.invalidateSuggestedWorkouts()
+    }
+
     func handleActiveWorkoutRecovery() {
         DispatchQueue.main.async { WorkoutManager.shared.recover() }
     }
