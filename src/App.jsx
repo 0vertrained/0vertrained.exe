@@ -186,6 +186,10 @@ function AppInner({ onThemeChange }) {
   // Latest settings for async merges that outlive the render that started them.
   const settingsRef = useRef(settings);
   useEffect(() => { settingsRef.current = settings; }, [settings]);
+  // The theme the server last stored for this account: set where its settings
+  // arrive (the cached copy, then the server's) and on each theme save the
+  // server confirms. A failed theme save goes back to it (handleThemeChange).
+  const confirmedTheme = useRef(null);
   const [showTutorial, setShowTutorial] = useState(false);
   const [quickWorkout, setQuickWorkout] = useState(null);
   const [exploringOwner, setExploringOwner] = useState(null);
@@ -582,6 +586,8 @@ function AppInner({ onThemeChange }) {
       setProgram(cachedData.program || DEFAULT_PROGRAM);
       setMyUsername(cachedData.myUsername || null);
       setSettings(cachedData.settings || DEFAULT_SETTINGS);
+      // The best record of the stored theme until the server answers.
+      confirmedTheme.current = cachedData.settings.theme ?? null;
       setLoadedOwner(user.id);
       setLoaded(true);
       setRefreshing(true);
@@ -671,6 +677,7 @@ function AppInner({ onThemeChange }) {
         setProgram(prog || DEFAULT_PROGRAM);
         setMyUsername(username);
         setSettings(userSettings);
+        confirmedTheme.current = userSettings.theme ?? null;
         // Update cache with fresh data
         writeCache(user.id, {
           entries: mergedEntries,
@@ -1138,21 +1145,33 @@ function AppInner({ onThemeChange }) {
 
   // A theme from Settings shows at once and is merged into the stored
   // settings on the server. Saving this device's whole settings object could
-  // overwrite newer settings saved from another device.
-  const latestThemeChoice = useRef(null);
+  // overwrite newer settings saved from another device. Saves go one at a
+  // time, in the order chosen, so the server ends on the last one that
+  // succeeded; when the latest choice fails, the app and this device go back
+  // to the theme the server last stored, not to an earlier unsaved choice.
+  const latestThemeChoice = useRef(0);
+  const themeSaves = useRef(Promise.resolve());
   const handleThemeChange = async (newThemeId) => {
-    const previous = settingsRef.current.theme;
-    latestThemeChoice.current = newThemeId;
+    const choice = ++latestThemeChoice.current;
     onThemeChange(newThemeId);
     setSettings(prev => ({ ...prev, theme: newThemeId }));
     if (demoMode) return;
     const owner = user?.id;
     const session = localBackupSession.current;
-    const res = await patchSettings({ theme: newThemeId });
-    // A later choice, or another account, owns the theme now.
-    if (!owner || session !== localBackupSession.current || latestThemeChoice.current !== newThemeId || !accountReadyRef.current) return;
+    const current = () => Boolean(owner) && session === localBackupSession.current && accountReadyRef.current;
+    // A choice still waiting when another account signs in is never sent.
+    const save = themeSaves.current.then(() => current() ? patchSettings({ theme: newThemeId }) : { error: "Account changed" });
+    themeSaves.current = save.catch(() => {});
+    const res = await save.catch(error => ({ error }));
+    // Another account owns the theme now.
+    if (!current()) return;
+    if (!res?.error) confirmedTheme.current = newThemeId;
+    // A later choice owns what shows.
+    if (choice !== latestThemeChoice.current) return;
     if (res?.error) {
-      setSettings(prev => ({ ...prev, theme: previous }));
+      const stored = confirmedTheme.current || SYSTEM_THEME;
+      setSettings(prev => ({ ...prev, theme: stored }));
+      rememberDeviceTheme(owner, stored);
       showToast("Theme not saved. Check your connection and try again.");
       return;
     }

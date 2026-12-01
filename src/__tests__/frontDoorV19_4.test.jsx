@@ -714,6 +714,62 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
     expect(h.store.settings.theme).toBe("whitepaperDark");
   }, 20000);
 
+  it("two theme saves that both fail go back to the theme the server stored, sending one save at a time", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperLight" };
+    render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+
+    let failDark;
+    dataLayer.patchSettings.mockImplementationOnce(() => new Promise((resolve) => { failDark = () => resolve({ error: "network down" }); }));
+    dataLayer.patchSettings.mockImplementationOnce(async () => ({ error: "network down" }));
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(dataLayer.patchSettings).toHaveBeenCalledTimes(1), WAIT);
+    fireEvent.click(themes().getByRole("radio", { name: "System" }));
+    // The second save waits for the first, so the server can't take them out of order.
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(dataLayer.patchSettings).toHaveBeenCalledTimes(1);
+    expect(keptTheme()?.theme).toBe("system");
+
+    await act(async () => { failDark(); });
+    expect(await screen.findByText("Theme not saved. Check your connection and try again.", {}, WAIT)).toBeTruthy();
+    expect(dataLayer.patchSettings.mock.calls).toEqual([[{ theme: "whitepaperDark" }], [{ theme: "system" }]]);
+    // Not back to Dark, the unsaved choice that was showing before System.
+    await waitFor(() => expect(themes().getByRole("radio", { name: "Light" }).getAttribute("aria-checked")).toBe("true"), WAIT);
+    expect(ink()).toBe("light");
+    expect(keptTheme()).toEqual({ owner: h.user.id, theme: "whitepaperLight" });
+    expect(h.store.settings.theme).toBe("whitepaperLight");
+  }, 20000);
+
+  it("a failed theme save after a confirmed one goes back to the confirmed theme", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperLight" };
+    render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+
+    let confirmDark;
+    dataLayer.patchSettings.mockImplementationOnce((patch) => new Promise((resolve) => {
+      confirmDark = () => { h.store.settings = { ...h.store.settings, ...patch }; resolve({ ok: true }); };
+    }));
+    dataLayer.patchSettings.mockImplementationOnce(async () => ({ error: "network down" }));
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(dataLayer.patchSettings).toHaveBeenCalledTimes(1), WAIT);
+    fireEvent.click(themes().getByRole("radio", { name: "System" }));
+    // Dark is confirmed after System superseded it on screen.
+    await act(async () => { confirmDark(); });
+    expect(await screen.findByText("Theme not saved. Check your connection and try again.", {}, WAIT)).toBeTruthy();
+    await waitFor(() => expect(themes().getByRole("radio", { name: "Dark" }).getAttribute("aria-checked")).toBe("true"), WAIT);
+    expect(ink()).toBe("dark");
+    expect(keptTheme()).toEqual({ owner: h.user.id, theme: "whitepaperDark" });
+    expect(h.store.settings.theme).toBe("whitepaperDark");
+  }, 20000);
+
   it("signed out, the app follows the phone and the device forgets the account's theme", async () => {
     h.store.settings = { ...PROFILE, theme: "whitepaperDark" };
     render(<App />);
