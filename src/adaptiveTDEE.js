@@ -10,6 +10,7 @@
 // ADVISORY DISPLAY ONLY — nothing here writes to settings or entries.
 
 import { buildWeightTrend } from "./weightTrend";
+import { toDisplayWeight } from "./weightUnits.js";
 
 const KCAL_PER_LB = 3500;
 const WINDOW_DAYS = 28;
@@ -19,13 +20,24 @@ const MIN_COVERAGE = 0.55;
 const DAY_MS = 86400000;
 
 const GOAL_KEY = "ovt_energy_goal_v1";
+// Rates are pounds a week, the unit the trend is stored in. Labels follow the
+// athlete's weight unit.
 export const GOAL_RATES = [
-  { rate: -1.0,  label: "Cut fast · −1 lb/wk" },
-  { rate: -0.5,  label: "Cut · −0.5 lb/wk" },
-  { rate: 0,     label: "Maintain" },
-  { rate: 0.25,  label: "Lean bulk · +0.25 lb/wk" },
-  { rate: 0.5,   label: "Bulk · +0.5 lb/wk" },
+  { rate: -1.0,  name: "Cut fast" },
+  { rate: -0.5,  name: "Cut" },
+  { rate: 0,     name: "Maintain" },
+  { rate: 0.25,  name: "Lean bulk" },
+  { rate: 0.5,   name: "Bulk" },
 ];
+
+// "−0.45 kg a week" for a pound-a-week change, signed unless it is zero.
+export function weeklyRateText(poundsPerWeek, unit = "lb", { signed = true } = {}) {
+  const amount = toDisplayWeight(Math.abs(poundsPerWeek), unit);
+  const sign = !signed || amount === 0 ? "" : poundsPerWeek > 0 ? "+" : "−";
+  return `${sign}${amount} ${unit === "kg" ? "kg" : "lb"} a week`;
+}
+
+export const goalRateLabel = (goal, unit = "lb") => goal.rate === 0 ? goal.name : `${goal.name} · ${weeklyRateText(goal.rate, unit)}`;
 
 export function readGoalRate() {
   try {
@@ -123,7 +135,7 @@ export function buildEnergyTargets(tdee, goalRate, trendWeight) {
 // Compare the goal rate to what the trend is ACTUALLY doing. Only flags after
 // the measurement is ready, and only beyond a ±0.25 lb/wk dead band —
 // energy balance is noisy and small drift is normal.
-export function buildDriftCheck(goalRate, actualWeeklyRate) {
+export function buildDriftCheck(goalRate, actualWeeklyRate, unit = "lb") {
   if (!Number.isFinite(goalRate) || !Number.isFinite(actualWeeklyRate)) return null;
   const drift = Math.round((actualWeeklyRate - goalRate) * 100) / 100;
   if (Math.abs(drift) <= 0.25) {
@@ -135,7 +147,7 @@ export function buildDriftCheck(goalRate, actualWeeklyRate) {
     drift,
     adjustKcal: adjust,
     note: drift > 0
-      ? `Trending ${drift} lb/wk heavier than goal — consider ${adjust} kcal/day.`
-      : `Trending ${Math.abs(drift)} lb/wk lighter than goal — consider +${adjust} kcal/day.`,
+      ? `Trending ${weeklyRateText(drift, unit, { signed: false })} heavier than goal — consider ${adjust} kcal/day.`
+      : `Trending ${weeklyRateText(drift, unit, { signed: false })} lighter than goal — consider +${adjust} kcal/day.`,
   };
 }

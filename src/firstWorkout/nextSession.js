@@ -123,7 +123,7 @@ export function nextSessionPreview({ program, entries = {}, today, saved, unit =
         const started = workout.sessionState?.[session.id] || lifts.some(ex => (workout.exercises?.[ex.name]?.sets || []).some(set => usableSet(set, ex)));
         if (!started) {
           const lines = session.lifting.map(ex => {
-            const p = sessionPrescription({ data: entries, exercise: ex, dateKey: date });
+            const p = sessionPrescription({ data: entries, exercise: ex, dateKey: date, unit });
             return { name: ex.name, target: formatPrescription(p, unit), reason: weightText(p.rationale, unit),
               basis: p.last?.sets?.length ? "Last time · " + shortDate(p.sourceDate) + " · " +
                 displaySet(p.last.sets[0], ex, unit) : "Starting target" };
