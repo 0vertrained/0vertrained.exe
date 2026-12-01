@@ -1,3 +1,5 @@
+import { cachedOwners, trimCachedHistory } from "./appDataCache";
+
 // Pending workouts are owner-scoped and survive logout. Acknowledgement or
 // explicit account deletion removes them; a size limit must never evict the
 // athlete's only durable copy of an older workout.
@@ -37,11 +39,34 @@ export function writePendingSaves(userId, map) {
     }
     const serialized = JSON.stringify(Object.fromEntries(entries));
     if (serialized.length > MAX_STORE_BYTES) return false;
-    localStorage.setItem(keyFor(userId), serialized);
-    return true;
+    return storeWithRoom(keyFor(userId), serialized, userId);
   } catch {
     return false;
   }
+}
+
+// Browser storage fills up (WebKit allows about 5 MB), and the cached history
+// is most of it. That cache is a copy of the server's; this journal may be
+// the only copy of a workout. When storage is full, make room from the cache:
+// first this account's older days, then all its days, then other accounts'
+// cached histories.
+function storeWithRoom(key, serialized, userId) {
+  const attempts = [
+    () => true,
+    () => trimCachedHistory(userId, 30),
+    () => trimCachedHistory(userId, 0),
+    () => cachedOwners().filter((owner) => owner !== userId).map((owner) => trimCachedHistory(owner, 0)).some(Boolean),
+  ];
+  for (const madeRoom of attempts) {
+    if (!madeRoom()) continue;
+    try {
+      localStorage.setItem(key, serialized);
+      return true;
+    } catch {
+      // Full: make room and try again.
+    }
+  }
+  return false;
 }
 
 /**

@@ -33,7 +33,7 @@ import { supabase } from "./supabaseClient";
 import { PASTE_LIMIT_BYTES, createTrainingBackup, readTrainingBackup } from "./trainingBackup";
 import { hydrateEntryDays, entryStatsCsv } from "./entryBackup";
 import { backupSession, loadAllEntriesChecked, loadRecentEntries, loadOlderEntries, loadEntryForLog, entriesWindowCutoff, saveEntry, restoreTrainingBackup, loadProgramChecked, saveProgram, loadSettingsChecked, saveSettings, patchSettings, DEFAULT_SETTINGS, setCachedUserId, clearCachedUserId } from "./data";
-import { readCache, writeCache, clearCache, getCacheStatus } from "./appDataCache";
+import { readCache, writeCache, writeCacheSoon, clearCache, getCacheStatus } from "./appDataCache";
 import { offlineSessionOwner } from "./offlineSession";
 import { createEntrySaveQueue } from "./entrySaveQueue";
 import { APP_FOREGROUND_EVENT } from "./integrations/appForeground";
@@ -761,9 +761,10 @@ function AppInner({ onThemeChange }) {
       const next = { ...prev, [dateKey]: updated };
       // Reserve storage for the unsynced edit before refreshing the disposable
       // account cache, especially on devices close to their storage quota.
+      // The cache write waits for a pause in typing.
       scheduleSave(dateKey, updated);
       if (!demoMode && user?.id && accountReadyRef.current) {
-        writeCache(user.id, { entries: next, program, settings, myUsername });
+        writeCacheSoon(user.id, { entries: next, program, settings, myUsername });
       }
       return next;
     });
@@ -784,7 +785,7 @@ function AppInner({ onThemeChange }) {
     if (!demoMode && !entryQueue.stage(accountOwner, { [dateKey]: updated }, { requireDurable: true })) return false;
     const next = { ...entries, [dateKey]: updated };
     setData(next);
-    if (!demoMode) writeCache(accountOwner, { entries: next, program, settings, myUsername });
+    if (!demoMode) writeCacheSoon(accountOwner, { entries: next, program, settings, myUsername });
     return true;
   }, [demoMode, localAccountReady, entryQueue, accountOwner, setData, program, settings, myUsername]);
 

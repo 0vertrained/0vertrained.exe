@@ -93,6 +93,7 @@ import App from "../App";
 import * as dataLayer from "../data";
 import * as authLayer from "../auth";
 import { DEFAULT_PROGRAM, defaultDay } from "../constants";
+import { flushCacheWrites } from "../appDataCache";
 import { THEMES } from "../theme";
 import { createTrainingBackup } from "../trainingBackup";
 import { lastSessionSets } from "../setGhosts";
@@ -123,6 +124,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // The page closes: a cache write still waiting lands now, before the next
+  // test clears storage, not in the middle of it.
+  flushCacheWrites();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
