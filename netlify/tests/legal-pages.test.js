@@ -1,0 +1,122 @@
+/* global document, history, location, MouseEvent -- the back-control checks run in the jsdom test environment. */
+// The legal pages: what the privacy policy discloses, the way back to the app
+// from them, and the site's Content Security Policy that governs them.
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const read = path => readFileSync(path, "utf8");
+const pages = ["index.html", "privacy-policy.html", "terms-of-service.html"].map(name => [name, read("public/legal/" + name)]);
+const policy = read("public/legal/privacy-policy.html");
+const text = policy.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+describe("privacy policy", () => {
+  it("carries the new revision date", () => {
+    expect(policy).toContain("Last updated: December 1, 2026");
+  });
+
+  it("names the services that receive lookups straight from the device", () => {
+    expect(text).toContain("sends the search terms to the USDA FoodData Central API");
+    expect(text).toContain("sends the scanned barcode number to Open Food Facts");
+    expect(text).toContain("USGS elevation service");
+    expect(text).toMatch(/receive what you look up and your IP address/);
+  });
+
+  it("describes Coach usage records and what goes to Ollama Cloud", () => {
+    expect(text).toMatch(/Each Coach request also stores a usage record linked to your account/);
+    expect(text).toMatch(/does not contain your question or the reply/);
+    expect(text).toMatch(/Ollama processes it under its own terms and privacy policy/);
+  });
+
+  it("lists Apple among the services information is shared with", () => {
+    const sharing = text.split("5. How we share information")[1].split("6. Cookies")[0];
+    expect(sharing).toMatch(/Apple: processes Pro purchases/);
+  });
+
+  it("says Apple Health daily values join the training log automatically", () => {
+    expect(text).toMatch(/adds each day’s steps and weight to your training log automatically/);
+    expect(text).toMatch(/sleep, resting heart rate and heart rate variability when Oura or WHOOP isn’t connected/);
+    expect(text).not.toMatch(/Imported entries you choose to log can sync/);
+  });
+
+  it("describes only the public app, not the personal Xcode build", () => {
+    expect(text).not.toMatch(/Personal Xcode build|personal build/i);
+  });
+
+  it("says disconnecting also revokes access at the provider", () => {
+    expect(text).toMatch(/The App also asks the provider to revoke its access/);
+  });
+});
+
+describe("back to the app", () => {
+  it.each(pages)("%s opens with a 44px Back to app control and an external script", (_name, html) => {
+    const body = html.split("<body>")[1];
+    expect(body.indexOf('id="back-to-app"')).toBeGreaterThan(-1);
+    expect(body.indexOf('id="back-to-app"')).toBeLessThan(body.indexOf("<h1"));
+    expect(html).toMatch(/<a class="back" id="back-to-app" href="\/">Back to app<\/a>/);
+    expect(html).toMatch(/\.back \{[^}]*min-height: 44px/);
+    expect(html).toContain('<script src="back.js"></script>');
+    expect(html).not.toMatch(/<script>(?!<)/);
+    expect(html).toContain("viewport-fit=cover");
+  });
+
+  describe("behaviour", () => {
+    const script = read("public/legal/back.js");
+    const setReferrer = value => Object.defineProperty(document, "referrer", { value, configurable: true });
+    function open(referrer) {
+      setReferrer(referrer);
+      document.body.innerHTML = pages[1][1].split("<body>")[1].split("</body>")[0];
+      new Function(script)();
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+      return { event, link: document.getElementById("back-to-app") };
+    }
+    afterEach(() => { vi.restoreAllMocks(); setReferrer(""); document.body.innerHTML = ""; });
+
+    it("goes back when the athlete came from this site", () => {
+      const back = vi.spyOn(history, "back").mockImplementation(() => {});
+      const { event, link } = open(location.origin + "/#/settings");
+      link.dispatchEvent(event);
+      expect(back).toHaveBeenCalledOnce();
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it("goes back when the app's web view reports no referrer but has history", () => {
+      const back = vi.spyOn(history, "back").mockImplementation(() => {});
+      history.pushState({}, "", location.href);
+      const { event, link } = open("");
+      link.dispatchEvent(event);
+      expect(back).toHaveBeenCalledOnce();
+    });
+
+    it("opens the app's home page when the athlete arrived from elsewhere", () => {
+      const back = vi.spyOn(history, "back").mockImplementation(() => {});
+      const { event, link } = open("https://search.example/results");
+      link.dispatchEvent(event);
+      expect(back).not.toHaveBeenCalled();
+      expect(event.defaultPrevented).toBe(false);
+      expect(link.getAttribute("href")).toBe("/");
+    });
+  });
+});
+
+describe("site Content Security Policy", () => {
+  const csp = read("netlify.toml").match(/Content-Security-Policy = "([^"]+)"/)[1];
+  const directive = name => csp.split(";").map(part => part.trim()).find(part => part.startsWith(name + " "));
+
+  it("forbids base URLs and plugins and loads scripts only from the site", () => {
+    expect(directive("base-uri")).toBe("base-uri 'none'");
+    expect(directive("object-src")).toBe("object-src 'none'");
+    expect(directive("script-src")).toBe("script-src 'self'");
+  });
+
+  it("connects only to the production Supabase project", () => {
+    const connect = directive("connect-src");
+    expect(connect).toContain("https://bvknpdayviaxwgcayggj.supabase.co");
+    expect(connect).not.toContain("*.supabase.co");
+  });
+
+  it("leaves the iPhone build's injected policy to the app page, so the legal pages' script runs", () => {
+    const build = read("scripts/build-ios-web.mjs");
+    expect(build).toMatch(/transformIndexHtml/);
+    for (const [, html] of pages) expect(html).not.toMatch(/http-equiv="Content-Security-Policy"/i);
+  });
+});

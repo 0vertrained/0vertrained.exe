@@ -2,13 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>0VERTRAINED — Help and legal</title>
   <style>
     :root { color-scheme: light dark; --bg:#FAF9F6; --panel:#FFFFFF; --text:#1A1A1A; --dim:#67655E; --faint:#767368; --line:#E6E3DB; --line-bright:#DDD9CF; }
     @media (prefers-color-scheme: dark) { :root { --bg:#141311; --panel:#1C1B18; --text:#F1EFE8; --dim:#9C988C; --faint:#8A867C; --line:#2E2A26; --line-bright:#3A3632; } }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text); font-family: "IBM Plex Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: flex; align-items: center; justify-content: center; padding: 28px; -webkit-font-smoothing: antialiased; }
+    body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text); font-family: "IBM Plex Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: flex; align-items: center; justify-content: center; padding: 28px; padding-top: calc(28px + env(safe-area-inset-top, 0px)); -webkit-font-smoothing: antialiased; }
+    .back { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border: 1px solid var(--line-bright); background: var(--panel); color: var(--text); text-decoration: none; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; letter-spacing: 0.13em; text-transform: uppercase; }
+    .back { margin-bottom: 28px; }
     main { width: min(720px, 100%); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 44px 0; }
     .eyebrow { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--faint); margin-bottom: 16px; }
     h1 { font-family: "Newsreader", Georgia, serif; font-weight: 500; letter-spacing: -0.035em; line-height: 0.98; font-size: clamp(48px, 9vw, 78px); margin: 0 0 14px; }
@@ -23,6 +25,7 @@
 </head>
 <body>
   <main>
+    <a class="back" id="back-to-app" href="/">Back to app</a>
     <div class="eyebrow">Help and legal</div>
     <h1><span class="theta">θ</span>VERTRAINED</h1>
     <p>Personal fitness tracking, readiness decisions, recovery monitoring, fuel planning, optional Oura, Whoop, and Strava sync, and AI coaching.</p>
@@ -34,5 +37,6 @@
     </div>
     <div class="footer"><a href="/" style="color:inherit;text-decoration:none">Home</a> · Last updated November 29, 2026</div>
   </main>
+  <script src="back.js"></script>
 </body>
 </html>

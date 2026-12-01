@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Privacy Policy — 0VERTRAINED</title>
   <style>
     :root {
@@ -38,8 +38,9 @@
       -webkit-font-smoothing: antialiased;
     }
     .shell { max-width: 880px; margin: 0 auto; padding: 0 20px 64px; }
-    header { position: sticky; top: 0; z-index: 2; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-    .mast { max-width: 880px; margin: 0 auto; padding: 14px 20px; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+    header { position: sticky; top: 0; z-index: 2; padding-top: env(safe-area-inset-top, 0px); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+    .mast { max-width: 880px; margin: 0 auto; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    .back { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border: 1px solid var(--line-bright); background: var(--panel); color: var(--text); text-decoration: none; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; letter-spacing: 0.13em; text-transform: uppercase; }
     .wordmark { font-weight: 700; letter-spacing: -0.01em; }
     .theta { font-family: Georgia, serif; font-style: italic; font-weight: 500; }
     .nav { display: flex; gap: 14px; flex-wrap: wrap; }
@@ -69,6 +70,7 @@
 <body>
   <header>
     <div class="mast">
+      <a class="back" id="back-to-app" href="/">Back to app</a>
       <div class="wordmark"><span class="theta">θ</span>VERTRAINED</div>
       <nav class="nav" aria-label="Legal navigation">
         <a href="index.html">Legal home</a>
@@ -81,7 +83,7 @@
     <div class="hero">
       <div class="eyebrow">Legal · Privacy policy</div>
       <h1>Privacy Policy</h1>
-      <p class="updated">0VERTRAINED — Last updated: November 29, 2026</p>
+      <p class="updated">0VERTRAINED — Last updated: December 1, 2026</p>
       <p>This Privacy Policy explains how 0VERTRAINED ("0VERTRAINED," "we," "us," or "the App") collects, uses, discloses, stores, and protects information when you use the App, connect supported wearables, use AI coaching, or enable notifications.</p>
     </div>
 
@@ -120,16 +122,22 @@
       </ul>
 
       <h3>iPhone, Apple Watch and courses</h3>
-      <p>If you turn on Apple Health, the app asks for the specific data it needs, including workouts, routes you choose, steps, weight, sleep, heart rate and heart rate variability. Imported entries you choose to log can sync to your athlete account. With separate write permission, the app can save logged workouts, weight and nutrition to Apple Health. Change access in Apple Health at any time.</p>
+      <p>If you turn on Apple Health, the app asks for the specific data it needs, including workouts, routes you choose, steps, weight, sleep, heart rate and heart rate variability. While Apple Health is on, the app adds each day’s steps and weight to your training log automatically. It also adds sleep, resting heart rate and heart rate variability when Oura or WHOOP isn’t connected. A number you entered yourself is never replaced. These daily values sync to your athlete account with the rest of your log. Other imported entries, such as workouts, sync when you choose to log them. With separate write permission, the app can save logged workouts, weight and nutrition to Apple Health. Change access in Apple Health at any time.</p>
       <p>Apple Watch uses motion for optional rep counting and HealthKit during a workout. Confirmed sets and workouts transfer to your iPhone. Progress photos you take or choose are kept in the iPhone’s protected album. If you export a backup, you control where to save it.</p>
       <p>A saved rehearsal course can contain exact coordinates. The map requests tiles for the area you view from <a href="https://osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>. Tapping Locate requests your permission to center the map on your position.</p>
+      <h3>Food, barcode and terrain lookups</h3>
+      <p>These requests go from your device straight to public data services, which receive what you look up and your IP address.</p>
+      <ul>
+        <li><strong>Food search:</strong> when you search for a food, your device sends the search terms to the USDA FoodData Central API.</li>
+        <li><strong>Barcode scans:</strong> on iPhone, your device sends the scanned barcode number to Open Food Facts. If Open Food Facts doesn’t know the product, the number goes to USDA FoodData Central.</li>
+        <li><strong>Terrain:</strong> when you download terrain for a course, your device sends the coordinates of a grid of points covering the course area to the USGS elevation service. Nothing is sent until you choose to download.</li>
+      </ul>
       <h3>Connected wearable data</h3>
       <p>For cloud integrations, you choose a provider and authorize access to your account. For a Bluetooth heart-rate monitor, you allow Bluetooth access on your iPhone and select the device.</p>
       <ul>
         <li><strong>Oura:</strong> sleep, readiness, activity, heart-rate, HRV, resting heart rate, SpO2, body temperature deviation, respiratory rate, tags, sessions, workout summaries, and related metadata available through the authorized Oura API scopes.</li>
         <li><strong>WHOOP account connection:</strong> recovery, sleep, cycle, workout, and body-measurement records available through the authorized Whoop API scopes.</li>
         <li><strong>Bluetooth heart rate on iPhone.</strong> The public app reads live heart rate from a monitor you select, including a WHOOP strap with Heart Rate Broadcast enabled. Your iPhone remembers the monitor and the time of its last reading. When you choose Record HR, your heart-rate timeline, average and peak heart rate, and logged set and rest times sync with your workout.</li>
-        <li><strong>Personal Xcode build.</strong> If you pair a WHOOP 4.0 in this build, your iPhone can also read its battery level and sync stored recordings when it reconnects. It saves the original records and transfer position in a protected local archive for your signed-in account. Depending on the firmware, the records can include heart rate, beat intervals, motion and other sensor measurements. If you run a seated morning check, the phone uses beat intervals to calculate HRV and pulse and saves the result locally.</li>
         <li><strong>Strava:</strong> activity summaries such as runs, rides, walks, hikes, GPS workout metadata, distance, duration, elevation, pace, heart-rate fields when authorized, and related athlete/profile identifiers. Strava data is used for user-visible activity import/display, sync status, and deduplication. Strava data is excluded from AI Coach and is not used to train, fine-tune, evaluate, or improve AI models.</li>
         <li>OAuth access and refresh tokens needed to sync provider data. Tokens are encrypted server-side and are not exposed to the browser.</li>
         <li>Wearable sync event metadata, such as source, event type, status, counts, days covered, and timestamps. Sync events do not include raw payloads or tokens.</li>
@@ -139,9 +147,11 @@
       <p>If you buy Pro, Apple processes the payment. To provide and restore access, 0vertrained links the purchase to your athlete account and processes Apple transaction identifiers, the product, the subscription status and the expiration date. We do not receive your payment card number. Apple also handles cancellations and refund requests.</p>
       <h3>AI Coach</h3>
       <ul>
-        <li>When you allow an AI Coach question to be sent, our server forwards the text you enter to Ollama Cloud. You can separately include recent logged lifting sets (dates, names, weights and reps), today’s nutrition totals and macro targets, or saved clinician instructions. All choices start off when you open the chat. Clear a checkbox to withdraw permission for subsequent sends.</li>
+        <li>When you allow an AI Coach question to be sent, our server forwards the text you enter to Ollama Cloud, with our coaching instructions. You can separately include recent logged lifting sets (dates, names, weights and reps), today’s nutrition totals and macro targets, or saved clinician instructions. All choices start off when you open the chat. Clear a checkbox to withdraw permission for subsequent sends.</li>
+        <li>The request comes from our server. It does not include your username, account identifier or IP address. Ollama processes it under its own terms and privacy policy.</li>
         <li>The App does not attach imported wearable readings, provider activity summaries, health scores, or previous chat messages to these requests.</li>
         <li>Coach usage counts may be stored to enforce daily or monthly limits.</li>
+        <li>Each Coach request also stores a usage record linked to your account: the route and model used, the response time, whether a backup model answered, whether the reply cited the information you shared, how many attachments were included, the length of the question and reply in characters and tokens, and any rating you give the reply. The record does not contain your question or the reply.</li>
       </ul>
 
       <h3>Notifications, diagnostics, and device storage</h3>
@@ -187,7 +197,9 @@
         <li><strong>Netlify:</strong> hosting, serverless functions, wearable sync endpoints, notification endpoints, and API routing.</li>
         <li><strong>Oura, Whoop, and Strava:</strong> authorization and data syncing only when you connect those services. Their own terms, privacy policies, API rules, and account controls apply to their services.</li>
         <li><strong>Strava API data:</strong> Strava data is displayed back to the connected user and used for activity import/sync features. We do not disclose Strava-sourced activity data to other users, and the App excludes it from AI Coach attachments.</li>
-        <li><strong>Ollama Cloud:</strong> server-side AI Coach processing when you use the coach feature. The App’s server sends the question and the optional attachments you select to models hosted by Ollama Cloud.</li>
+        <li><strong>Ollama Cloud:</strong> server-side AI Coach processing when you use the coach feature. The App’s server sends the question and the optional attachments you select to models hosted by Ollama Cloud, which processes them under its own terms and privacy policy.</li>
+        <li><strong>Apple:</strong> processes Pro purchases, renewals, cancellations and refunds. A purchase carries an identifier for your athlete account so it can be linked to that account, and our server sends Apple transaction identifiers to check the subscription’s status.</li>
+        <li><strong>USDA FoodData Central, Open Food Facts and USGS:</strong> receive food searches, barcode numbers and terrain coordinates directly from your device when you use those features, as described above.</li>
         <li><strong>Browser push services:</strong> push notifications are routed through browser/platform notification infrastructure if you enable notifications.</li>
         <li><strong>Other users:</strong> none. The App does not show your data to other users.</li>
         <li><strong>Legal and safety:</strong> if necessary to comply with law, respond to lawful requests, protect rights and safety, investigate abuse, or enforce the Terms.</li>
@@ -215,10 +227,10 @@
       <h2>8. Data retention and deletion</h2>
       <ul>
         <li>Account, training, nutrition, recovery, program, and settings data are retained while your account is active unless you delete or request deletion.</li>
-        <li>Disconnecting an Oura, WHOOP, or Strava cloud account deletes provider tokens and provider-derived data stored by the App for that source from active app tables, subject to backups, audit logs, legal obligations, and fraud/security retention.</li>
-        <li>Disconnecting a Bluetooth monitor pauses automatic reconnection. Forgetting it removes the saved pairing. Workout recordings you chose to sync remain in your training log. Strap history and morning checks previously saved by a personal build remain on that iPhone.</li>
+        <li>Disconnecting an Oura, WHOOP, or Strava cloud account deletes provider tokens and provider-derived data stored by the App for that source from active app tables, subject to backups, audit logs, legal obligations, and fraud/security retention. The App also asks the provider to revoke its access.</li>
+        <li>Disconnecting a Bluetooth monitor pauses automatic reconnection. Forgetting it removes the saved pairing. Workout recordings you chose to sync remain in your training log.</li>
         <li>Push subscriptions are retained while reminders are enabled and are removed when you unsubscribe or delete your account.</li>
-        <li>Client error reports, product events, and coach usage counters are retained only as long as reasonably needed for reliability, abuse prevention, and service operations.</li>
+        <li>Client error reports, product events, coach usage counters and coach usage records are retained only as long as reasonably needed for reliability, abuse prevention, and service operations.</li>
         <li>Deletion requests will be completed within 30 days unless a shorter period is legally required or retention is necessary for security, fraud prevention, legal compliance, or dispute resolution.</li>
       </ul>
       <p>To delete your account in the app, open Profile, select Your data, and choose Delete my account. For assistance with deletion or export, email <a href="mailto:0vertrained.exe@gmail.com">0vertrained.exe@gmail.com</a>.</p>
@@ -226,7 +238,7 @@
 
     <section>
       <h2>8A. Connected-service controls</h2>
-      <p>You can disconnect supported providers in Settings → Integrations. You may also revoke access directly inside the connected provider account, such as your Oura, Whoop, or Strava account settings. Revoking access at the provider may stop future sync before 0VERTRAINED receives a disconnect event.</p>
+      <p>You can disconnect supported providers in Settings → Integrations. When you disconnect a provider or delete your account, the App asks that provider to revoke its access. You may also revoke access directly inside the connected provider account, such as your Oura, Whoop, or Strava account settings. Revoking access at the provider may stop future sync before 0VERTRAINED receives a disconnect event.</p>
       <p>Provider APIs can change, fail, revoke tokens, enforce rate limits, or return incomplete data. 0VERTRAINED stores the scopes granted, sync status, provider account identifiers, and normalized records needed to show connection state and imported metrics.</p>
     </section>
 
@@ -263,5 +275,6 @@
       <p><a href="terms-of-service.html">Terms of Service</a> · <a href="index.html">Legal home</a></p>
     </footer>
   </main>
+  <script src="back.js"></script>
 </body>
 </html>
