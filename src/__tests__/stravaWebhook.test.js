@@ -3,7 +3,9 @@
 // Agreement's deauthorization requirement — an athlete revoking access from
 // Strava's side must purge their tokens and imported data. Strava doesn't sign
 // its events, so a purge or an activity delete waits for Strava itself to
-// confirm it, and an optional secret callback path refuses everything else.
+// confirm it. The webhook fails closed: it answers only on its secret callback
+// path (STRAVA_WEBHOOK_SECRET) and accepts only this app's subscription
+// (STRAVA_SUBSCRIPTION_ID), so every test here sets both.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { encryptSecret } from "../../netlify/functions/_provider-standard.js";
@@ -76,7 +78,10 @@ const storedActivity = (rows) => ({
 const deauthEvent = { object_type: "athlete", aspect_type: "update", owner_id: 777, object_id: 777, subscription_id: 9, updates: { authorized: "false" } };
 const deleteEvent = { object_type: "activity", aspect_type: "delete", owner_id: 777, object_id: 42, subscription_id: 9 };
 
-function post(body, path = "/api/strava/webhook", headers = {}) {
+const SECRET = "a-long-random-path-secret";
+const WEBHOOK = `/api/strava/webhook/${SECRET}`;
+
+function post(body, path = WEBHOOK, headers = {}) {
   return new Request(`https://app.example${path}`, {
     method: "POST",
     body: typeof body === "string" ? body : JSON.stringify(body),
@@ -93,6 +98,8 @@ const savedEnv = {};
 beforeEach(() => {
   calls.length = 0;
   for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
+  process.env.STRAVA_WEBHOOK_SECRET = SECRET;
+  process.env.STRAVA_SUBSCRIPTION_ID = "9";
 });
 
 afterEach(() => {
@@ -107,7 +114,7 @@ describe("Strava webhook subscription check", () => {
   it("echoes hub.challenge on a valid subscription GET", async () => {
     const handler = await handlerPromise;
     vi.stubGlobal("fetch", mockFetch([]));
-    const res = await handler(new Request("https://app.example/api/strava/webhook?hub.verify_token=verify-me&hub.challenge=abc123", { method: "GET" }));
+    const res = await handler(new Request(`https://app.example${WEBHOOK}?hub.verify_token=verify-me&hub.challenge=abc123`, { method: "GET" }));
     const body = await res.json();
     expect(body["hub.challenge"]).toBe("abc123");
   });
@@ -115,7 +122,7 @@ describe("Strava webhook subscription check", () => {
   it("rejects a bad verify token", async () => {
     const handler = await handlerPromise;
     vi.stubGlobal("fetch", mockFetch([]));
-    const res = await handler(new Request("https://app.example/api/strava/webhook?hub.verify_token=wrong&hub.challenge=abc123", { method: "GET" }));
+    const res = await handler(new Request(`https://app.example${WEBHOOK}?hub.verify_token=wrong&hub.challenge=abc123`, { method: "GET" }));
     expect(res.status).toBe(403);
   });
 });
@@ -225,7 +232,7 @@ describe("Strava webhook input", () => {
   it("refuses an oversized body without reading it", async () => {
     const handler = await handlerPromise;
     vi.stubGlobal("fetch", mockFetch([]));
-    const res = await handler(post(deleteEvent, "/api/strava/webhook", { "content-length": "100000" }));
+    const res = await handler(post(deleteEvent, WEBHOOK, { "content-length": "100000" }));
     expect(res.status).toBe(413);
     expect(calls.length).toBe(0);
   });
@@ -242,25 +249,24 @@ describe("Strava webhook input", () => {
 
 describe("Strava webhook secret path", () => {
   it("answers 404 off the secret path and works on it", async () => {
-    process.env.STRAVA_WEBHOOK_SECRET = "a-long-random-path-secret";
     const handler = await handlerPromise;
     vi.stubGlobal("fetch", mockFetch([...knownAthlete, storedActivity([])]));
 
-    expect((await handler(post(deleteEvent))).status).toBe(404);
+    expect((await handler(post(deleteEvent, "/api/strava/webhook"))).status).toBe(404);
     expect((await handler(post(deleteEvent, "/api/strava/webhook/wrong-secret"))).status).toBe(404);
     expect(calls.length).toBe(0);
 
-    const res = await handler(post(deleteEvent, "/api/strava/webhook/a-long-random-path-secret"));
+    const res = await handler(post(deleteEvent));
     expect(res.status).toBe(200);
     expect(calls.some((c) => c.url.includes("provider_user_id=eq.777"))).toBe(true);
   });
 
-  it("answers Strava's subscription check on the secret path", async () => {
-    process.env.STRAVA_WEBHOOK_SECRET = "a-long-random-path-secret";
+  it("answers Strava's subscription check only on the secret path", async () => {
     const handler = await handlerPromise;
     vi.stubGlobal("fetch", mockFetch([]));
-    const res = await handler(new Request("https://app.example/api/strava/webhook/a-long-random-path-secret?hub.verify_token=verify-me&hub.challenge=xyz", { method: "GET" }));
-    expect((await res.json())["hub.challenge"]).toBe("xyz");
+    const check = path => handler(new Request(`https://app.example${path}?hub.verify_token=verify-me&hub.challenge=xyz`, { method: "GET" }));
+    expect((await (await check(WEBHOOK)).json())["hub.challenge"]).toBe("xyz");
+    expect((await check("/api/strava/webhook")).status).toBe(404);
   });
 });
 
