@@ -130,7 +130,9 @@ To use the public build on the same phone, select **App** and press **Run**. Its
   with it, and show under the run on Today and in History. The effort is your
   rating in the Workout or Fitness app, else Apple's estimate (iOS 18 and
   later), and it sets that run's training load. The first time, iOS asks to
-  read cardio fitness and effort too.
+  read cardio fitness and effort too. When an update reads something new
+  from Health, such as ride or swim distances, iOS asks once more, for just
+  the new data.
 - Progress > Running shows the watch's cardio fitness (VO2 max) over the
   last year.
 - Turning it off takes the runs off the watch.
