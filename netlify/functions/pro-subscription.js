@@ -1,4 +1,4 @@
-import { VerificationException, VerificationStatus } from "@apple/app-store-server-library";
+import { Environment, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
 import { appleStore, belongsTo, bestEntitlement, billingMode, environmentsFor, result, storeDatabase, verifyAthlete } from "./_store-subscription.js";
 import { reconcile } from "./_store-reconcile.js";
 
@@ -53,12 +53,26 @@ export default async function subscription(req, context) {
       // Notifications normally keep this current. Reconcile missed notifications
       // after returning to the app, including expired rows that may have renewed.
       // Each row stands alone: one now held by another athlete is dropped here.
+      // On the live backend a Sandbox row (an App Review or TestFlight
+      // purchase) may be one Apple no longer answers for, so a failed Sandbox
+      // lookup only drops that row; Production rows still fail the request.
       const stale = rows.filter(row => environments.includes(row.environment) && Date.now() - Date.parse(row.checked_at) >= 15 * 60_000);
-      const moved = new Set();
+      const moved = new Set(), unverified = new Set();
       for (const row of stale) {
-        if (!await reconcile(stores.get(row.environment), db, owner, row.original_transaction_id)) moved.add(chain(row));
+        const checkedAt = new Date().toISOString();
+        try {
+          if (!await reconcile(stores.get(row.environment), db, owner, row.original_transaction_id)) moved.add(chain(row));
+        } catch (error) {
+          if (mode !== "live" || row.environment !== Environment.SANDBOX) throw error;
+          unverified.add(chain(row));
+          // Record it as lapsed so it isn't looked up again on every request.
+          try {
+            await db.apply({ p_environment: row.environment, p_original: row.original_transaction_id, p_owner: owner,
+              p_product: row.product_id, p_active_until: null, p_checked_at: checkedAt });
+          } catch { /* it stays excluded from this answer either way */ }
+        }
       }
-      if (stale.length) rows = (await db.rows(filter)).filter(row => !moved.has(chain(row)));
+      if (stale.length) rows = (await db.rows(filter)).filter(row => !moved.has(chain(row)) && !unverified.has(chain(row)));
       ownedByAnotherAccount = moved.size > 0;
     }
     return result(200, { owner, ...bestEntitlement(rows), ...(ownedByAnotherAccount && { ownedByAnotherAccount: true }) });

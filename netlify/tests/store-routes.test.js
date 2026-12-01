@@ -113,6 +113,50 @@ describe("App Review and TestFlight purchases on the live backend", () => {
     expect((await subscription(request("pro-subscription"))).status).toBe(200);
     expect(currentAppleStatus.mock.calls).toEqual([[store, owner, "1"], [sandbox, owner, "2"]]);
   });
+
+  it("keeps a Production subscription when Apple no longer answers for a stale Sandbox row, without crediting that row", async () => {
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    const production = new Date(Date.now() + 100_000).toISOString();
+    const later = new Date(Date.now() + 900_000).toISOString();
+    const stored = [
+      { environment: "Production", original_transaction_id: "1", product_id: PRO_MONTHLY, active_until: production, checked_at: old },
+      { environment: "Sandbox", original_transaction_id: "2", product_id: PRO_MONTHLY, active_until: later, checked_at: old },
+    ];
+    db.rows.mockResolvedValue(stored);
+    currentAppleStatus.mockImplementation(async (from, _owner, original) => {
+      if (from === sandbox) throw Error("Transaction not found in subscription group");
+      return { p_owner: owner, p_original: original };
+    });
+    const response = await subscription(request("pro-subscription"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: production, productId: PRO_MONTHLY });
+    // The Sandbox row is recorded as lapsed with a fresh check, so it isn't retried on every request.
+    expect(db.apply).toHaveBeenCalledWith(expect.objectContaining({
+      p_environment: "Sandbox", p_original: "2", p_owner: owner, p_product: PRO_MONTHLY, p_active_until: null,
+    }));
+    expect(Date.parse(db.apply.mock.calls.at(-1)[0].p_checked_at)).toBeGreaterThan(Date.parse(old));
+  });
+
+  it("drops an unverified Sandbox row even when recording it fails", async () => {
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    db.rows.mockResolvedValue([{ environment: "Sandbox", original_transaction_id: "2", product_id: PRO_MONTHLY,
+      active_until: new Date(Date.now() + 900_000).toISOString(), checked_at: old }]);
+    currentAppleStatus.mockRejectedValue(Error("Sandbox unavailable"));
+    db.apply.mockRejectedValue(Error("Could not store subscription"));
+    const response = await subscription(request("pro-subscription"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: null, productId: null });
+  });
+
+  it("still fails closed when a stale Production row can't be checked", async () => {
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    db.rows.mockResolvedValue([
+      { environment: "Sandbox", original_transaction_id: "2", product_id: PRO_MONTHLY, checked_at: old },
+      { environment: "Production", original_transaction_id: "1", product_id: PRO_MONTHLY, checked_at: old },
+    ]);
+    currentAppleStatus.mockRejectedValue(Error("Apple unavailable"));
+    expect((await subscription(request("pro-subscription"))).status).toBe(503);
+  });
 });
 
 describe("one Apple Account on two athlete accounts", () => {
@@ -215,6 +259,14 @@ describe("internal TestFlight backend", () => {
     db.admitted.mockResolvedValue(false);
     expect((await stagingSubscription()).status).toBe(403);
     expect(appleStore).not.toHaveBeenCalled(); expect(db.rows).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Apple Sandbox can't be reached, since Sandbox is this backend's only store", async () => {
+    db.rows.mockResolvedValue([{ environment: "Sandbox", original_transaction_id: "2", product_id: PRO_MONTHLY,
+      active_until: new Date(Date.now() + 900_000).toISOString(), checked_at: new Date(Date.now() - 3_600_000).toISOString() }]);
+    currentAppleStatus.mockRejectedValue(Error("Sandbox unavailable"));
+    expect((await stagingSubscription()).status).toBe(503);
+    expect(db.apply).not.toHaveBeenCalled();
   });
 
   it("rejects a live notification at staging before verifying it and ignores unenrolled or unadmitted accounts", async () => {
