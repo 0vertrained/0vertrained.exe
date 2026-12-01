@@ -103,6 +103,37 @@ export function TabBar({ tabs, current, onChange, onLog }) {
   );
 }
 
+// While a sheet or dialog is up, the page behind it holds still: a wheel or
+// trackpad over the scrim must not scroll it. The scrim already stops touch.
+// Locks nest (a confirmation over a sheet) and the last one out puts the
+// scroll position back.
+const scrollLocks = new Map();
+function lockScroll(element) {
+  const held = scrollLocks.get(element);
+  if (held) held.count += 1;
+  else {
+    scrollLocks.set(element, { count: 1, overflow: element.style.overflow, top: element.scrollTop });
+    element.style.overflow = "hidden";
+  }
+  return () => {
+    const lock = scrollLocks.get(element);
+    if (!lock || --lock.count > 0) return;
+    scrollLocks.delete(element);
+    element.style.overflow = lock.overflow;
+    element.scrollTop = lock.top;
+  };
+}
+
+// The page scrolls the document, and a full-screen flow scrolls itself.
+export function useScrollLock(ref, active = true) {
+  useEffect(() => {
+    if (!active) return undefined;
+    const roots = new Set([document.scrollingElement || document.documentElement, ref.current?.closest(".flow-screen")]);
+    const releases = [...roots].filter(Boolean).map(lockScroll);
+    return () => releases.forEach((release) => release());
+  }, [ref, active]);
+}
+
 // A bottom sheet: focus moves in, Esc and Close leave, and focus returns to
 // whatever opened it. It is mounted only while open, so it rises once.
 export function Sheet({ open, title, onClose, children, closeLabel = "Close" }) {
@@ -111,11 +142,14 @@ export function Sheet({ open, title, onClose, children, closeLabel = "Close" }) 
   const onCloseRef = useRef(onClose);
   useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
   useSheetDrag(ref, { onClose, enabled: open });
+  useScrollLock(ref, open);
   useEffect(() => {
     if (!open) return undefined;
     const opener = document.activeElement;
     const frame = requestAnimationFrame(() => ref.current?.querySelector("button, [href], input, select, textarea")?.focus());
     const onKeyDown = (event) => {
+      // A confirmation over the sheet answers its own keys first.
+      if (event.defaultPrevented) return;
       if (event.key === "Escape") { onCloseRef.current?.(); return; }
       if (event.key !== "Tab" || !ref.current) return;
       const items = ref.current.querySelectorAll("button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])");
@@ -150,8 +184,9 @@ export function Sheet({ open, title, onClose, children, closeLabel = "Close" }) 
 
 // A full-screen flow: the session runner, the interval runner, the Box Score.
 // It covers the shell and its tab bar, keeps the keyboard inside, closes on
-// Esc and hands focus back to whatever opened it. A sheet opened inside the
-// flow handles its own keys while it is up.
+// Esc and hands focus back to whatever opened it. A sheet or confirmation
+// opened over the flow handles its own keys while it is up, so Esc there
+// closes only that.
 export function Flow({ label, onClose, children, ...rest }) {
   const ref = useRef(null);
   const onCloseRef = useRef(onClose);
@@ -161,7 +196,7 @@ export function Flow({ label, onClose, children, ...rest }) {
     const frame = requestAnimationFrame(() => ref.current?.focus());
     const onKeyDown = (event) => {
       const root = ref.current;
-      if (!root || root.querySelector(".sheet")) return;
+      if (!root || event.defaultPrevented || root.querySelector(".sheet") || document.querySelector(".confirm-frame")) return;
       if (event.key === "Escape") { onCloseRef.current?.(); return; }
       if (event.key !== "Tab") return;
       const items = root.querySelectorAll("button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])");

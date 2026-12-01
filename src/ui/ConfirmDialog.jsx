@@ -11,6 +11,7 @@
 //   if (!(await confirm({ message, confirmLabel, destructive }))) return;
 // with no other restructuring of the caller's async handler.
 import { useState, useCallback, useRef, useEffect, useId } from "react";
+import { useScrollLock } from "./ledger";
 
 export function ConfirmDialog({
   message,
@@ -22,8 +23,10 @@ export function ConfirmDialog({
   onCancel,
 }) {
   const id = useId();
+  const frameRef = useRef(null);
   const confirmRef = useRef(null);
   const cancelRef = useRef(null);
+  useScrollLock(frameRef);
   const returnFocusRef = useRef(typeof document !== "undefined" ? document.activeElement : null);
   const onConfirmRef = useRef(onConfirm);
   const onCancelRef = useRef(onCancel);
@@ -50,9 +53,11 @@ export function ConfirmDialog({
         next?.focus();
       }
     };
-    window.addEventListener("keydown", onKey);
+    // Capture, so the dialog answers Esc, Enter and Tab before a sheet or
+    // full-screen flow behind it. preventDefault marks the key as handled.
+    window.addEventListener("keydown", onKey, true);
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       requestAnimationFrame(() => {
         if (opener?.isConnected && document.activeElement === document.body) opener.focus?.();
       });
@@ -63,6 +68,7 @@ export function ConfirmDialog({
     <>
       <div className="scrim mo-scrim" aria-hidden="true" />
       <div
+        ref={frameRef}
         className="confirm-frame"
         role="presentation"
         onClick={onCancel}
