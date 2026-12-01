@@ -5,12 +5,37 @@ import { clearPendingSaves } from "./pendingSavesStore";
 import { clearWorkoutFunnel } from "./workoutFunnel";
 import { clearRecoveryDashboardCache } from "./recoveryDashboardSessionCache";
 import { clearWearableSnapshot } from "./wearableSnapshotCache";
-import { getAlertHistoryKey } from "./oura/alerts";
+import { clearAlertHistory, getAlertHistoryKey } from "./oura/alerts";
 import { clearSetupDraft } from "./onboardingDraft";
 import { eraseDeviceHealth } from "./health/deviceHealthStorage";
 import { nativePlugin } from "./native";
 import { hasProgressPhotos, listPhotos, removePhoto } from "./photos/progressPhotos";
 import { eraseClimbLibrary } from "./climb/library";
+
+const COACH_HISTORY_PREFIX = "ovt_coach_history_";
+
+// Any sign-out removes what this device holds only as a copy of the account's
+// server data: the cached history, Recovery's dashboard, the wearable
+// snapshot and the alert history. Edits still waiting to upload stay (they
+// sync at the next sign-in), and so does what exists only on this device:
+// lift notes, superset pairs, reminder settings, WHOOP morning baselines, an
+// unfinished setup, progress photos and climb data. Deleting the account
+// removes those too (eraseOwnerData below).
+export function clearSignedOutCaches(owner) {
+  if (!owner) return;
+  clearCache(owner);
+  clearRecoveryDashboardCache(owner);
+  clearWearableSnapshot(owner);
+  clearAlertHistory(owner);
+}
+
+// Logging out also removes the Coach conversation, so it isn't left readable
+// on a shared device. A session that ends on its own keeps it.
+export function clearLoggedOutDevice(owner) {
+  if (!owner) return;
+  clearSignedOutCaches(owner);
+  try { localStorage.removeItem(COACH_HISTORY_PREFIX + owner); } catch { /* Storage unavailable: nothing stored. */ }
+}
 
 export async function requestDeletion(owner, password, current) {
   const { data, error } = await supabase.auth.getSession();
@@ -58,7 +83,7 @@ async function eraseOwnerData(owner) {
     localStorage.removeItem(getAlertHistoryKey(owner));
     clearSetupDraft(owner);
     eraseDeviceHealth(owner);
-    for (const prefix of ["ovt_coach_history_", "ovt_exercise_notes_v2:", "ovt_superset_pairs_v2:", "ovt-whoop-morning-v1-", "ovt-local-reminders:", "ovt-morning-plan:", "ovt-oura-bedtime:", "ovt-local-reminders-set:"]) {
+    for (const prefix of [COACH_HISTORY_PREFIX, "ovt_exercise_notes_v2:", "ovt_superset_pairs_v2:", "ovt-whoop-morning-v1-", "ovt-local-reminders:", "ovt-morning-plan:", "ovt-oura-bedtime:", "ovt-local-reminders-set:"]) {
       localStorage.removeItem(prefix + owner);
     }
     const jobs = [eraseClimbLibrary(owner)];

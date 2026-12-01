@@ -4,8 +4,11 @@ import { AccountDeletion } from "../DeleteAccountForm";
 import { Tutorial } from "../Tutorial";
 import { readSetupDraft, writeSetupDraft } from "../onboardingDraft";
 import { ThemeProvider } from "../theme";
-import { cleanDeletedDevice, markDeletedForCleanup } from "../accountDeletion";
+import { cleanDeletedDevice, clearLoggedOutDevice, clearSignedOutCaches, markDeletedForCleanup } from "../accountDeletion";
 import { writePendingSaves, readPendingSaves } from "../pendingSavesStore";
+import { readCache, writeCache } from "../appDataCache";
+import { readWearableSnapshot, writeWearableSnapshot } from "../wearableSnapshotCache";
+import { getAlertHistoryKey } from "../oura/alerts";
 
 beforeEach(() => { localStorage.clear(); });
 afterEach(cleanup);
@@ -52,6 +55,45 @@ describe("account removal", () => {
     expect(localStorage.getItem("ot.climb/b/course/test")).toBeTruthy();
     expect(localStorage.getItem("0vt.watch.legacyOwner.v1")).toBe("a");
     expect(localStorage.getItem("ovt-deleted-cleanup-v1:a")).toBeNull();
+  });
+});
+
+describe("signing out", () => {
+  const seed = owner => {
+    writeCache(owner, { entries: { "2026-11-28": { notes: owner } }, settings: {} });
+    writeWearableSnapshot(owner, { recovery: { score: 70 } });
+    localStorage.setItem(getAlertHistoryKey(owner), "{}");
+    localStorage.setItem("ovt_coach_history_" + owner, '[{"role":"user","content":"private"}]');
+    writePendingSaves(owner, { "2026-11-28": { notes: "unsent" } });
+    localStorage.setItem("ovt_exercise_notes_v2:" + owner, '{"Bench":"pin 7"}');
+    writeSetupDraft(owner, { phase: "setup", goal: "strength" });
+  };
+
+  it("removes the account's server copies on any sign-out and keeps the coach chat, unsent days and device-only notes", () => {
+    seed("a");
+    seed("b");
+    clearSignedOutCaches("a");
+    expect(readCache("a")).toBeNull();
+    expect(readWearableSnapshot("a")).toBeNull();
+    expect(localStorage.getItem(getAlertHistoryKey("a"))).toBeNull();
+    expect(localStorage.getItem("ovt_coach_history_a")).toBeTruthy();
+    expect(readPendingSaves("a")["2026-11-28"].notes).toBe("unsent");
+    expect(localStorage.getItem("ovt_exercise_notes_v2:a")).toBeTruthy();
+    expect(readSetupDraft("a").goal).toBe("strength");
+    expect(readCache("b")).toBeTruthy();
+    expect(readWearableSnapshot("b")).toBeTruthy();
+  });
+
+  it("also removes the coach chat when the athlete logs out", () => {
+    seed("a");
+    seed("b");
+    clearLoggedOutDevice("a");
+    expect(readCache("a")).toBeNull();
+    expect(localStorage.getItem("ovt_coach_history_a")).toBeNull();
+    expect(readPendingSaves("a")["2026-11-28"].notes).toBe("unsent");
+    expect(localStorage.getItem("ovt_exercise_notes_v2:a")).toBeTruthy();
+    expect(localStorage.getItem("ovt_coach_history_b")).toBeTruthy();
+    expect(() => clearLoggedOutDevice(undefined)).not.toThrow();
   });
 });
 

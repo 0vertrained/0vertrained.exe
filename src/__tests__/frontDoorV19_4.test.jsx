@@ -807,3 +807,44 @@ it("logs locally on a cached offline cold start and waits for renewed identity b
     vi.unstubAllEnvs();
   }
 });
+
+describe("signing out", () => {
+  const coachKey = () => "ovt_coach_history_" + h.user.id;
+
+  it("logging out removes the coach chat and cached history but keeps an unsent day", async () => {
+    h.store.settings = { ...PROFILE };
+    h.store.failEntrySaves = true;
+    localStorage.setItem(coachKey(), '[{"role":"user","content":"private"}]');
+    localStorage.setItem(`ovt-pending-saves-v1-${h.user.id}`, JSON.stringify({ "2026-10-25": { notes: "unsent" } }));
+    render(<App />);
+    await liveToday();
+    expect(localStorage.getItem(`ovt-cache-${h.user.id}`)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Log out/ }, WAIT));
+    await waitFor(() => expect(screen.queryByRole("navigation", { name: "Primary" })).toBeNull(), WAIT);
+    expect(localStorage.getItem(`ovt-cache-${h.user.id}`)).toBeNull();
+    expect(localStorage.getItem(coachKey())).toBeNull();
+    expect(JSON.parse(localStorage.getItem(`ovt-pending-saves-v1-${h.user.id}`))).toHaveProperty("2026-10-25");
+  }, 20000);
+
+  it("a sign-out after an offline cold start clears that account's cached history", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://offline-test.supabase.co");
+    const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      h.noInitialSession = true;
+      h.store.settings = { ...PROFILE };
+      seedCache(PROFILE, DEFAULT_PROGRAM);
+      localStorage.setItem("sb-offline-test-auth-token", JSON.stringify({ user: { id: h.user.id }, expires_at: 1000, access_token: "expired" }));
+      localStorage.setItem(coachKey(), "[]");
+      render(<App />);
+      await liveToday();
+      await act(async () => h.authCb("SIGNED_OUT", null));
+      expect(localStorage.getItem(`ovt-cache-${h.user.id}`)).toBeNull();
+      // A sign-out the athlete didn't ask for keeps the conversation.
+      expect(localStorage.getItem(coachKey())).toBe("[]");
+    } finally {
+      network.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+});

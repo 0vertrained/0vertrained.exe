@@ -33,17 +33,16 @@ import { supabase } from "./supabaseClient";
 import { PASTE_LIMIT_BYTES, createTrainingBackup, readTrainingBackup } from "./trainingBackup";
 import { hydrateEntryDays, entryStatsCsv } from "./entryBackup";
 import { backupSession, loadAllEntriesChecked, loadRecentEntries, loadOlderEntries, loadEntryForLog, entriesWindowCutoff, saveEntry, restoreTrainingBackup, loadProgramChecked, saveProgram, loadSettingsChecked, saveSettings, patchSettings, DEFAULT_SETTINGS, setCachedUserId, clearCachedUserId } from "./data";
-import { readCache, writeCache, writeCacheSoon, clearCache, getCacheStatus } from "./appDataCache";
+import { readCache, writeCache, writeCacheSoon, getCacheStatus } from "./appDataCache";
 import { offlineSessionOwner } from "./offlineSession";
 import { createEntrySaveQueue } from "./entrySaveQueue";
 import { APP_FOREGROUND_EVENT } from "./integrations/appForeground";
-import { clearRecoveryDashboardCache } from "./recoveryDashboardSessionCache";
 import AuthScreen from "./AuthScreen";
 import { clearSetupDraft } from "./onboardingDraft";
-import { cleanDeletedDevice, markDeletedForCleanup, requestDeletion, retryDeletedDeviceCleanup } from "./accountDeletion";
+import { cleanDeletedDevice, clearLoggedOutDevice, clearSignedOutCaches, markDeletedForCleanup, requestDeletion, retryDeletedDeviceCleanup } from "./accountDeletion";
 import { mergeOnboardingSettings, resolveOnboardingProgramPreset, buildOnboardingBuilderInput } from "./onboardingSetup";
 import { buildProgramPlan, buildProgramBuilderSettingsPatch } from "./programBuilder";
-import { loadOuraData, calcRecoveryScore as calcOuraRecovery, clearAlertHistory } from "./oura";
+import { loadOuraData, calcRecoveryScore as calcOuraRecovery } from "./oura";
 import { loadWhoopData } from "./whoop";
 import { scoreForRecoveryDay } from "./recovery/verdictResolver";
 import { readWearableSnapshot } from "./wearableSnapshotCache";
@@ -407,6 +406,10 @@ function AppInner({ onThemeChange }) {
       setUser({ id: cachedOwner });
       setAuthReady(true);
     } else cachedOwner = null;
+    // The account whose local copies a sign-out clears. Tracked here: this
+    // effect runs once, so `user` would be the launch value, and
+    // acceptIdentity() resets hasLoadedRef after an offline cold start.
+    let signedInOwner = cachedOwner;
     const acceptIdentity = () => {
       if (!cachedOwner) return;
       cachedOwner = null;
@@ -420,6 +423,7 @@ function AppInner({ onThemeChange }) {
         void supabase.auth.getSession().then(({ data }) => {
           if (cachedOwner && data?.session?.user) {
             acceptIdentity();
+            signedInOwner = data.session.user.id;
             setCachedUserId(data.session.user.id);
             setUser(data.session.user);
           }
@@ -431,6 +435,7 @@ function AppInner({ onThemeChange }) {
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       const u = session?.user ?? null;
       if (event === "INITIAL_SESSION" && !u && cachedOwner) return;
+      if (u?.id) signedInOwner = u.id;
       if (u || event === "SIGNED_OUT") acceptIdentity();
       if (["INITIAL_SESSION", "SIGNED_IN", "TOKEN_REFRESHED", "SIGNED_OUT"].includes(event)) {
         void setWhoopBluetoothOwner(event === "SIGNED_OUT" ? null : u?.id ?? null);
@@ -444,14 +449,12 @@ function AppInner({ onThemeChange }) {
         setUser(prev => prev?.id === u?.id ? prev : u);
         if (u?.id) setCachedUserId(u.id);
       } else if (event === "SIGNED_OUT") {
-        const priorUserId = hasLoadedRef.current || user?.id;
+        // SIGNED_OUT carries no session user: clear the account signed in until now.
+        const priorUserId = signedInOwner;
+        signedInOwner = null;
         setUser(null);
         clearCachedUserId();
-        // Clear local caches. If Supabase emits SIGNED_OUT with no session user,
-        // fall back to the last loaded user id; then clear session-only recovery cache.
-        clearCache(priorUserId);
-        clearRecoveryDashboardCache(priorUserId);
-        clearAlertHistory(priorUserId);
+        clearSignedOutCaches(priorUserId);
       }
     });
     return () => {
@@ -460,7 +463,7 @@ function AppInner({ onThemeChange }) {
       window.removeEventListener(APP_FOREGROUND_EVENT, confirmOnline);
       data.subscription.unsubscribe();
     };
-  }, []);
+  }, [demoMode]);
 
   // Load entries + program — only after auth is confirmed ready
   // Strategy: read cache first (if valid) and hydrate immediately, then revalidate in background.
@@ -1316,7 +1319,7 @@ function AppInner({ onThemeChange }) {
       ? "Your account has been deleted. Reopen the app to finish removing local data. On iPhone, install the latest version and unlock the phone."
       : previous);
   };
-  const handleLogout = async () => { if (!demoMode) { const id = user?.id || hasLoadedRef.current; await logOut(); void setWhoopBluetoothOwner(null); clearCache(id); clearRecoveryDashboardCache(id); clearAlertHistory(id); } setUser(demoMode ? DEMO_USER : null); hasLoadedRef.current = null; };
+  const handleLogout = async () => { if (!demoMode) { const id = user?.id || hasLoadedRef.current; await logOut(); void setWhoopBluetoothOwner(null); clearLoggedOutDevice(id); } setUser(demoMode ? DEMO_USER : null); hasLoadedRef.current = null; };
   const firstWeek = loaded && isFirstWeekUser(settings, data);
   const appLoadState = resolveLoadState({ loaded, refreshing });
 
