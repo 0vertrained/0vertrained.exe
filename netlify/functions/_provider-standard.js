@@ -210,25 +210,44 @@ export function randomState(length = 32) {
   return crypto.randomBytes(length).toString("base64url").slice(0, length);
 }
 
-export async function storeProviderOAuthState(supabaseUrl, serviceKey, { provider, state, userId, ttlMs = 10 * 60 * 1000 }) {
+// A native state (client "native", see _native-oauth.js) is one the iPhone
+// app finishes with its own session. Web states leave the column to its
+// default, so web connections don't depend on migration_v43.
+export async function storeProviderOAuthState(supabaseUrl, serviceKey, { provider, state, userId, ttlMs = 10 * 60 * 1000, native = false }) {
   if (!supabaseUrl || !serviceKey || !provider || !state || !userId) return false;
   const r = await fetch(`${supabaseUrl}/rest/v1/provider_oauth_state`, {
     method: "POST",
     headers: serviceHeaders(serviceKey, { "content-type": "application/json", "Prefer": "return=minimal" }),
-    body: JSON.stringify({ provider, state, user_id: userId, expires_at: new Date(Date.now() + ttlMs).toISOString() }),
+    body: JSON.stringify({
+      provider, state, user_id: userId, expires_at: new Date(Date.now() + ttlMs).toISOString(),
+      ...(native ? { client: "native" } : {}),
+    }),
   });
   return r.ok;
 }
 
+// WHOOP has its own state table. Oura and Strava share a provider-scoped table.
+const oauthStateTable = provider => provider === PROVIDERS.WHOOP ? "whoop_oauth_state" : "provider_oauth_state";
+
+/** Deletes expired state rows, including native codes nobody confirmed. Never throws. */
+export async function purgeExpiredOAuthStates(supabaseUrl, serviceKey, provider, now = new Date()) {
+  if (!supabaseUrl || !serviceKey || !provider) return;
+  try {
+    await fetch(`${supabaseUrl}/rest/v1/${oauthStateTable(provider)}?expires_at=lte.${encodeURIComponent(now.toISOString())}`, {
+      method: "DELETE",
+      headers: serviceHeaders(serviceKey, { Prefer: "return=minimal" }),
+    });
+  } catch { /* Expiry cleanup is independent of the claim. */ }
+}
+
 export async function consumeProviderOAuthState(supabaseUrl, serviceKey, { provider, state }) {
   if (!supabaseUrl || !serviceKey || !provider || !state) return null;
-  // WHOOP has its own state table. Oura and Strava share a provider-scoped table.
   const whoop = provider === PROVIDERS.WHOOP;
-  const table = whoop ? "whoop_oauth_state" : "provider_oauth_state";
+  const table = oauthStateTable(provider);
   const filters = new URLSearchParams({ state: "eq." + state, select: "user_id,expires_at" });
   if (!whoop) filters.set("provider", "eq." + provider);
-  const now = new Date().toISOString();
-  filters.set("expires_at", "gt." + now);
+  const now = new Date();
+  filters.set("expires_at", "gt." + now.toISOString());
   let claimed;
   try {
     // DELETE … RETURNING is the claim. Only the transaction that removed the
@@ -243,12 +262,7 @@ export async function consumeProviderOAuthState(supabaseUrl, serviceKey, { provi
   } catch {
     return null;
   }
-  try {
-    await fetch(`${supabaseUrl}/rest/v1/${table}?expires_at=lte.${encodeURIComponent(now)}`, {
-      method: "DELETE",
-      headers: serviceHeaders(serviceKey, { Prefer: "return=minimal" }),
-    });
-  } catch { /* Expiry cleanup is independent of the claim. */ }
+  await purgeExpiredOAuthStates(supabaseUrl, serviceKey, provider, now);
   return Date.parse(claimed?.expires_at) > Date.now() ? claimed.user_id || null : null;
 }
 
@@ -552,6 +566,7 @@ export default {
   resolveUserIdFromBearer,
   randomState,
   storeProviderOAuthState,
+  purgeExpiredOAuthStates,
   consumeProviderOAuthState,
   getConnectedAccount,
   decryptAccountTokens,

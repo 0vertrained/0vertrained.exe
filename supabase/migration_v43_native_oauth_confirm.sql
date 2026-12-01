@@ -1,0 +1,58 @@
+-- Connections started in the iPhone app finish with the athlete's own session.
+--
+-- The app signs in to Oura, WHOOP or Strava inside a system authentication
+-- session that can't carry the athlete's session or the web binding cookie.
+-- So a state the app starts is marked native (client = 'native'), and its
+-- callback doesn't link. The callback keeps the provider's authorization code
+-- on the state row, encrypted with TOKEN_ENCRYPTION_KEY (AES-256-GCM, like the
+-- stored tokens), for ten minutes, with the SHA-256 hash of a one-time token it
+-- hands to the app. The app then posts the state and the token to
+-- /api/<provider>/confirm with its session, which deletes the row and links
+-- only for the athlete who started the connection
+-- (netlify/functions/_native-oauth.js).
+--
+-- Apply before deploying the functions that use it. Until then, web
+-- connections work as before and connections started in the app can't start.
+begin;
+
+alter table public.provider_oauth_state
+  add column if not exists client text not null default 'web',
+  add column if not exists code_ciphertext text,
+  add column if not exists granted_scope text,
+  add column if not exists confirm_hash text;
+
+alter table public.provider_oauth_state
+  drop constraint if exists provider_oauth_state_client_check,
+  add constraint provider_oauth_state_client_check
+    check (client in ('web', 'native')),
+  -- Only a native state holds a code, and never without its token's hash.
+  drop constraint if exists provider_oauth_state_held_code_check,
+  add constraint provider_oauth_state_held_code_check
+    check ((code_ciphertext is null and confirm_hash is null)
+        or (client = 'native' and code_ciphertext is not null and confirm_hash is not null));
+
+alter table public.whoop_oauth_state
+  add column if not exists client text not null default 'web',
+  add column if not exists code_ciphertext text,
+  add column if not exists granted_scope text,
+  add column if not exists confirm_hash text;
+
+alter table public.whoop_oauth_state
+  drop constraint if exists whoop_oauth_state_client_check,
+  add constraint whoop_oauth_state_client_check
+    check (client in ('web', 'native')),
+  drop constraint if exists whoop_oauth_state_held_code_check,
+  add constraint whoop_oauth_state_held_code_check
+    check ((code_ciphertext is null and confirm_hash is null)
+        or (client = 'native' and code_ciphertext is not null and confirm_hash is not null));
+
+-- Both tables stay server-only: RLS on, no policies, service role only.
+alter table public.provider_oauth_state enable row level security;
+revoke all on public.provider_oauth_state from anon, authenticated;
+grant all on public.provider_oauth_state to service_role;
+
+alter table public.whoop_oauth_state enable row level security;
+revoke all on public.whoop_oauth_state from anon, authenticated;
+grant all on public.whoop_oauth_state to service_role;
+
+commit;

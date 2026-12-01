@@ -33,6 +33,17 @@ describe("reading the return", () => {
     expect(readOAuthReturn(loc("/?strava_error=token_store_failed#/settings")).notice.text).toMatch(/^Strava didn't connect: the connection couldn't be saved/);
   });
 
+  it("puts the browser binding and the iPhone app's confirm codes into words", () => {
+    expect(readOAuthReturn(loc("/?whoop_error=state_token_mismatch#/settings")).notice.text)
+      .toBe("Whoop didn't connect: it was started in another browser or account. You can try again below.");
+    expect(readOAuthReturn(loc("/settings?oura_error=state_expired")).notice.text)
+      .toBe("Oura didn't connect: the sign-in expired. You can try again below.");
+    expect(readOAuthReturn(loc("/?strava_error=not_authenticated#/settings")).notice.text)
+      .toBe("Strava didn't connect: you were signed out. You can try again below.");
+    expect(readOAuthReturn(loc("/?whoop_error=connection_failed#/settings")).notice.text)
+      .toBe("Whoop didn't connect: the connection couldn't be finished. You can try again below.");
+  });
+
   it("reads Strava's pass-through exchange errors as a sign-in that didn't complete", () => {
     // strava-auth.js forwards the provider's own message or strava_token_<status>.
     for (const raw of ["Bad Request", "strava_token_401", "invalid_grant", "Unauthorized"]) {
@@ -78,7 +89,12 @@ describe("in step with the callbacks", () => {
     ["whoop-auth.js", "/?whoop_error="],
     ["strava-auth.js", "/?strava=connected#/settings"],
     ["strava-auth.js", "/?strava_error="],
-  ])("%s redirects to %s…", (file, marker) => {
+    ["strava-auth.js", "strava_error=state_token_mismatch"],
+    ["_native-oauth.js", '"state_token_mismatch"'],
+    ["_native-oauth.js", '"state_expired"'],
+    ["_native-oauth.js", '"not_authenticated"'],
+    ["_native-oauth.js", '"connection_failed"'],
+  ])("%s sends %s…", (file, marker) => {
     expect(fn(file)).toContain(marker);
   });
 });

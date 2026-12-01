@@ -1,0 +1,270 @@
+// Connections started in the iPhone app finish with the athlete's own session
+// (_native-oauth.js). /api/ios-provider opens only an open native state and
+// sets no binding cookie, the callback keeps the code instead of linking, and
+// the app confirms with its session and the one-time token the callback gave it.
+import { createHash } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import whoop from "../functions/whoop-auth.js";
+import oura from "../functions/oura-auth.js";
+import strava from "../functions/strava-auth.js";
+import iosProvider from "../functions/ios-provider.js";
+import { finishNativeProvider } from "../functions/_ios-provider.js";
+import { decryptSecret } from "../functions/_provider-standard.js";
+import { oauthBackend } from "./oauth-backend.js";
+
+const origin = "https://0vertrained.netlify.app";
+const APP_RETURN = "ovt-provider://completed?";
+const handlers = { whoop, oura, strava };
+const sha256 = value => createHash("sha256").update(value).digest("hex");
+
+let backend;
+beforeEach(() => {
+  vi.stubEnv("SUPABASE_URL", "https://db.example.test");
+  vi.stubEnv("SUPABASE_ANON_KEY", "anon");
+  vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service");
+  vi.stubEnv("TOKEN_ENCRYPTION_KEY", "native-test-encryption-key");
+  for (const [name, value] of Object.entries({
+    WHOOP_CLIENT_ID: "w", WHOOP_CLIENT_SECRET: "ws", WHOOP_REDIRECT_URI: origin + "/api/whoop/callback",
+    OURA_CLIENT_ID: "o", OURA_CLIENT_SECRET: "os", OURA_REDIRECT_URI: origin + "/api/oura/callback",
+    STRAVA_CLIENT_ID: "s", STRAVA_CLIENT_SECRET: "ss", STRAVA_REDIRECT_URI: origin + "/api/strava/callback",
+  })) vi.stubEnv(name, value);
+  backend = oauthBackend({ sessions: { "athlete-token": "athlete-1", "attacker-token": "attacker-1", "victim-token": "victim-1" } });
+  vi.stubGlobal("fetch", backend.fetch);
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+async function start(provider, token = "athlete-token", { native = true } = {}) {
+  const response = await handlers[provider](new Request(`${origin}/api/${provider}/auth${native ? "?client=native" : ""}`, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+  }));
+  const { url } = await response.json();
+  return { authorize: url, state: new URL(url).searchParams.get("state"), cookies: response.headers.getSetCookie() };
+}
+
+const openSession = (provider, authorize) => iosProvider(new Request(
+  `${origin}/api/ios-provider?provider=${provider}&authorize=${encodeURIComponent(authorize)}`,
+));
+
+// The cookies a response left, as the browser sends them back.
+const jar = response => response.headers.getSetCookie().map(cookie => cookie.split(";")[0]).filter(cookie => !cookie.endsWith("=")).join("; ");
+
+const callback = (provider, state, { code = "provider-code", cookie = "", query = "" } = {}) => handlers[provider](new Request(
+  `${origin}/api/${provider}/callback?code=${code}&state=${encodeURIComponent(state)}${query}`,
+  { headers: { cookie } },
+));
+
+const confirm = (provider, token, body, method = "POST") => handlers[provider](new Request(`${origin}/api/${provider}/confirm`, {
+  method,
+  headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json" },
+  ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
+}));
+
+function appResult(response) {
+  const location = response.headers.get("location") || "";
+  expect(location.startsWith(APP_RETURN)).toBe(true);
+  return new URLSearchParams(location.slice(APP_RETURN.length));
+}
+
+// Start in the app, open the session, sign in at the provider and come back.
+async function signIn(provider, token = "athlete-token") {
+  const { authorize, state } = await start(provider, token);
+  const opened = await openSession(provider, authorize);
+  const landing = await callback(provider, state, { cookie: jar(opened), query: provider === "strava" ? "&scope=read,activity:read_all" : "" });
+  return { state, landing, returned: appResult(landing) };
+}
+
+describe.each(["whoop", "oura", "strava"])("%s connection started in the iPhone app", provider => {
+  it("marks the state native and leaves no binding cookie", async () => {
+    const native = await start(provider);
+    expect(backend.row(native.state)).toMatchObject({ user_id: "athlete-1", client: "native", code_ciphertext: null });
+    expect(native.cookies).toEqual([]);
+    const web = await start(provider, "athlete-token", { native: false });
+    expect(backend.row(web.state)).toMatchObject({ client: "web" });
+    expect(web.cookies).toEqual([expect.stringMatching(new RegExp(`^ot_oauth_${provider}=`))]);
+  });
+
+  it("opens the session for an open native state without the binding cookie", async () => {
+    const { authorize, state } = await start(provider);
+    const opened = await openSession(provider, authorize);
+    expect(opened.status).toBe(302);
+    expect(opened.headers.get("location")).toBe(authorize);
+    expect(opened.headers.getSetCookie()).toEqual([`ot_auth_${provider}=${state}; Path=/api/${provider}/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax`]);
+  });
+
+  it("refuses to open a web, unknown, expired or already returned state, and sets no cookie", async () => {
+    const web = await start(provider, "athlete-token", { native: false });
+    const unknown = web.authorize.replace(web.state, provider === "whoop" ? "zzzz9999" : "an-unknown-state-value");
+    const expired = await start(provider);
+    backend.row(expired.state).expires_at = new Date(Date.now() - 1000).toISOString();
+    const returned = await signIn(provider);
+    const returnedAuthorize = (await start(provider)).authorize.replace(/state=[^&]+/, "state=" + encodeURIComponent(returned.state));
+    for (const authorize of [web.authorize, unknown, expired.authorize, returnedAuthorize]) {
+      const response = await openSession(provider, authorize);
+      expect(response.status).toBe(400);
+      expect(response.headers.getSetCookie()).toEqual([]);
+    }
+  });
+
+  it("keeps the code at the callback and returns to the app to confirm, without the code", async () => {
+    const before = Date.now();
+    const { state, landing, returned } = await signIn(provider);
+    expect([...returned.keys()]).toEqual(["status", "provider", "state", "confirm"]);
+    expect(returned.get("status")).toBe("confirm");
+    expect(returned.get("provider")).toBe(provider);
+    expect(returned.get("state")).toBe(state);
+    expect(returned.get("confirm")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(landing.headers.get("location")).not.toContain("provider-code");
+    const row = backend.row(state);
+    expect(row.code_ciphertext).not.toContain("provider-code");
+    expect(decryptSecret(row.code_ciphertext)).toBe("provider-code");
+    expect(row.confirm_hash).toBe(sha256(returned.get("confirm")));
+    expect(row.granted_scope).toBe(provider === "strava" ? "read,activity:read_all" : null);
+    expect(Date.parse(row.expires_at) - before).toBeGreaterThanOrEqual(10 * 60 * 1000 - 1000);
+    expect(Date.parse(row.expires_at) - Date.now()).toBeLessThanOrEqual(10 * 60 * 1000);
+    // Nothing is linked yet, and the session's cookies are cleared.
+    expect(backend.exchanges).toEqual([]);
+    expect(backend.linked).toEqual([]);
+    expect(landing.headers.getSetCookie()).toEqual(expect.arrayContaining([
+      expect.stringMatching(new RegExp(`^ot_auth_${provider}=; .*Max-Age=0`)),
+      expect.stringMatching(new RegExp(`^ot_oauth_${provider}=; .*Max-Age=0`)),
+    ]));
+  });
+
+  it("keeps the code even when the session lost its cookie, and only once", async () => {
+    const { state } = await start(provider);
+    const first = appResult(await callback(provider, state));
+    expect(first.get("status")).toBe("confirm");
+    const held = { ...backend.row(state) };
+    const replay = await callback(provider, state, { code: "another-code" });
+    expect(replay.headers.get("location")).toContain(`${provider}_error=state_token_mismatch`);
+    expect(backend.row(state)).toEqual(held);
+  });
+
+  it("links for the athlete who started it, once", async () => {
+    const { state, returned } = await signIn(provider);
+    const response = await confirm(provider, "athlete-token", { state, confirm: returned.get("confirm") });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ connected: true });
+    expect(backend.exchanges).toEqual([expect.objectContaining({ provider, code: "provider-code" })]);
+    if (provider !== "strava") expect(backend.exchanges[0].redirectUri).toBe(`${origin}/api/${provider}/callback`);
+    expect(backend.linked).toEqual([expect.objectContaining({ user_id: "athlete-1", provider })]);
+    if (provider === "strava") expect(backend.linked[0].scopes_granted).toEqual(["read", "activity:read_all"]);
+    expect(backend.row(state)).toBeNull();
+
+    const again = await confirm(provider, "athlete-token", { state, confirm: returned.get("confirm") });
+    expect(again.status).toBe(400);
+    expect(await again.json()).toEqual({ error: "state_expired" });
+    expect(backend.exchanges).toHaveLength(1);
+    expect(backend.linked).toHaveLength(1);
+  });
+
+  it("refuses another athlete with the right token and deletes the code", async () => {
+    const { state, returned } = await signIn(provider);
+    const response = await confirm(provider, "victim-token", { state, confirm: returned.get("confirm") });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "state_token_mismatch" });
+    expect(backend.row(state)).toBeNull();
+    expect((await confirm(provider, "athlete-token", { state, confirm: returned.get("confirm") })).status).toBe(400);
+    expect(backend.exchanges).toEqual([]);
+    expect(backend.linked).toEqual([]);
+  });
+
+  it("needs the token the callback gave, and a session", async () => {
+    const { state, returned } = await signIn(provider);
+    for (const body of [{ state }, { state, confirm: "A".repeat(43) }, { state: "wrong-state-value", confirm: returned.get("confirm") }]) {
+      const response = await confirm(provider, "athlete-token", body);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "state_expired" });
+    }
+    const signedOut = await confirm(provider, null, { state, confirm: returned.get("confirm") });
+    expect(signedOut.status).toBe(401);
+    expect(await signedOut.json()).toEqual({ error: "not_authenticated" });
+    expect((await confirm(provider, "athlete-token", null, "GET")).status).toBe(405);
+    expect(backend.linked).toEqual([]);
+    // The code is still waiting for the right request.
+    expect((await confirm(provider, "athlete-token", { state, confirm: returned.get("confirm") })).status).toBe(200);
+  });
+
+  it("expires ten minutes after the callback", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { state, returned } = await signIn(provider);
+    vi.setSystemTime(Date.now() + 10 * 60 * 1000 + 1000);
+    const response = await confirm(provider, "athlete-token", { state, confirm: returned.get("confirm") });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "state_expired" });
+    // The expired row is cleared away.
+    expect(backend.row(state)).toBeNull();
+    expect(backend.exchanges).toEqual([]);
+    expect(backend.linked).toEqual([]);
+  });
+
+  it("ends the attempt when the server can't encrypt the code", async () => {
+    const { authorize, state } = await start(provider);
+    const opened = await openSession(provider, authorize);
+    vi.stubEnv("TOKEN_ENCRYPTION_KEY", "");
+    const returned = appResult(await callback(provider, state, { cookie: jar(opened) }));
+    expect(Object.fromEntries(returned)).toEqual({ [provider + "_error"]: "token_storage_unconfigured" });
+    expect(backend.row(state)).toBeNull();
+    expect(backend.linked).toEqual([]);
+  });
+});
+
+it("opens each provider's session only for that provider's state", async () => {
+  const { state } = await start("oura");
+  const asStrava = `https://www.strava.com/oauth/authorize?state=${state}&redirect_uri=${encodeURIComponent(origin + "/api/strava/callback")}`;
+  expect((await openSession("strava", asStrava)).status).toBe(400);
+});
+
+describe.each(["whoop", "oura", "strava"])("someone else's %s connection", provider => {
+  it("can't link the athlete who finishes it, or the person who started it", async () => {
+    // The attacker starts a connection in the app and sends its session link
+    // to the victim, whose browser opens it and signs in to the provider.
+    const attacker = await start(provider, "attacker-token");
+    const opened = await openSession(provider, attacker.authorize);
+    expect(opened.headers.getSetCookie().some(cookie => cookie.startsWith("ot_oauth_"))).toBe(false);
+    const landing = await callback(provider, attacker.state, { code: "victims-code", cookie: jar(opened) });
+    // The token goes back to the victim's browser only. Without it the attacker can't confirm.
+    const returned = appResult(landing);
+    for (const body of [{ state: attacker.state }, { state: attacker.state, confirm: "A".repeat(43) }]) {
+      expect((await confirm(provider, "attacker-token", body)).status).toBe(400);
+    }
+    // The victim's app, finding the return, confirms with the victim's session: refused, and the code is gone.
+    const victim = await confirm(provider, "victim-token", { state: attacker.state, confirm: returned.get("confirm") });
+    expect(victim.status).toBe(403);
+    expect(await victim.json()).toEqual({ error: "state_token_mismatch" });
+    expect(backend.row(attacker.state)).toBeNull();
+    expect((await confirm(provider, "attacker-token", { state: attacker.state, confirm: returned.get("confirm") })).status).toBe(400);
+    expect(backend.exchanges).toEqual([]);
+    expect(backend.linked).toEqual([]);
+  });
+
+  it("started on the web can't be opened in the app's session or kept at the callback", async () => {
+    const attacker = await start(provider, "attacker-token", { native: false });
+    expect((await openSession(provider, attacker.authorize)).status).toBe(400);
+    const landing = await callback(provider, attacker.state, { code: "victims-code" });
+    expect(landing.headers.get("location")).toContain(`${provider}_error=state_token_mismatch`);
+    expect(backend.row(attacker.state)).toMatchObject({ client: "web", code_ciphertext: null });
+    expect(backend.exchanges).toEqual([]);
+    expect(backend.linked).toEqual([]);
+  });
+});
+
+describe("returning to the app", () => {
+  const state = "abcd1234";
+  const request = cookie => new Request(origin + "/api/whoop/callback?code=c&state=" + state, { headers: { cookie } });
+
+  it("clears both cookies when a result returns to the app", () => {
+    const result = finishNativeProvider(request("ot_auth_whoop=" + state), new Response(null, { status: 302, headers: { location: "/?whoop=connected#/settings" } }), "whoop");
+    expect(result.headers.get("location")).toBe(APP_RETURN + "whoop=connected");
+    const cookies = result.headers.getSetCookie();
+    expect(cookies).toContain("ot_oauth_whoop=; Path=/api/whoop/callback; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
+    expect(cookies.some(cookie => cookie.startsWith("ot_auth_whoop=;"))).toBe(true);
+  });
+
+  it("passes a kept code's return through unchanged, with or without the session cookie", () => {
+    const held = new Response(null, { status: 302, headers: { location: APP_RETURN + "status=confirm&provider=whoop&state=" + state + "&confirm=t" } });
+    for (const cookie of ["", "ot_auth_whoop=" + state]) {
+      expect(finishNativeProvider(request(cookie), held, "whoop").headers.get("location")).toBe(held.headers.get("location"));
+    }
+  });
+});

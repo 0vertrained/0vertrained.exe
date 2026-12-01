@@ -9,9 +9,10 @@
 // callback path, and the callback refuses to link without a matching one.
 //
 // The cookie must be set in the same cookie jar that later reaches the
-// callback: the start response on the web (a same-origin fetch, then a
-// navigation), and the /api/ios-provider redirect inside the iPhone app's
-// system authentication session.
+// callback, so only the authenticated web start response sets it (a
+// same-origin fetch, then a navigation). The iPhone app's system
+// authentication session can't be authenticated: connections it starts are
+// confirmed by the app with the athlete's session instead (_native-oauth.js).
 import crypto from "node:crypto";
 
 const MAX_AGE_SECONDS = 600; // the state rows' 10-minute lifetime

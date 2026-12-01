@@ -1,4 +1,5 @@
 import { finishNativeProvider } from "./_ios-provider.js";
+import { claimNativeGrant, confirmResponse, holdNativeGrant, wantsNativeClient } from "./_native-oauth.js";
 import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 import {
@@ -207,7 +208,8 @@ async function handleAuth(req) {
   const userId = await resolveUserIdFromBearer(req);
   if (!userId) return json({ error: "Not authenticated" }, 401);
   const state = randomState(32);
-  const stored = await storeProviderOAuthState(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state, userId });
+  const native = wantsNativeClient(req);
+  const stored = await storeProviderOAuthState(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state, userId, native });
   if (!stored) return json({ error: "Could not start Strava connection" }, 502);
   const url = new URL(STRAVA_AUTH_URL);
   url.searchParams.set("client_id", process.env.STRAVA_CLIENT_ID);
@@ -218,7 +220,8 @@ async function handleAuth(req) {
   url.searchParams.set("approval_prompt", "force");
   url.searchParams.set("state", state);
   const response = (req.headers.get("accept") || "").includes("application/json") ? json({ url: url.toString() }) : redirect(url.toString());
-  return withCookie(response, oauthBindingCookie(PROVIDERS.STRAVA, state));
+  // The app confirms a native connection itself, so only the web gets the binding cookie.
+  return native ? response : withCookie(response, oauthBindingCookie(PROVIDERS.STRAVA, state));
 }
 
 async function handleCallback(req) {
@@ -230,16 +233,34 @@ async function handleCallback(req) {
   const error = url.searchParams.get("error");
   if (error) return redirect(`/?strava_error=${encodeURIComponent(error)}#/settings`);
   if (!code || !state) return json({ error: "Missing code or state" }, 400);
-  // A state started in another browser (or by someone else) never links.
-  if (!oauthBindingMatches(req, PROVIDERS.STRAVA, state)) return redirect(`/?strava_error=state_token_mismatch#/settings`);
+  if (!oauthBindingMatches(req, PROVIDERS.STRAVA, state)) {
+    // A connection the iPhone app started waits for the app to confirm it.
+    // A state started in another browser (or by someone else) never links.
+    return await holdNativeGrant(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state, code, scope: acceptedScope })
+      || redirect(`/?strava_error=state_token_mismatch#/settings`);
+  }
   const userId = await consumeProviderOAuthState(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state });
   if (!userId) return json({ error: "Invalid or expired state" }, 400);
 
+  const result = await connectStrava(userId, code, acceptedScope);
+  return redirect(result.ok ? `/?strava=connected#/settings` : `/?strava_error=${encodeURIComponent(result.error)}#/settings`);
+}
+
+async function handleConfirm(req) {
+  if (!envReady()) return json({ error: "Server not configured" }, 500);
+  const grant = await claimNativeGrant(req, PROVIDERS.STRAVA);
+  return grant.response || confirmResponse(await connectStrava(grant.userId, grant.code, grant.scope || ""));
+}
+
+// The last step of every connection, from the web callback or the app's
+// confirm: exchanges the code and saves the connection for userId. Resolves
+// { ok: true } or { error } with a code src/oauthReturn.js reads.
+async function connectStrava(userId, code, acceptedScope) {
   let tokenData;
   try {
     tokenData = await exchangeToken({ client_id: process.env.STRAVA_CLIENT_ID, client_secret: process.env.STRAVA_CLIENT_SECRET, code, grant_type: "authorization_code" });
   } catch (e) {
-    return redirect(`/?strava_error=${encodeURIComponent(e.message || "token_exchange_failed")}#/settings`);
+    return { error: e.message || "token_exchange_failed" };
   }
   const scopes = parseScopes(tokenData.scope || acceptedScope);
   const expiresAt = tokenData.expires_at ? new Date(tokenData.expires_at * 1000).toISOString() : null;
@@ -254,10 +275,10 @@ async function handleCallback(req) {
     scopes,
   });
   if (!record || !(await upsertConnectedAccount(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, record)).ok) {
-    return redirect(`/?strava_error=token_store_failed#/settings`);
+    return { error: "token_store_failed" };
   }
   await logSyncEvent(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { userId, source: PROVIDERS.STRAVA, eventType: "oauth_connected", status: "success", message: "Strava connected." });
-  return redirect(`/?strava=connected#/settings`);
+  return { ok: true };
 }
 
 async function handleStatus(req) {
@@ -549,6 +570,7 @@ export default async (req) => {
   if (path.endsWith("/api/strava/callback")) {
     return finishNativeProvider(req, withCookie(await handleCallback(req), clearOAuthBindingCookie(PROVIDERS.STRAVA)), "strava");
   }
+  if (path.endsWith("/api/strava/confirm")) return await handleConfirm(req);
   if (path.endsWith("/api/strava/status")) return await handleStatus(req);
   if (path.endsWith("/api/strava/sync")) return await handleSync(req);
   if (path.endsWith("/api/strava/counts")) return await handleCounts(req);

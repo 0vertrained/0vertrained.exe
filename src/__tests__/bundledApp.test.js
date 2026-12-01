@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+
+vi.mock("../supabaseClient", () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: { access_token: "athlete-jwt", user: { id: "athlete-1" } } } }) } },
+}));
+
 import { appApiFetch } from "../appApi.js";
 import { openProvider } from "../integrations/openProvider.js";
 import { finishNativeProvider, startNativeProvider } from "../../netlify/functions/_ios-provider.js";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 function installBundle(reply) {
   const request = vi.fn(async () => reply);
@@ -46,10 +51,25 @@ describe("public iPhone delivery", () => {
     await appApiFetch("/api/log-event");
     expect(fetch).toHaveBeenCalledWith("/api/log-event", {});
   });
-  it("brings an authenticated provider return back to the local app", async () => {
-    const { assign } = installBundle();
-    window.Capacitor.Plugins.OTDevice = { authorizeProvider: vi.fn().mockResolvedValue({ search: "oura_connected=true" }) };
+  it("starts, signs in and confirms a provider connection from the local app", async () => {
+    const { request, assign } = installBundle();
+    const authorize = "https://cloud.ouraring.com/oauth/authorize?state=native-oura-state";
+    request.mockImplementation(async ({ url }) => url.endsWith("/api/oura/auth?client=native")
+      ? { status: 200, headers: {}, data: { url: authorize } }
+      : { status: 200, headers: {}, data: { connected: true } });
+    const authorizeProvider = vi.fn().mockResolvedValue({ search: "status=confirm&provider=oura&state=native-oura-state&confirm=" + "C".repeat(43) });
+    window.Capacitor.Plugins.OTDevice = { authorizeProvider };
     await openProvider("https://cloud.ouraring.com/oauth/authorize", "oura");
+    expect(request).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      url: "https://0vertrained.netlify.app/api/oura/auth?client=native", method: "GET",
+      headers: expect.objectContaining({ authorization: "Bearer athlete-jwt" }),
+    }));
+    expect(authorizeProvider).toHaveBeenCalledWith({ url: authorize, provider: "oura" });
+    expect(request).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      url: "https://0vertrained.netlify.app/api/oura/confirm", method: "POST",
+      headers: expect.objectContaining({ authorization: "Bearer athlete-jwt" }),
+      data: { state: "native-oura-state", confirm: "C".repeat(43) },
+    }));
     expect(assign).toHaveBeenCalledWith("/?oura_connected=true#/settings");
   });
 });
@@ -60,12 +80,23 @@ describe("system-browser provider returns", () => {
   const state = "abcd1234";
   const authorize = "https://api.prod.whoop.com/oauth/oauth2/auth?state=" + state + "&redirect_uri=" + encodeURIComponent(callback);
   const request = url => new Request(host + "/api/ios-provider?provider=whoop&authorize=" + encodeURIComponent(url));
-  it("limits the handoff to the exact provider and first-party callback", () => {
-    const result = startNativeProvider(request(authorize));
+  it("limits the handoff to the exact provider and first-party callback of an open native state", async () => {
+    vi.stubEnv("SUPABASE_URL", "https://db.example.test");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service");
+    // The state table holds this one open native WHOOP state.
+    const lookup = vi.fn(async url => {
+      const query = new URL(url).searchParams;
+      const open = query.get("state") === "eq." + state && query.get("client") === "eq.native" && query.get("code_ciphertext") === "is.null";
+      return Response.json(open ? [{ state }] : []);
+    });
+    vi.stubGlobal("fetch", lookup);
+    const result = await startNativeProvider(request(authorize));
     expect(result.headers.get("location")).toBe(authorize);
-    expect(result.headers.get("set-cookie")).toContain("ot_auth_whoop=abcd1234; Path=/api/whoop/callback");
-    expect(startNativeProvider(request(authorize.replace("api.prod.whoop.com", "example.com"))).status).toBe(400);
-    expect(startNativeProvider(request(authorize.replace("0vertrained.netlify.app", "elsewhere.com"))).status).toBe(400);
+    expect(result.headers.getSetCookie()).toEqual(["ot_auth_whoop=abcd1234; Path=/api/whoop/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax"]);
+    expect(lookup.mock.calls[0][0]).toContain("/rest/v1/whoop_oauth_state?");
+    expect((await startNativeProvider(request(authorize.replace("api.prod.whoop.com", "example.com")))).status).toBe(400);
+    expect((await startNativeProvider(request(authorize.replace("0vertrained.netlify.app", "elsewhere.com")))).status).toBe(400);
+    expect((await startNativeProvider(request(authorize.replace(state, "efgh5678")))).status).toBe(400);
   });
   it("only returns a result marker to the native session for a matching cookie and state", () => {
     const callbackRequest = cookie => new Request(callback + "?code=private-code&state=" + state, { headers: { cookie } });

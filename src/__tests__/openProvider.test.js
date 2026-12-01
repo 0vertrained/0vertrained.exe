@@ -1,0 +1,117 @@
+// Opening a provider connection. The web navigates to the provider. The
+// iPhone app, public or personal build, starts a native connection, signs in
+// through OTDevice.authorizeProvider and then confirms the connection with the
+// athlete's own session (netlify/functions/_native-oauth.js), landing on the
+// same Settings return the web uses (src/oauthReturn.js).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const auth = vi.hoisted(() => ({ session: null }));
+vi.mock("../supabaseClient", () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: auth.session } }) } },
+}));
+
+import { openProvider } from "../integrations/openProvider.js";
+
+const authorizeUrl = "https://api.prod.whoop.com/oauth/oauth2/auth?state=native01";
+const webUrl = "https://api.prod.whoop.com/oauth/oauth2/auth?state=web00001";
+const confirmToken = "C".repeat(43);
+
+let location, authorizeProvider, fetch;
+beforeEach(() => {
+  auth.session = { access_token: "athlete-jwt", user: { id: "athlete-1" } };
+  location = { protocol: "https:", href: "https://ios--0vertrained.netlify.app/", assign: vi.fn() };
+  vi.stubGlobal("location", location);
+  authorizeProvider = vi.fn(async () => ({ search: `status=confirm&provider=whoop&state=native01&confirm=${confirmToken}` }));
+  // The personal build: a remote https page inside the native app.
+  vi.stubGlobal("Capacitor", { isNativePlatform: () => true, Plugins: { OTDevice: { authorizeProvider } } });
+  fetch = vi.fn(async path => path.startsWith("/api/whoop/auth")
+    ? Response.json({ url: authorizeUrl })
+    : Response.json({ connected: true }));
+  vi.stubGlobal("fetch", fetch);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const confirmCall = () => fetch.mock.calls.find(([path]) => path === "/api/whoop/confirm");
+
+describe("in the iPhone app", () => {
+  it("starts a native connection, signs in and confirms it with the athlete's session", async () => {
+    await openProvider(webUrl, "whoop");
+    expect(fetch.mock.calls[0][0]).toBe("/api/whoop/auth?client=native");
+    expect(fetch.mock.calls[0][1].headers).toMatchObject({ accept: "application/json", authorization: "Bearer athlete-jwt" });
+    expect(authorizeProvider).toHaveBeenCalledWith({ url: authorizeUrl, provider: "whoop" });
+    const [, init] = confirmCall();
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ authorization: "Bearer athlete-jwt", "content-type": "application/json" });
+    expect(JSON.parse(init.body)).toEqual({ state: "native01", confirm: confirmToken });
+    expect(location.assign).toHaveBeenCalledWith("/?whoop=connected#/settings");
+    expect(location.href).toBe("https://ios--0vertrained.netlify.app/");
+  });
+
+  it("reports a refused confirmation through the usual return", async () => {
+    fetch.mockImplementation(async path => path.startsWith("/api/whoop/auth")
+      ? Response.json({ url: authorizeUrl })
+      : Response.json({ error: "state_token_mismatch" }, { status: 403 }));
+    await openProvider(webUrl, "whoop");
+    expect(location.assign).toHaveBeenCalledWith("/?whoop_error=state_token_mismatch#/settings");
+  });
+
+  it.each([
+    ["the confirm request fails", () => { throw new TypeError("offline"); }],
+    ["the server answers with something other than a result code", () => Response.json({ error: "Bad Request" }, { status: 502 })],
+    ["the server answers without a body", () => new Response(null, { status: 500 })],
+  ])("says the connection didn't finish when %s", async (_case, answer) => {
+    fetch.mockImplementation(async path => path.startsWith("/api/whoop/auth") ? Response.json({ url: authorizeUrl }) : answer());
+    await openProvider(webUrl, "whoop");
+    expect(location.assign).toHaveBeenCalledWith("/?whoop_error=connection_failed#/settings");
+  });
+
+  it("doesn't confirm a return meant for another provider", async () => {
+    authorizeProvider.mockResolvedValue({ search: `status=confirm&provider=oura&state=native01&confirm=${confirmToken}` });
+    await openProvider(webUrl, "whoop");
+    expect(confirmCall()).toBeUndefined();
+    expect(location.assign).toHaveBeenCalledWith("/?whoop_error=connection_failed#/settings");
+  });
+
+  it("passes a result the callback already gave straight through", async () => {
+    authorizeProvider.mockResolvedValue({ search: "whoop_error=access_denied" });
+    await openProvider(webUrl, "whoop");
+    expect(confirmCall()).toBeUndefined();
+    expect(location.assign).toHaveBeenCalledWith("/?whoop_error=access_denied#/settings");
+  });
+
+  it("stops before the sign-in when the native start fails, and when the session closes", async () => {
+    fetch.mockResolvedValueOnce(Response.json({ error: "Could not start" }, { status: 502 }));
+    await expect(openProvider(webUrl, "whoop")).rejects.toThrow();
+    expect(authorizeProvider).not.toHaveBeenCalled();
+    authorizeProvider.mockRejectedValueOnce(new Error("Provider authorization closed."));
+    await expect(openProvider(webUrl, "whoop")).rejects.toThrow("closed");
+    expect(confirmCall()).toBeUndefined();
+    expect(location.assign).not.toHaveBeenCalled();
+  });
+
+  it("needs a signed-in athlete", async () => {
+    auth.session = null;
+    await expect(openProvider(webUrl, "whoop")).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("uses Oura's own return marker", async () => {
+    fetch.mockImplementation(async path => path.startsWith("/api/oura/auth")
+      ? Response.json({ url: "https://cloud.ouraring.com/oauth/authorize?state=native-oura-state" })
+      : Response.json({ connected: true }));
+    authorizeProvider.mockResolvedValue({ search: `status=confirm&provider=oura&state=native-oura-state&confirm=${confirmToken}` });
+    await openProvider("https://cloud.ouraring.com/oauth/authorize", "oura");
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/oura/auth?client=native", "/api/oura/confirm"]);
+    expect(location.assign).toHaveBeenCalledWith("/?oura_connected=true#/settings");
+  });
+});
+
+describe("on the web", () => {
+  it("goes to the provider in the same tab", async () => {
+    vi.stubGlobal("Capacitor", undefined);
+    await openProvider(webUrl, "whoop");
+    expect(location.href).toBe(webUrl);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(authorizeProvider).not.toHaveBeenCalled();
+  });
+});

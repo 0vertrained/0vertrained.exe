@@ -1,4 +1,5 @@
 import { finishNativeProvider } from "./_ios-provider.js";
+import { claimNativeGrant, confirmResponse, holdNativeGrant, wantsNativeClient } from "./_native-oauth.js";
 import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/oura-auth.js
@@ -9,7 +10,11 @@ import { shapeBedtime, shapeMornings, shapeResilience, shapeStress, shapeTags } 
 //
 // Endpoints:
 // • GET /api/oura/auth — initiates OAuth flow, redirects to Oura authorize URL
-// • GET /api/oura/callback — handles OAuth callback, exchanges code for tokens
+// • GET /api/oura/callback — handles OAuth callback, exchanges code for tokens.
+//   A connection the iPhone app started (?client=native at /auth) isn't
+//   linked here: its code waits for /confirm.
+// • POST /api/oura/confirm — the app confirms its connection with the
+//   athlete's session (_native-oauth.js)
 // • GET /api/oura/status — returns safe token/sync status without exposing tokens
 // • POST /api/oura/disconnect — revokes access at Oura (best effort), then
 //   deletes the caller's Oura tokens and cached data
@@ -243,11 +248,13 @@ async function handleAuth(req) {
   // is deleted the moment it's consumed in the callback, so a state can be used
   // at most once.
   const state = randomState(32);
+  const native = wantsNativeClient(req);
   const stored = await storeProviderOAuthState(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     provider: PROVIDERS.OURA,
     state,
     userId,
     ttlMs: STATE_TTL_MS,
+    native,
   });
   if (!stored) return json({ error: "Could not start Oura connection. Try again." }, 502);
 
@@ -259,8 +266,9 @@ async function handleAuth(req) {
   authorizeUrl.searchParams.set("scope", OURA_SCOPES.join(" "));
 
   const wantsJson = (req.headers.get("accept") || "").includes("application/json");
-  return withCookie(wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString()),
-    oauthBindingCookie(PROVIDERS.OURA, state));
+  const response = wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString());
+  // The app confirms a native connection itself, so only the web gets the binding cookie.
+  return native ? response : withCookie(response, oauthBindingCookie(PROVIDERS.OURA, state));
 }
 
 async function handleStatus(req) {
@@ -712,8 +720,12 @@ async function handleCallback(req) {
 
   if (error) return redirect(`/settings?oura_error=${encodeURIComponent(error)}`);
   if (!code || !state) return json({ error: "Missing code or state" }, 400);
-  // A state started in another browser (or by someone else) never links.
-  if (!oauthBindingMatches(req, PROVIDERS.OURA, state)) return redirect(`/settings?oura_error=state_token_mismatch`);
+  if (!oauthBindingMatches(req, PROVIDERS.OURA, state)) {
+    // A connection the iPhone app started waits for the app to confirm it.
+    // A state started in another browser (or by someone else) never links.
+    return await holdNativeGrant(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.OURA, state, code })
+      || redirect(`/settings?oura_error=state_token_mismatch`);
+  }
 
   // Consume the single-use state row. Returns the userId and deletes
   // the row atomically, so a replayed callback (same state twice) fails.
@@ -722,6 +734,29 @@ async function handleCallback(req) {
     state,
   });
   if (!userId) return json({ error: "Invalid or expired state" }, 400);
+
+  const result = await connectOura(userId, code, redirectUri);
+  return redirect(result.ok ? `/settings?oura_connected=true` : `/settings?oura_error=${result.error}`);
+}
+
+async function handleConfirm(req) {
+  if (!process.env.OURA_CLIENT_ID || !process.env.OURA_CLIENT_SECRET || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return json({ error: "Server not configured" }, 500);
+  }
+  const grant = await claimNativeGrant(req, PROVIDERS.OURA);
+  // The confirm request comes to the same deployment as the callback, so this
+  // is the redirect_uri the authorize step used.
+  return grant.response || confirmResponse(await connectOura(grant.userId, grant.code, resolveOuraRedirectUri(req)));
+}
+
+// The last step of every connection, from the web callback or the app's
+// confirm: exchanges the code and saves the tokens for userId, then syncs.
+// Resolves { ok: true } or { error } with a code src/oauthReturn.js reads.
+async function connectOura(userId, code, redirectUri) {
+  const OURA_CLIENT_ID = process.env.OURA_CLIENT_ID;
+  const OURA_CLIENT_SECRET = process.env.OURA_CLIENT_SECRET;
+  const SUPABASE_URL = process.env.SUPABASE_URL;
+  const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   let tokenData;
   try {
@@ -740,20 +775,18 @@ async function handleCallback(req) {
     });
     if (!r.ok) {
       console.error("Oura token exchange failed:", r.status);
-      return redirect(`/settings?oura_error=token_exchange_failed_${r.status}`);
+      return { error: `token_exchange_failed_${r.status}` };
     }
     tokenData = await r.json();
   } catch (e) {
     console.error("Token exchange error:", e);
-    return redirect(`/settings?oura_error=network_error`);
+    return { error: "network_error" };
   }
 
   const accessToken = tokenData.access_token;
   const refreshToken = tokenData.refresh_token;
   const expiresIn = tokenData.expires_in || 3600;
-  if (!accessToken || !refreshToken) {
-    return redirect(`/settings?oura_error=invalid_token_response`);
-  }
+  if (!accessToken || !refreshToken) return { error: "invalid_token_response" };
 
   const expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
   // Encrypted-only persistence. This is the moment plaintext-at-rest
@@ -771,9 +804,7 @@ async function handleCallback(req) {
   });
   if (!persisted.ok) {
     console.error("Failed to store Oura tokens:", persisted.reason);
-    return redirect(persisted.reason === "encryption_not_configured"
-      ? `/settings?oura_error=token_storage_unconfigured`
-      : `/settings?oura_error=storage_failed`);
+    return { error: persisted.reason === "encryption_not_configured" ? "token_storage_unconfigured" : "storage_failed" };
   }
 
   // Best-effort immediate sync for the last 14 days so the dashboard is not empty
@@ -862,7 +893,7 @@ async function handleCallback(req) {
     });
   }
 
-  return redirect(`/settings?oura_connected=true`);
+  return { ok: true };
 }
 
 // Oura documents of one kind between two dates, following next_token for a
@@ -1006,6 +1037,8 @@ export default async (req) => {
     return await handleAuth(req);
   } else if (url.pathname.endsWith("/api/oura/callback")) {
     return finishNativeProvider(req, withCookie(await handleCallback(req), clearOAuthBindingCookie(PROVIDERS.OURA)), "oura");
+  } else if (url.pathname.endsWith("/api/oura/confirm")) {
+    return await handleConfirm(req);
   } else if (url.pathname.endsWith("/api/oura/status")) {
     return await handleStatus(req);
   } else if (url.pathname.endsWith("/api/oura/counts")) {

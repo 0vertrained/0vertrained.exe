@@ -8,7 +8,8 @@
 //   Whoop   /?whoop=connected#/settings          /?whoop_error=<code>#/settings
 //   Strava  /?strava=connected#/settings         /?strava_error=<code>#/settings
 // A bare /settings or #/settings (the links older builds rendered) opens
-// Integrations too.
+// Integrations too. The iPhone app confirms its connections itself
+// (src/integrations/openProvider.js) and then opens the same addresses.
 //
 // readOAuthReturn() says where to land and what to say there; App opens
 // Settings → Integrations with that line once the account has loaded, then
@@ -38,6 +39,13 @@ const CONNECTED_COPY = {
 // strava_token_<status>, so anything about tokens, grants or a rejected
 // request reads as a sign-in that couldn't be completed.
 function reasonFor(code) {
+  // A connection links only in the browser that started it, or, from the
+  // iPhone app, only for the account that started it.
+  if (code === "state_token_mismatch") return "it was started in another browser or account";
+  // The iPhone app's confirm step (src/integrations/openProvider.js).
+  if (code === "state_expired") return "the sign-in expired";
+  if (code === "not_authenticated") return "you were signed out";
+  if (code === "connection_failed") return "the connection couldn't be finished";
   if (code === "access_denied") return "access wasn't granted";
   if (code === "network_error") return "the provider couldn't be reached";
   if (code === "server_error" || code === "temporarily_unavailable") return "the provider had a temporary problem";

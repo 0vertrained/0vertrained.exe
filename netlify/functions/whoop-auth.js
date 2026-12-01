@@ -1,4 +1,5 @@
 import { finishNativeProvider } from "./_ios-provider.js";
+import { claimNativeGrant, confirmResponse, holdNativeGrant, wantsNativeClient } from "./_native-oauth.js";
 import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/whoop-auth.js
@@ -12,7 +13,11 @@ import { PROVIDERS, consumeProviderOAuthState, resolveProviderTokens, persistPro
 //                                Whoop authorize URL.
 // • GET  /api/whoop/callback   — exchanges code for tokens. User ownership is
 //                                derived ONLY from the whoop_oauth_state row, never
-//                                from query params.
+//                                from query params. A connection the iPhone app
+//                                started (?client=native at /auth) isn't linked
+//                                here: its code waits for /confirm.
+// • POST /api/whoop/confirm    — the app confirms its connection with the
+//                                athlete's session (_native-oauth.js).
 // • GET  /api/whoop/status     — safe token/sync status, no tokens exposed.
 // • POST /api/whoop/sync       — caller-authenticated manual 14-day sync.
 // • POST /api/whoop/disconnect — revokes access at WHOOP (best effort), then
@@ -116,7 +121,7 @@ function serviceHeaders(serviceKey, extra = {}) {
   };
 }
 
-async function storeState(supabaseUrl, serviceKey, state, userId) {
+async function storeState(supabaseUrl, serviceKey, state, userId, native = false) {
   const expiresAt = new Date(Date.now() + STATE_TTL_MS).toISOString();
   const r = await fetch(`${supabaseUrl}/rest/v1/whoop_oauth_state`, {
     method: "POST",
@@ -124,7 +129,7 @@ async function storeState(supabaseUrl, serviceKey, state, userId) {
       "content-type": "application/json",
       "Prefer": "return=minimal",
     }),
-    body: JSON.stringify({ state, user_id: userId, expires_at: expiresAt }),
+    body: JSON.stringify({ state, user_id: userId, expires_at: expiresAt, ...(native ? { client: "native" } : {}) }),
   });
   return r.ok;
 }
@@ -145,7 +150,8 @@ async function handleAuth(req) {
   if (!userId) return json({ error: "Not authenticated" }, 401);
 
   const state = generateState();
-  const stored = await storeState(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, state, userId);
+  const native = wantsNativeClient(req);
+  const stored = await storeState(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, state, userId, native);
   if (!stored) {
     console.error("Whoop auth: failed to persist oauth state");
     return json({ error: "Could not start Whoop connection" }, 502);
@@ -159,8 +165,9 @@ async function handleAuth(req) {
   authorizeUrl.searchParams.set("state", state);
 
   const wantsJson = (req.headers.get("accept") || "").includes("application/json");
-  return withCookie(wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString()),
-    oauthBindingCookie(PROVIDERS.WHOOP, state));
+  const response = wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString());
+  // The app confirms a native connection itself, so only the web gets the binding cookie.
+  return native ? response : withCookie(response, oauthBindingCookie(PROVIDERS.WHOOP, state));
 }
 
 // Route: GET /api/whoop/callback
@@ -183,12 +190,40 @@ async function handleCallback(req) {
   if (error) return redirect(`/?whoop_error=${encodeURIComponent(error)}#/settings`);
   if (!code || !state) return json({ error: "Missing code or state" }, 400);
   if (state.length !== STATE_LEN) return json({ error: "Invalid state" }, 400);
-  // A state started in another browser (or by someone else) never links.
-  if (!oauthBindingMatches(req, PROVIDERS.WHOOP, state)) return redirect(`/?whoop_error=state_token_mismatch#/settings`);
+  if (!oauthBindingMatches(req, PROVIDERS.WHOOP, state)) {
+    // A connection the iPhone app started waits for the app to confirm it.
+    // A state started in another browser (or by someone else) never links.
+    return await holdNativeGrant(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.WHOOP, state, code })
+      || redirect(`/?whoop_error=state_token_mismatch#/settings`);
+  }
 
   // Ownership is derived ONLY from the server-side state table, never the query.
   const userId = await consumeProviderOAuthState(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.WHOOP, state });
   if (!userId) return json({ error: "Invalid or expired state" }, 400);
+
+  const result = await connectWhoop(userId, code);
+  return redirect(result.ok ? `/?whoop=connected#/settings` : `/?whoop_error=${result.error}#/settings`);
+}
+
+// Route: POST /api/whoop/confirm
+async function handleConfirm(req) {
+  if (!process.env.WHOOP_CLIENT_ID || !process.env.WHOOP_CLIENT_SECRET || !process.env.WHOOP_REDIRECT_URI ||
+      !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return json({ error: "Server not configured" }, 500);
+  }
+  const grant = await claimNativeGrant(req, PROVIDERS.WHOOP);
+  return grant.response || confirmResponse(await connectWhoop(grant.userId, grant.code));
+}
+
+// The last step of every connection, from the web callback or the app's
+// confirm: exchanges the code and saves the tokens for userId, then syncs.
+// Resolves { ok: true } or { error } with a code src/oauthReturn.js reads.
+async function connectWhoop(userId, code) {
+  const WHOOP_CLIENT_ID = process.env.WHOOP_CLIENT_ID;
+  const WHOOP_CLIENT_SECRET = process.env.WHOOP_CLIENT_SECRET;
+  const WHOOP_REDIRECT_URI = process.env.WHOOP_REDIRECT_URI;
+  const SUPABASE_URL = process.env.SUPABASE_URL;
+  const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   let tokenData;
   try {
@@ -206,21 +241,19 @@ async function handleCallback(req) {
     });
     if (!r.ok) {
       console.error("Whoop token exchange failed:", r.status);
-      return redirect(`/?whoop_error=token_exchange_failed_${r.status}#/settings`);
+      return { error: `token_exchange_failed_${r.status}` };
     }
     tokenData = await r.json();
   } catch (e) {
     console.error("Whoop token exchange error:", e?.message || "network error");
-    return redirect(`/?whoop_error=network_error#/settings`);
+    return { error: "network_error" };
   }
 
   const accessToken = tokenData.access_token;
   const refreshToken = tokenData.refresh_token;
   const expiresIn = tokenData.expires_in || 3600;
   const scope = tokenData.scope || WHOOP_SCOPES;
-  if (!accessToken || !refreshToken) {
-    return redirect(`/?whoop_error=invalid_token_response#/settings`);
-  }
+  if (!accessToken || !refreshToken) return { error: "invalid_token_response" };
 
   const expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
   // Encrypted-only persistence — same stance as Oura: connected_accounts
@@ -237,9 +270,7 @@ async function handleCallback(req) {
   });
   if (!persisted.ok) {
     console.error("Failed to store Whoop tokens:", persisted.reason);
-    return redirect(persisted.reason === "encryption_not_configured"
-      ? `/?whoop_error=token_storage_unconfigured#/settings`
-      : `/?whoop_error=storage_failed#/settings`);
+    return { error: persisted.reason === "encryption_not_configured" ? "token_storage_unconfigured" : "storage_failed" };
   }
 
   // Best-effort immediate 14-day sync so the UI is not empty right after OAuth.
@@ -259,7 +290,7 @@ async function handleCallback(req) {
     message: immediateSyncOk ? "Whoop connected and initial sync completed." : "Whoop connected, but initial sync failed — try syncing manually.",
   });
 
-  return redirect(`/?whoop=connected#/settings`);
+  return { ok: true };
 }
 
 // Route: GET /api/whoop/status
@@ -992,6 +1023,8 @@ export default async (req) => {
     return await handleAuth(req);
   } else if (url.pathname.endsWith("/api/whoop/callback")) {
     return finishNativeProvider(req, withCookie(await handleCallback(req), clearOAuthBindingCookie(PROVIDERS.WHOOP)), "whoop");
+  } else if (url.pathname.endsWith("/api/whoop/confirm")) {
+    return await handleConfirm(req);
   } else if (url.pathname.endsWith("/api/whoop/status")) {
     return await handleStatus(req);
   } else if (url.pathname.endsWith("/api/whoop/sync")) {
