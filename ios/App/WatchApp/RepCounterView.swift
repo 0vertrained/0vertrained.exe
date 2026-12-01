@@ -15,7 +15,7 @@ struct RepCounterButton: View {
     @State private var showing = false
 
     var body: some View {
-        Button(exercise.supportsTempo ? "Track reps & tempo" : "Count reps · beta") {
+        Button(exercise.supportsTempo ? "Track reps & tempo" : "Count reps") {
             onOpen()
             showing = true
         }

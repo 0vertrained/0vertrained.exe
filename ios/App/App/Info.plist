@@ -24,6 +24,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSSupportsLiveActivities</key>
@@ -39,9 +41,9 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>0VERTRAINED lets you choose progress photos from your library. They stay on this iPhone.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>0VERTRAINED reads your runs, with their heart rate, splits and effort, your cardio fitness, and your steps, weight, sleep, resting heart rate and HRV to fill in your training log. You can also import a selected outdoor workout route for Race the Climb.</string>
+	<string>To fill in your training log, 0VERTRAINED reads your cardio and strength workouts, including runs, walks, hikes, rides, rows and swims, with their distance, heart rate and effort. It also reads your cardio fitness, steps, weight, sleep, resting heart rate and HRV, and the route of an outdoor workout you choose for Race the Climb.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>When you turn it on, 0VERTRAINED saves your weight, each day's food totals and the lifts you log on this iPhone, with your effort rating, to Health.</string>
+	<string>When you turn it on, 0VERTRAINED saves your weight, each day's food totals (calories, protein, carbs and fat) and the lifts you log on this iPhone to Health, and adds your effort rating to your strength workouts.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

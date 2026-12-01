@@ -5,9 +5,9 @@
 	<key>OTAppGroup</key>
 	<string>group.$(APP_BUNDLE_ID)</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>0VERTRAINED reads heart rate and available distance during workouts you start on your Watch.</string>
+	<string>0VERTRAINED reads heart rate, active energy, distance and workouts while you track lifts and cardio on your Watch. It shows your heart rate, zones and distance as you train and adds each workout's heart rate and energy to your log.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>0VERTRAINED saves the workouts you track on your watch to Health.</string>
+	<string>0VERTRAINED saves the lifts and cardio you track on your Watch to Health as workouts.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Show your position on your saved race course and prompt you as you approach checkpoints.</string>
 	<key>NSMotionUsageDescription</key>

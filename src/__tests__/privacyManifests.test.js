@@ -4,12 +4,12 @@
 // declare, so scripts/check-privacy-manifests.mjs follows the Xcode build
 // phases to the sources each target compiles (the quality gate runs it).
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { apiUses, findProblems, loadTargets, nativeTargets } from "../../scripts/check-privacy-manifests.mjs";
+import { apiUses, findProblems, loadTargets, nativeTargets, parsePlist } from "../../scripts/check-privacy-manifests.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const script = join(root, "scripts/check-privacy-manifests.mjs");
@@ -128,5 +128,32 @@ describe("native privacy manifest check", () => {
     const passed = spawnSync(process.execPath, [script, project], { encoding: "utf8" });
     expect(passed.status).toBe(0);
     expect(passed.stdout).toContain("Widget");
+  });
+});
+
+describe("native permission and review declarations", () => {
+  const info = target => parsePlist(readFileSync(ios(target + "/Info.plist"), "utf8"));
+
+  it("declares that the iPhone app uses only exempt encryption", () => {
+    expect(info("App").ITSAppUsesNonExemptEncryption).toBe(false);
+  });
+
+  it("names the workouts and daily data the iPhone app reads and saves in Health", () => {
+    const { NSHealthShareUsageDescription: read, NSHealthUpdateUsageDescription: write } = info("App");
+    for (const word of ["strength workouts", "runs", "walks", "hikes", "rides", "rows", "swims", "distance", "heart rate", "effort",
+      "cardio fitness", "steps", "weight", "sleep", "resting heart rate", "HRV", "route"]) expect(read).toContain(word);
+    for (const word of ["weight", "food totals", "lifts", "effort rating"]) expect(write).toContain(word);
+  });
+
+  it("names the measurements the Watch reads during lifts and cardio", () => {
+    const { NSHealthShareUsageDescription: read, NSHealthUpdateUsageDescription: write } = info("WatchApp");
+    for (const word of ["heart rate", "active energy", "distance", "workouts", "lifts", "cardio"]) expect(read).toContain(word);
+    expect(write).toMatch(/lifts and cardio .* to Health/);
+  });
+
+  it("shows no beta labels on the Watch", () => {
+    for (const name of readdirSync(ios("WatchApp")).filter(file => file.endsWith(".swift"))) {
+      expect(readFileSync(ios("WatchApp/" + name), "utf8"), name).not.toMatch(/"[^"\n]*\bbeta\b[^"\n]*"/i);
+    }
   });
 });
