@@ -194,6 +194,8 @@ The iPhone and iPad app requires iOS/iPadOS 16.4 or later, matching its bundled 
 
 For the separate purchase-test archive, set `VITE_SUPABASE_URL=https://vyjqlneyiyqaqctpfmfe.supabase.co` and that project’s public `VITE_SUPABASE_ANON_KEY` in `.env.ios-sandbox.local`. Build with the Xcode setting `OT_IOS_DISTRIBUTION=store-sandbox`. This selects the reviewed staging host (`https://store-sandbox--0vertrained.netlify.app`), enables purchase testing in that archive, and keeps its WebKit session, offline journal, and climb database under a separate local origin. The public and test archives share the iPhone bundle identifier; sync your pending workouts before replacing one installation with the other. Check the archived app’s `capacitor.config.json` under `plugins.OTDevice` for the selected distribution, API origin, billing flag, and Supabase hostname.
 
+The staging host publishes only the subscription functions (`pro-subscription` and `pro-store-notifications`). Coach, Oura, WHOOP and Strava connections, account recovery and account deletion have no backend there, so those parts of the purchase-test archive don't work. Distribute it with **TestFlight Internal Only** to the people testing purchases, and never submit it for external testing or App Review.
+
 To create an archive from Terminal, substitute your paid Developer Team ID and an unused build number in this example. The same command works with `OT_IOS_DISTRIBUTION=store-sandbox` once staging is configured.
 
 ```sh
