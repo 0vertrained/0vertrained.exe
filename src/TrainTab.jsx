@@ -187,7 +187,8 @@ export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onS
   // it. Both go through the normal program save path.
   if (view === "climb") {
     return <Suspense fallback={loading("Race the Climb")}><ClimbHub key={owner} owner={owner} entries={entries} program={program}
-      todayKey={todayKey} onSaveProgram={onSaveProgram} onSaveAttempt={onSaveClimbAttempt} initialHealthRun={historyRun} fromToday={initialView === "climb" && !historyRun} /></Suspense>;
+      todayKey={todayKey} onSaveProgram={onSaveProgram} onSaveAttempt={onSaveClimbAttempt} initialHealthRun={historyRun} fromToday={initialView === "climb" && !historyRun}
+      weightUnit={settings?.weightUnit} /></Suspense>;
   }
   if (view === "rehearsal") {
     return <Suspense fallback={<p className="t-s c2">Opening race rehearsal…</p>}>
