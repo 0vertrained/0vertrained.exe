@@ -122,6 +122,7 @@ drop policy if exists "app_state_lock" on public.app_state;
 
 
 -- 4. AUTO-UPDATE updated_at
+-- Other tables' migrations reuse touch_updated_at().
 create or replace function public.touch_updated_at()
 returns trigger language plpgsql as $$
 begin
@@ -129,10 +130,26 @@ begin
   return new;
 end; $$;
 
+-- Entries get a new, later version on every update, even two in the same
+-- transaction or microsecond, so an equal updated_at always means an
+-- unchanged day. ovt_save_entry (migration_v42_entry_versions) relies on it.
+-- Defined here too so re-running this file after v42 keeps the v42 trigger.
+create or replace function public.touch_entry_version()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.updated_at := greatest(clock_timestamp(), old.updated_at + interval '1 microsecond');
+  return new;
+end
+$$;
+revoke all on function public.touch_entry_version() from public;
+
 drop trigger if exists entries_touch on public.entries;
 create trigger entries_touch
   before update on public.entries
-  for each row execute function public.touch_updated_at();
+  for each row execute function public.touch_entry_version();
 
 --  DONE. Your database now enforces per-user isolation at the
 --  lowest level. The app code cannot override these rules.
