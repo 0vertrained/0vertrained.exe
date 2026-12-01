@@ -131,8 +131,10 @@ function AppInner({ onThemeChange }) {
   // Today and Progress can open the training block directly.
   const [climbHistoryRequest, setClimbHistoryRequest] = useState(null);
   const [trainLanding, setTrainLanding] = useState(null);
-  // Counts taps on Train while it shows; each takes Train to its first screen.
+  // Counts taps on Train or Progress while it shows; each takes the tab to
+  // its first screen.
   const [trainHome, setTrainHome] = useState(0);
+  const [progressHome, setProgressHome] = useState(0);
   // Today and Progress can ask Recovery to open on the week's edition.
   const [editionAsked, setEditionAsked] = useState(false);
   const [coachOpen, setCoachOpen] = useState(false); // Coach chat sheet — was a floating self-positioned
@@ -1463,11 +1465,12 @@ function AppInner({ onThemeChange }) {
   const logActions = coachEnabled ? [...QUICK_ACTIONS, COACH_ACTION] : QUICK_ACTIONS;
   const changeTab = (t) => {
     // The tab that is showing, tapped again: back to its first screen, at the
-    // top. Train checks its editor for unsaved changes first; the other tabs
-    // go back from the screen they have open.
+    // top. Train checks its editor for unsaved changes first; Progress goes
+    // back from any depth; the other tabs go back from the screen they have open.
     if (t === tab && !overlay) {
       setSheetOpen(false);
       if (t === "Train") setTrainHome((n) => n + 1);
+      else if (t === "Progress") setProgressHome((n) => n + 1);
       else screenBar?.onBack?.();
       tabScrollPositions.current[t] = 0;
       window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
@@ -1576,7 +1579,7 @@ function AppInner({ onThemeChange }) {
           {tab === "Progress" && (
             <div className={loaded && !dayZero.progress.isZero ? "tab-screen" : "legacy-screen"}>
             {!dayZero.progress.isZero && <BaselineBanner tab="Progress" firstWeek={firstWeek} settings={settings} entries={data} program={liveProgram} ouraConnected={ouraConnected} />}
-            <ProgressTab progressInfo={dayZero.progress} onRaceClimb={run => { setClimbHistoryRequest({ owner: accountOwner, run }); setTrainLanding("climb"); navigateTo("Train"); }} owner={integrationAccountReady ? accountOwner : null} data={data} settings={settings} program={recoveryProgram} baseProgram={program} loaded={loaded} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onOpenDay={(dateKey) => { setLogDate(dateKey); navigateTo("Today"); }} onOpenEdition={openEdition} onOpenBlock={() => { setTrainLanding("block"); navigateTo("Train"); }} />
+            <ProgressTab progressInfo={dayZero.progress} homeRequest={progressHome} onRaceClimb={run => { setClimbHistoryRequest({ owner: accountOwner, run }); setTrainLanding("climb"); navigateTo("Train"); }} owner={integrationAccountReady ? accountOwner : null} data={data} settings={settings} program={recoveryProgram} baseProgram={program} loaded={loaded} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onOpenDay={(dateKey) => { setLogDate(dateKey); navigateTo("Today"); }} onOpenEdition={openEdition} onOpenBlock={() => { setTrainLanding("block"); navigateTo("Train"); }} />
             </div>
           )}
           </>)}

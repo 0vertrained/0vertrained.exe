@@ -852,6 +852,22 @@ describe("History and the current day's Fuel log", () => {
     }), h.user.id), WAIT);
     expect(h.store.entries["2026-10-25"].nutrition.water).toBe("25");
   });
+
+  it("goes back to Progress in one tap from a day opened in History", async () => {
+    const sunday = defaultDay();
+    sunday.workout.exercises.Bench = { sets: [{ weight: 100, reps: 8, done: true }] };
+    h.store.entries = { "2026-10-25": sunday };
+    render(<App />);
+    await liveToday();
+    tab("Progress");
+    await openHistoryDay("Bench");
+    const back = () => document.querySelector('[data-nav="back"]')?.textContent || null;
+    expect(back()).toBe("History");
+    tab("Progress");
+    expect(await screen.findByText("Six more days.", {}, WAIT)).toBeTruthy();
+    expect(back()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit this day" })).toBeNull();
+  });
 });
 
 it("saves a dotted custom exercise under its literal name and reads it back for the next session", async () => {
