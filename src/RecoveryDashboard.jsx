@@ -23,7 +23,7 @@ import { deriveRecoveryVerdict, resolveSharedCall } from "./sharedCall";
 import { scoreForRecoveryDay } from "./recovery/verdictResolver";
 import { resolveRecovery, manualRecoveryForDay, computeRecoveryBaseline } from "./recovery";
 import { buildDecisionContext, getDailyRecommendation } from "./decisionEngine";
-import { buildTodayDecision } from "./todayDecision";
+import { buildTodayDecision, rememberedReadiness } from "./todayDecision";
 import { buildDailyLoads, computeRollingLoads } from "./loadModel";
 import { withAdded } from "./addedExercises";
 import { readRecoveryDashboardCache } from "./recoveryDashboardSessionCache";
@@ -341,9 +341,11 @@ export function RecoveryDashboard({ integrationRevision = 0, data, settings = {}
     const dayPlan = programDay ? withAdded(programDay, data?.[todayKey]?.workout) : null;
     const rolling = inputs.trainingLoad?.rolling || computeRollingLoads(buildDailyLoads(data || {}, 28, todayKey));
     const personal = effectiveRecovery?.source === "subjective" ? computeRecoveryBaseline(data || {}, yesterdayKey, 30) : null;
+    // The band Today last showed for this day keeps a score at a cut point
+    // in the same band here, even when Today hasn't been opened this session.
     const daily = getDailyRecommendation(buildDecisionContext({
       todayProgram: dayPlan, entries: data, settings, todayKey, recovery: effectiveRecovery,
-      personal, trainingLoad: rolling, previousReadiness: todayCall?.readiness,
+      personal, trainingLoad: rolling, previousReadiness: todayCall?.readiness ?? rememberedReadiness(userId, todayKey),
     }));
     const decision = buildTodayDecision({ recommendation: daily, recovery: effectiveRecovery, trainingLoad: rolling, todayProgram: dayPlan, manualBody: todayBody, conflicts: wearableConflicts });
     engineRead = { call: decision.engineCall || decision.call, subtitle: decision.subtitle, reasons: decision.reasons };
