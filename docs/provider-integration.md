@@ -54,8 +54,9 @@ Do not expose any of the above as `VITE_*` variables.
 
 Provider-standard OAuth and sync endpoints:
 
-- `GET /api/strava/auth`
+- `GET /api/strava/auth` (`?client=native` from the iPhone app)
 - `GET /api/strava/callback`
+- `POST /api/strava/confirm` (the iPhone app; Oura and WHOOP have `/api/oura/confirm` and `/api/whoop/confirm`)
 - `GET /api/strava/status`
 - `POST /api/strava/sync?days=30`
 - `GET /api/strava/counts`
@@ -84,10 +85,24 @@ Strava doesn't sign its webhook events, so the handler treats each one as a hint
 
 ### Connecting and disconnecting
 
-- Starting a connection sets a short-lived, HttpOnly cookie with a hash of the OAuth state, scoped to `/api/<provider>/callback`. The callback refuses to link an account without the matching cookie, so a link started by someone else can't connect an athlete's provider account to theirs. On iPhone the cookie is set by `/api/ios-provider` inside the system authentication session.
+- Starting a connection on the web sets a short-lived, HttpOnly cookie with a hash of the OAuth state, scoped to `/api/<provider>/callback`. The callback refuses to link an account without the matching cookie, so a link started by someone else can't connect an athlete's provider account to theirs.
+- The iPhone app, public and personal builds, confirms its own connections instead. See [Connections from the iPhone app](#connections-from-the-iphone-app).
 - Strava's consent screen is shown on every connection (`approval_prompt=force`).
 - Disconnecting, and deleting the account, first asks the provider to revoke this app's access: Strava's deauthorize endpoint, Oura's token revocation endpoint and WHOOP's v2 user access endpoint. Each attempt is best effort, ends within 4 seconds and never blocks the local deletion. An expired Strava token is refreshed first; an expired Oura or WHOOP token is skipped.
 - `provider_raw_payloads` rows expire at `retain_until` (14 days). A new Strava sample deletes that athlete's expired rows, and the hourly `wearable-prefetch` job deletes everyone's.
+
+### Connections from the iPhone app
+
+The app signs in to Oura, WHOOP and Strava inside a system authentication session (`ios/App/App/DevicePlugin.swift`). That session has neither the app's cookies nor the athlete's session, so it can't carry the web binding cookie, and `/api/ios-provider`, its first request, can't check who the athlete is. A connection the app starts finishes with the athlete's own session instead (`netlify/functions/_native-oauth.js`):
+
+1. The app starts with `GET /api/<provider>/auth?client=native`. The state row is marked `client = 'native'`, and no binding cookie is set.
+2. The session opens `/api/ios-provider`, which redirects to the provider only for an unexpired native state of that provider that hasn't reached its callback. It never sets the binding cookie.
+3. The callback doesn't link a native state. It encrypts the authorization code with `TOKEN_ENCRYPTION_KEY` (AES-256-GCM, like the stored tokens) and keeps it on the state row for 10 minutes, with the SHA-256 hash of a one-time confirmation token. It redirects to `ovt-provider://completed?status=confirm&provider=<provider>&state=<state>&confirm=<token>`, which ends the session. The code never appears in a URL.
+4. The app posts `{ "state", "confirm" }` to `POST /api/<provider>/confirm` with the athlete's Supabase token. The row is deleted as it is read, so a code is confirmed at most once. When the token's account didn't start the connection, the code is discarded, nothing links, and the answer is 403 `state_token_mismatch`. Otherwise the code goes through the same token exchange and save as a web callback.
+
+Someone who starts a connection in the app and sends its link to another athlete can't finish it. The confirmation token only reaches the browser that finished the provider's sign-in, and that athlete's own session is refused.
+
+The confirm endpoint answers `{ "connected": true }`, or `{ "error": "<code>" }` with the callbacks' codes and `state_expired` (no matching code: wrong token, already used or expired), `not_authenticated` and `connection_failed`. The app opens the same Settings return as the web, so `src/oauthReturn.js` puts each code into words.
 
 ### Required env vars
 
@@ -108,5 +123,6 @@ Apply these migrations in order:
 1. `supabase/migration_add_provider_standard.sql`
 2. `supabase/migration_add_strava_google_health.sql`
 3. `supabase/migration_v36_oura_oauth_state.sql` for existing installations. This allows Oura to create callback state rows alongside Strava.
+4. `supabase/migration_v43_native_oauth_confirm.sql`, before deploying the functions that confirm iPhone connections. It adds `client`, `code_ciphertext`, `granted_scope` and `confirm_hash` to `provider_oauth_state` and `whoop_oauth_state`, which stay service-role only. Until it's applied, web connections work as before and the iPhone app can't start one.
 
 The second migration adds `provider_oauth_state` and `provider_webhook_events`, then defensively widens provider constraints if needed. `supabase/migration_v35_drop_google_health.sql` deletes any rows the retired Google Health integration left behind.

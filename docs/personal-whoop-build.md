@@ -11,4 +11,10 @@ The **App Personal** Xcode scheme is a development build for the developer's own
 
 ## Cloud connections
 
-The personal build loads the `ios` branch deployment over HTTPS. Capacitor opens provider sign-in pages (Oura, WHOOP, Strava) outside the app's web view, in Safari. A provider callback now links an account only in the browser that started the connection (`netlify/functions/_oauth-binding.js`), and Safari doesn't have the app's cookies. Until the personal build starts connections through the same system authentication session as the public app, connect cloud providers from the website or the public app.
+The personal build loads the `ios` branch deployment over HTTPS. It connects Oura, WHOOP and Strava the same way as the public app: the sign-in opens in the system authentication session (`OTDevice.authorizeProvider`), and the app then confirms the connection with your own session at `/api/<provider>/confirm`. See [Connections from the iPhone app](provider-integration.md#connections-from-the-iphone-app).
+
+For this to work:
+
+- Apply `supabase/migration_v43_native_oauth_confirm.sql` to the Supabase project the `ios` deployment uses.
+- The provider's redirect URI must be on `0vertrained.netlify.app` or `ios--0vertrained.netlify.app`. Those are the only callback hosts `DevicePlugin.swift` opens. Oura uses the deployment's own address.
+- If the redirect URI points at another deployment than the `ios` one, both need the same Supabase project and the same `TOKEN_ENCRYPTION_KEY`. One keeps the code and the other confirms it.
