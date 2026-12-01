@@ -808,6 +808,34 @@ it("logs locally on a cached offline cold start and waits for renewed identity b
   }
 });
 
+it("restores the logs of a backup whose program can't be read and keeps the current program", async () => {
+  h.store.settings = { ...PROFILE };
+  h.store.program = { ...DEFAULT_PROGRAM, Monday: { ...DEFAULT_PROGRAM.Monday, type: "Current plan" } };
+  render(<App />);
+  await liveToday();
+  const write = vi.spyOn(dataLayer, "restoreTrainingBackup").mockResolvedValue({ ok: true });
+  try {
+    const raw = createTrainingBackup({ entries: { "2026-10-21": { nutrition: { water: 24 } } },
+      program: { ...DEFAULT_PROGRAM, Friday: { lifting: "bad" } }, settings: { weightUnit: "kg" }, complete: true });
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Your data/ }, WAIT));
+    fireEvent.click(await screen.findByRole("button", { name: /Import from pasted text/ }, WAIT));
+    const paste = screen.getByRole("dialog", { name: "Import from pasted text" });
+    fireEvent.change(within(paste).getByRole("textbox", { name: "Backup" }), { target: { value: JSON.stringify(raw) } });
+    fireEvent.click(within(paste).getByRole("button", { name: "Review backup" }));
+    const preview = await screen.findByRole("dialog", { name: "Review backup" }, WAIT);
+    expect(preview.textContent).toContain("Restore the training preferences in this file.");
+    expect(within(preview).getByText(/can’t be read, so your current program stays/).getAttribute("role")).toBe("status");
+    fireEvent.click(within(preview).getByRole("button", { name: "Restore backup" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Review backup" })).toBeNull(), WAIT);
+    expect(write.mock.calls[0][0].program).toBeNull();
+    const cache = JSON.parse(localStorage.getItem(`ovt-cache-${h.user.id}`));
+    expect(cache.program.Monday.type).toBe("Current plan");
+    expect(cache.entries["2026-10-21"]).toMatchObject({ nutrition: { water: 24 } });
+    expect(cache.settings.weightUnit).toBe("kg");
+  } finally { write.mockRestore(); }
+}, 20000);
+
 describe("signing out", () => {
   const coachKey = () => "ovt_coach_history_" + h.user.id;
 

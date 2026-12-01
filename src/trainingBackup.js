@@ -33,15 +33,53 @@ function portableEntries(entries) {
   return result;
 }
 
-function validLifts(lifts) {
-  return Array.isArray(lifts) && lifts.every(lift => record(lift) && typeof lift.name === "string" && lift.name.trim() &&
-    Number.isInteger(Number(lift.sets)) && Number(lift.sets) > 0 && Number(lift.sets) <= 100);
+// The program editor has saved exercises without a name or with no sets, and
+// the backup carries them. Restore what can be read: leave out an exercise
+// with no name and bring each set count into 1 to 100.
+function repairLifts(lifts, fixes) {
+  if (!Array.isArray(lifts) || !lifts.every(record)) return null;
+  const kept = [];
+  for (const lift of lifts) {
+    if (typeof lift.name !== "string" || !lift.name.trim()) { fixes.unnamed++; continue; }
+    const sets = Number(lift.sets);
+    if (Number.isInteger(sets) && sets > 0 && sets <= 100) { kept.push(lift); continue; }
+    fixes.sets++;
+    kept.push({ ...lift, sets: Number.isFinite(sets) ? Math.min(100, Math.max(1, Math.round(sets))) : 1 });
+  }
+  return kept;
 }
 
-function validDay(day) {
-  return record(day) && validLifts(day.lifting) && (day.cardio == null || record(day.cardio)) &&
-    (day.sessions == null || (Array.isArray(day.sessions) && day.sessions.every(s => record(s) &&
-      typeof s.id === "string" && (s.lifting == null || validLifts(s.lifting)) && (s.cardio == null || record(s.cardio)))));
+function repairDay(day, fixes) {
+  if (!record(day) || (day.cardio != null && !record(day.cardio))) return null;
+  const lifting = repairLifts(day.lifting, fixes);
+  if (!lifting) return null;
+  if (day.sessions == null) return { ...day, lifting };
+  if (!Array.isArray(day.sessions)) return null;
+  const sessions = day.sessions.map(s => {
+    if (!record(s) || typeof s.id !== "string" || (s.cardio != null && !record(s.cardio))) return null;
+    if (s.lifting == null) return s;
+    const sessionLifting = repairLifts(s.lifting, fixes);
+    return sessionLifting && { ...s, lifting: sessionLifting };
+  });
+  return sessions.includes(null) ? null : { ...day, lifting, sessions };
+}
+
+// A program with anything else unreadable is left out, never the daily logs.
+const PROGRAM_SKIPPED = "The weekly program in this file can’t be read, so your current program stays. Daily logs and preferences will be restored.";
+function readProgram(program) {
+  if (!record(program)) return { program: null, notice: PROGRAM_SKIPPED };
+  const fixes = { unnamed: 0, sets: 0 };
+  const days = {};
+  for (const name of DAYS) {
+    days[name] = repairDay(program[name], fixes);
+    if (!days[name]) return { program: null, notice: PROGRAM_SKIPPED };
+  }
+  if (!fixes.unnamed && !fixes.sets) return { program, notice: null };
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const notes = [];
+  if (fixes.unnamed) notes.push(`${plural(fixes.unnamed, "exercise", "exercises")} without a name will be left out of the program.`);
+  if (fixes.sets) notes.push(`Set counts on ${plural(fixes.sets, "exercise", "exercises")} will be corrected to between 1 and 100.`);
+  return { program: { ...program, ...days }, notice: notes.join(" ") };
 }
 
 export function readTrainingBackup(raw) {
@@ -54,9 +92,10 @@ export function readTrainingBackup(raw) {
   const { entries, program, preferences } = raw;
   const error = unsafeBackupProperty(raw) || entryBackupError(entries, { allowEmpty: true, maxDays: 36600 });
   if (error) return { error };
-  if (!record(program) || !DAYS.every(day => validDay(program[day]))) return { error: "This backup contains an invalid weekly program." };
   if (!record(preferences) || Object.entries(preferences).some(([key, value]) => !portable.has(key) ||
     (value != null && (keys.array.includes(key) ? !Array.isArray(value) : keys.object.includes(key) ? !record(value) : typeof value !== "string")) ||
     (key === "weightUnit" && !["lb", "kg"].includes(value)))) return { error: "This backup contains invalid preferences." };
-  return { legacy: false, entries: portableEntries(restoreEntryBackup(entries)), program, preferences, partial: raw.completeHistory === false };
+  const restored = readProgram(program);
+  return { legacy: false, entries: portableEntries(restoreEntryBackup(entries)), program: restored.program, programNotice: restored.notice,
+    preferences, partial: raw.completeHistory === false };
 }

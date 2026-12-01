@@ -1210,7 +1210,8 @@ function AppInner({ onThemeChange }) {
       const nextSettings = { ...settingsRef.current, ...backup.preferences };
       setData(previous => ({ ...previous, ...imported }));
       if (!backup.legacy) {
-        setProgram(backup.program);
+        // A program the file couldn't hold stays as it is.
+        if (backup.program) setProgram(backup.program);
         setSettings(nextSettings);
       }
       if (!demoMode) {
@@ -1590,8 +1591,9 @@ function RestorePreview({ backup, busy, onConfirm, onClose }) {
     <div className="main" style={{ gap: 12 }}>
       <h2 className="t-h">{dates.length} {dates.length === 1 ? "training day" : "training days"}</h2>
       {dates.length > 0 && <p className="t-b">{dates[0]} through {dates.at(-1)}. Matching dates will be replaced. Other dates stay in your history.</p>}
-      <p className="t-b">{backup.legacy ? "This older backup contains daily logs only." : "Restore the weekly program, its race and session schedule, and the training preferences in this file."}</p>
+      <p className="t-b">{backup.legacy ? "This older backup contains daily logs only." : backup.program ? "Restore the weekly program, its race and session schedule, and the training preferences in this file." : "Restore the training preferences in this file."}</p>
       {!backup.legacy && <p className="t-s c2">Your account and connected devices keep their current settings.</p>}
+      {backup.programNotice && <p role="status">{backup.programNotice}</p>}
       {backup.partial && <p role="status">This file was exported with an incomplete history.</p>}
     </div><div className="foot">{error && <p className="err" role="alert">{error}</p>}<button type="button" className="btn btn-p btn-b" disabled={busy} onClick={restore}>{busy ? "Restoring…" : "Restore backup"}</button></div>
   </div></Flow>;

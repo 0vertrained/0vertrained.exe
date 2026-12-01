@@ -1,3 +1,4 @@
+import { DEFAULT_PROGRAM } from "./constants";
 import { entryBackupError, restoreEntryBackup } from "./entryBackup";
 import { supabase } from "./supabaseClient";
 import { DEFAULT_COACH_PREFERENCES, normalizeCoachPreferences } from "./coachMemory";
@@ -176,11 +177,19 @@ export async function importEntries(dataMap, expectedOwner) {
 }
 
 // A failure rolls back the entries, program and preferences together.
+// A backup whose program couldn't be read (program: null) keeps the
+// account's current program and restores the rest.
 export async function restoreTrainingBackup(backup, expectedOwner) {
   if (backup.legacy) return importEntries(backup.entries, expectedOwner);
   if (!expectedOwner || await getUserId() !== expectedOwner) return { error: "Sign in again before restoring." };
+  let weeklyProgram = backup.program;
+  if (!weeklyProgram) {
+    const current = await loadProgramChecked();
+    if (current.error) return { error: "Restore could not be confirmed. Keep this backup and retry when connected." };
+    weeklyProgram = current.program ?? DEFAULT_PROGRAM;
+  }
   const { error } = await supabase.rpc("restore_training_backup_v1", {
-    expected_owner: expectedOwner, days: backup.entries, weekly_program: backup.program, preferences: backup.preferences,
+    expected_owner: expectedOwner, days: backup.entries, weekly_program: weeklyProgram, preferences: backup.preferences,
   });
   if (error?.code === "PGRST202") return { error: "Full restores are unavailable until the server update is installed. Your backup is safe to retry." };
   return error ? { error: "Restore could not be confirmed. Keep this backup and retry when connected." } : { ok: true };
