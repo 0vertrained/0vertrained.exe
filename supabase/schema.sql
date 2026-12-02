@@ -17,12 +17,8 @@ create table if not exists public.entries (
   entry_date   date not null,
   payload      jsonb not null default '{}'::jsonb,
   updated_at   timestamptz not null default now(),
-  -- The ids of each day's last saves (migration_v42_entry_versions.sql), so a
-  -- save whose answer was lost isn't merged in twice.
-  saves        text[] not null default '{}',
   unique (user_id, entry_date)
 );
-alter table public.entries add column if not exists saves text[] not null default '{}';
 
 -- Enable Row Level Security
 alter table public.entries enable row level security;
@@ -40,6 +36,30 @@ drop policy if exists "entries_delete_own" on public.entries;
 create policy "entries_delete_own"
   on public.entries for delete
   using (auth.uid() = user_id);
+
+-- One row per save ovt_save_entry (migration_v42_entry_versions.sql) wrote,
+-- by the save's id, written in the save's transaction. A device whose answer
+-- to a save was lost asks which of its save ids were saved, so it doesn't
+-- merge its change into the day a second time. Athletes read and add their
+-- own; only account deletion and v42's 90-day purge remove them.
+create table if not exists public.entry_save_receipts (
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  entry_date date not null,
+  save_id    text not null check (length(save_id) between 1 and 64),
+  saved_at   timestamptz not null default now(),
+  primary key (user_id, entry_date, save_id)
+);
+create index if not exists entry_save_receipts_user_saved_at on public.entry_save_receipts (user_id, saved_at);
+
+alter table public.entry_save_receipts enable row level security;
+drop policy if exists "entry_save_receipts_select_own" on public.entry_save_receipts;
+create policy "entry_save_receipts_select_own"
+  on public.entry_save_receipts for select to authenticated
+  using ((select auth.uid()) = user_id);
+drop policy if exists "entry_save_receipts_insert_own" on public.entry_save_receipts;
+create policy "entry_save_receipts_insert_own"
+  on public.entry_save_receipts for insert to authenticated
+  with check ((select auth.uid()) = user_id);
 
 
 -- 2. PROFILE / RECOVERY TABLE
@@ -164,6 +184,10 @@ grant usage on schema public to authenticated;
 grant usage on schema public to anon;
 
 grant all on public.entries   to authenticated;
+-- Receipts: read and add only (saved_at comes from the database clock).
+revoke all on public.entry_save_receipts from public, anon, authenticated;
+grant select on public.entry_save_receipts to authenticated;
+grant insert (user_id, entry_date, save_id) on public.entry_save_receipts to authenticated;
 grant all on public.profiles  to authenticated;
 -- V13.5 (migration_v29): select-only — see the app_state policy note above.
 grant select on public.app_state to authenticated;
