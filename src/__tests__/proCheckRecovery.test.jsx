@@ -1,5 +1,5 @@
-// A subscription check that fails leaves the Pro offer on screen with a way
-// to retry. Loading App Store prices once the offer
+// A subscription check that fails, or can't run offline, leaves the Pro offer
+// on screen with a way to retry. Loading App Store prices once the offer
 // appears used to clear the failure's message, which put the screen back on
 // "Checking your subscription…" with no offer, Retry or Restore.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -76,5 +76,16 @@ describe("after a failed subscription check on the iPhone app", () => {
     appApiFetch.mockImplementation(() => Promise.resolve(Response.json({ owner, activeUntil: new Date(Date.now() + 3_600_000).toISOString() })));
     fireEvent.click(screen.getByRole("button", { name: "Retry subscription check" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Start indoor climb" })).toBeTruthy());
+  });
+});
+
+describe("offline on the iPhone app", () => {
+  it("says to connect instead of checking forever", async () => {
+    const { default: RaceTheClimb } = await import("../climb/RaceTheClimb");
+    render(withPro(<RaceTheClimb owner={owner} todayKey="2026-11-29" onUpdateActive={vi.fn()} onSaveResult={vi.fn()} />, { canVerify: false }));
+    await screen.findByText("Connect to the internet to check your subscription.");
+    expect(screen.queryByText("Checking your subscription…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry subscription check" })).toBeTruthy();
+    expect(appApiFetch.mock.calls.filter(([path]) => path === "/api/pro-subscription")).toEqual([]);
   });
 });

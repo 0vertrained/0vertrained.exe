@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { OWNED_ELSEWHERE, createSubscription, entitlementCache, forgetProEntitlement, trainingProgramForAccess } from "../billing/subscription";
+import { OFFLINE_CHECK, OWNED_ELSEWHERE, createSubscription, entitlementCache, forgetProEntitlement, trainingProgramForAccess } from "../billing/subscription";
 import { resolveCustomTrainingDay } from "../customTrainingDay";
 import { PRO_MONTHLY } from "../billing/products";
 
@@ -193,6 +193,23 @@ describe("while a subscription check runs", () => {
     // A new check replaces it.
     await ctl.refresh();
     expect(ctl.snapshot()).toMatchObject({ ready: true, message: "" });
+  });
+
+  it("says why nothing was checked offline, without checking", async () => {
+    const ctl = createSubscription({ owner, online: () => false, lookup: vi.fn() });
+    await ctl.refresh();
+    expect(ctl.snapshot()).toMatchObject({ ready: false, checking: false, checked: true, message: OFFLINE_CHECK });
+    expect(OFFLINE_CHECK).toBe("Connect to the internet to check your subscription.");
+  });
+
+  it("lets a subscriber keep Pro offline without the note, unless they ask to restore", async () => {
+    entitlementCache.write(owner, expiry);
+    const { ctl, offline } = setup();
+    offline();
+    await ctl.refresh();
+    expect(ctl.snapshot()).toMatchObject({ active: true, ready: false, checking: false, message: "" });
+    await ctl.restore();
+    expect(ctl.snapshot()).toMatchObject({ active: true, message: OFFLINE_CHECK });
   });
 });
 

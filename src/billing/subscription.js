@@ -41,6 +41,8 @@ export function trainingProgramForAccess(program, allowed) {
   return result;
 }
 
+export const OFFLINE_CHECK = "Connect to the internet to check your subscription.";
+
 // ready: the server has answered for this athlete in this session. Until then
 // (and offline) activeUntil comes from the device: the cached server answer or
 // a verified, previously confirmed App Store transaction.
@@ -105,7 +107,13 @@ export function createSubscription({ owner, online, store, lookup, now = Date.no
     const live = transactions.filter(tx => PRO_PRODUCTS.includes(tx.productId) && tx.confirmed && tx.active && tx.expires > now());
     const until = Math.max(0, Date.parse(cache.read(owner)) || 0, ...live.map(tx => tx.expires));
     const offline = () => update({ ready: false, activeUntil: until ? new Date(until).toISOString() : null });
-    if (!online() || (typeof navigator !== "undefined" && navigator.onLine === false)) { offline(); return; }
+    if (!online() || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+      offline();
+      // A subscriber keeps Pro on the device's saved entitlement without a word.
+      // Anyone else, or a restore, learns why nothing was checked.
+      if (restoring || !(until > now())) update({ message: OFFLINE_CHECK });
+      return;
+    }
     let current;
     try { current = await lookup(owner); } catch (error) {
       if (error.status === 401 || error.status === 403) update({ ready: false, activeUntil: null });
