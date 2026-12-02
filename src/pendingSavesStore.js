@@ -76,9 +76,14 @@ function storeWithRoom(key, serialized, userId) {
 // worse than none, so a write that fails keeps none.
 const basesKeyFor = (userId) => `ovt-pending-bases-v${STORE_VERSION}-${userId}`;
 
+// The copies keep each send still waiting for an answer with the day it sent,
+// and the earlier edits below keep whole days: both can outgrow the journal's
+// ceiling while still worth their room (the cache gives way first).
+const MAX_SIDE_BYTES = 1_500_000;
+
 /**
  * @param {string} userId
- * @returns {Record<string, object>} entryDate → { payload, version, sent?, attempts? } ({} on any failure)
+ * @returns {Record<string, object>} entryDate → { payload, version, sent?, attempts?, pair? } ({} on any failure)
  */
 export function readPendingBases(userId) {
   if (!userId) return {};
@@ -104,7 +109,7 @@ export function writePendingBases(userId, map) {
       return true;
     }
     const serialized = JSON.stringify(Object.fromEntries(entries));
-    if (serialized.length <= MAX_STORE_BYTES && storeWithRoom(key, serialized, userId)) return true;
+    if (serialized.length <= MAX_SIDE_BYTES && storeWithRoom(key, serialized, userId)) return true;
   } catch {
     // Not stored: keep none.
   }
@@ -112,50 +117,116 @@ export function writePendingBases(userId, map) {
   return false;
 }
 
+// ── Edits waiting before the journaled one ─────────────────────────────────
 // A queued day usually waits as one edit: the journaled day, with the copy
 // it was built on beside it. Windows of one browser share the queue; an edit
 // a window makes on its own view of a day another window's edit already
 // waits for is built on another copy, so it waits as an edit of its own,
 // saved after the earlier ones (entrySaveQueue). A day's edits:
-// [{ id, payload, copy }], oldest first. The newest is the journaled day;
-// its copy record also holds its id (`pair`) and the earlier ones (`queue`).
-// copy is null when unknown.
+// [{ id, payload, copy }], oldest first. The newest is the journaled day,
+// its copy beside it (with its id, `pair`); the earlier ones are kept whole
+// in their own key, as durably as the journal. copy is null when unknown.
+const queuedKeyFor = (userId) => `ovt-pending-queued-v${STORE_VERSION}-${userId}`;
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const validEdit = edit => isRecord(edit) && typeof edit.id === "string" && isRecord(edit.payload) && (edit.copy === null || isRecord(edit.copy));
+
+/** @returns {Record<string, object[]>} entryDate → the edits waiting before the journaled one ({} on any failure) */
+export function readQueuedEdits(userId) {
+  if (!userId) return {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem(queuedKeyFor(userId)) || "{}");
+    return isRecord(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** @returns {boolean} whether they were stored (when not, the earlier ones stay) */
+export function writeQueuedEdits(userId, map) {
+  if (!userId) return false;
+  try {
+    const entries = Object.entries(map || {}).filter(([, edits]) => Array.isArray(edits) && edits.length);
+    if (!entries.length) {
+      localStorage.removeItem(queuedKeyFor(userId));
+      return true;
+    }
+    const serialized = JSON.stringify(Object.fromEntries(entries));
+    return serialized.length <= MAX_SIDE_BYTES && storeWithRoom(queuedKeyFor(userId), serialized, userId);
+  } catch {
+    return false;
+  }
+}
 
 /** The copy part of a stored record (null when unknown). */
 export function pendingCopy(record) {
   if (!isRecord(record) || !Object.hasOwn(record, "payload")) return null;
-  const { pair: _pair, queue: _queue, ...copy } = record;
-  void _pair; void _queue;
+  const { pair: _pair, ...copy } = record;
+  void _pair;
   return copy;
 }
 
+/** Everything stored about the account's waiting edits, to read and change. */
+export function readPendingEdits(userId) {
+  return { journal: readPendingSaves(userId), bases: readPendingBases(userId), queued: readQueuedEdits(userId) };
+}
+
 /**
- * A day's waiting edits in `journal` and `bases` (as read from storage).
+ * A day's waiting edits in what readPendingEdits read.
  * @returns {{ id: string, payload: object, copy: object|null }[]} oldest first (an edit stored
  *   before edits had ids is "journaled")
  */
-export function pendingEdits(journal, bases, date) {
+export function pendingEdits({ journal, bases, queued }, date) {
   if (!isRecord(journal?.[date])) return [];
+  const earlier = Array.isArray(queued?.[date]) ? queued[date].filter(validEdit) : [];
   const record = isRecord(bases?.[date]) ? bases[date] : {};
-  const queue = Array.isArray(record.queue)
-    ? record.queue.filter(edit => isRecord(edit) && isRecord(edit.payload) && (edit.copy === null || isRecord(edit.copy)))
-    : [];
-  return [...queue, { id: record.pair ?? "journaled", payload: journal[date], copy: pendingCopy(record) }];
+  const newest = { id: record.pair ?? "journaled", payload: journal[date], copy: pendingCopy(record) };
+  // Stored both ways (a write that stopped halfway): the earlier one is it.
+  return earlier.some(edit => edit.id === newest.id) ? earlier : [...earlier, newest];
 }
 
-/** Put a day's waiting edits into `journal` and `bases` (none: the day leaves both). */
-export function setPendingEdits(journal, bases, date, edits) {
+/** Put a day's waiting edits into what readPendingEdits read (none: the day leaves it). */
+export function setPendingEdits({ journal, bases, queued }, date, edits) {
   if (!edits.length) {
     delete journal[date];
     delete bases[date];
+    delete queued[date];
     return;
   }
   const newest = edits[edits.length - 1];
   journal[date] = newest.payload;
-  const record = { ...(newest.copy || {}), pair: newest.id };
-  if (edits.length > 1) record.queue = edits.slice(0, -1);
-  bases[date] = record;
+  bases[date] = { ...(newest.copy || {}), pair: newest.id };
+  if (edits.length > 1) queued[date] = edits.slice(0, -1);
+  else delete queued[date];
+}
+
+/**
+ * Store what readPendingEdits read, changed. An edit moving between the
+ * journal and the earlier edits is stored in both for a moment (a read sees
+ * it once): first the earlier edits gain what they gain, then the journal
+ * and the copies are written, then the earlier edits lose what they lose.
+ * Whichever write fails, every edit stays stored; one left among the earlier
+ * edits after it was saved is sent again, and its receipt says it was saved.
+ * A journal that couldn't be written keeps its copies.
+ * @returns {boolean} whether the edits were stored (the copies may not be)
+ */
+export function writePendingEdits(userId, { journal, bases, queued }) {
+  const days = Object.keys(journal).filter(day => journal[day] != null);
+  const only = map => Object.fromEntries(days.filter(day => Object.hasOwn(map, day)).map(day => [day, map[day]]));
+  const before = readQueuedEdits(userId);
+  const after = only(queued);
+  const changed = JSON.stringify(before) !== JSON.stringify(after);
+  if (changed) {
+    const both = { ...before };
+    for (const [day, edits] of Object.entries(after)) {
+      const kept = (Array.isArray(both[day]) ? both[day] : []).map(edit => edits.find(each => each.id === edit?.id) || edit);
+      both[day] = [...kept, ...edits.filter(edit => !kept.some(each => each.id === edit.id))];
+    }
+    if (!writeQueuedEdits(userId, both)) return false;
+  }
+  if (!writePendingSaves(userId, journal)) return false;
+  writePendingBases(userId, only(bases));
+  if (changed) writeQueuedEdits(userId, after);
+  return true;
 }
 
 // The waiting edit of each day a save is sending now (the queue's), by
@@ -173,15 +244,14 @@ export function noteSendingEdit(userId, date, id) {
  */
 export function notePendingBase(userId, date, copy) {
   if (!copy) return false;
-  const journal = readPendingSaves(userId);
-  const bases = readPendingBases(userId);
-  const edits = pendingEdits(journal, bases, date);
+  const stored = readPendingEdits(userId);
+  const edits = pendingEdits(stored, date);
   const key = userId + "/" + date;
   const edit = sending.has(key) ? edits.find(each => each.id === sending.get(key)) : edits[edits.length - 1];
   if (!edit?.copy) return false;
   edit.copy = copy;
-  setPendingEdits(journal, bases, date, edits);
-  return writePendingBases(userId, bases);
+  setPendingEdits(stored, date, edits);
+  return writePendingEdits(userId, stored);
 }
 
 /**
@@ -194,6 +264,7 @@ export function clearPendingSaves(userId) {
   try {
     localStorage.removeItem(keyFor(userId));
     localStorage.removeItem(basesKeyFor(userId));
+    localStorage.removeItem(queuedKeyFor(userId));
   } catch {
     // Ignore — absence of the key is the goal either way.
   }

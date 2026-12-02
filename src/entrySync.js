@@ -138,9 +138,9 @@ export function mergeEntryDay(base, local, server) {
 // the day had no row.
 // sent: the day this device sent that the copy took in, until the save queue
 // has carried its waiting edit onto the copy. That edit was built on `sent`.
-// attempts: sends whose answers never came ({ id, expected, local, saving }:
-// the send's id, the version it was sent over, the waiting edit and the day
-// sent for it). The server keeps a receipt for each id it saved; the next
+// attempts: sends whose answers never came ({ id, expected, saving, local? }:
+// the send's id, the version it was sent over, the day sent and the waiting
+// edit it was sent for, kept only when it isn't the day sent). The server keeps a receipt for each id it saved; the next
 // answer about the day says which of these were saved, and every other one
 // never will be (it reached the server before that answer, or never will).
 const accounts = new Map();
@@ -290,10 +290,11 @@ export function noteSaveAttempt(owner, date, { expected, local, saving }, newId)
   const copy = owner ? serverCopy(owner, date) : null;
   if (!copy) return null;
   const attempts = copy.attempts || [];
-  const same = attempts.find(sent => sent.expected === expected && sameValue(sent.saving, saving) && sameValue(sent.local, local));
+  const same = attempts.find(sent => sent.expected === expected && sameValue(sent.saving, saving) && sameValue(sent.local ?? sent.saving, local));
   if (same) return { id: same.id, copy };
   const id = newId();
-  const noted = { ...copy, attempts: [...attempts, { id, expected, local, saving }] };
+  const sent = { id, expected, saving, ...(!sameValue(local, saving) && { local }) };
+  const noted = { ...copy, attempts: [...attempts, sent] };
   account(owner).days.set(date, noted);
   return { id, copy: noted };
 }
@@ -323,7 +324,7 @@ export function settleSaveAttempts(owner, date, savedIds, serverPayload) {
   void _attempts;
   known.set(date, rest);
   if (!saved) return null;
-  const { local, saving } = saved;
+  const { saving, local = saving } = saved;
   return { local, saving, exact: Boolean(serverPayload) && sameValue(serverPayload, saving) };
 }
 
@@ -348,7 +349,7 @@ const validRecord = record => isRecord(record) && (record.payload === null || is
   (record.sent === undefined || isRecord(record.sent)) &&
   (record.attempts === undefined || (Array.isArray(record.attempts) && record.attempts.every(sent => isRecord(sent) &&
     typeof sent.id === "string" && (sent.expected === null || typeof sent.expected === "string") &&
-    isRecord(sent.local) && isRecord(sent.saving))));
+    (sent.local === undefined || isRecord(sent.local)) && isRecord(sent.saving))));
 
 /**
  * Restore the copies kept with waiting edits by an earlier launch, for days

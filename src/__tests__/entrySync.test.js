@@ -223,7 +223,10 @@ describe("sends whose answers never came", () => {
     // Over another version it's another send.
     expect(noteSaveAttempt("alice", D, { expected: "v2", local: first, saving: first }, newId).id).toBe("s3");
     expect(waitingSends(serverCopy("alice", D))).toEqual(["s1", "s2", "s3"]);
-    expect(serverCopy("alice", D).attempts[0]).toEqual({ id: "s1", expected: "v1", local: first, saving: first });
+    // The waiting edit is kept only when it isn't the day sent.
+    expect(serverCopy("alice", D).attempts[0]).toEqual({ id: "s1", expected: "v1", saving: first });
+    expect(noteSaveAttempt("alice", D, { expected: "v1", local: second, saving: first }, newId).id).toBe("s4");
+    expect(serverCopy("alice", D).attempts[3]).toEqual({ id: "s4", expected: "v1", local: second, saving: first });
     // A new copy starts without them.
     rememberServerDays("alice", { [D]: base }, { [D]: "v2" });
     expect(serverCopy("alice", D).attempts).toBeUndefined();
@@ -268,7 +271,7 @@ describe("sends whose answers never came", () => {
     rememberServerDays("alice", { [D]: base }, { [D]: "v1" });
     noteSaveAttempt("alice", D, { expected: "v1", local: first, saving: first }, () => "s1");
     const records = JSON.parse(JSON.stringify(serverDayRecords("alice", [D, "2026-11-11"])));
-    expect(records).toEqual({ [D]: { payload: base, version: "v1", attempts: [{ id: "s1", expected: "v1", local: first, saving: first }] } });
+    expect(records).toEqual({ [D]: { payload: base, version: "v1", attempts: [{ id: "s1", expected: "v1", saving: first }] } });
     forgetOtherAccounts(null);
     expect(restoreServerDays("alice", { ...records, "2026-11-12": { payload: "nope" } })).toBe(false);
     expect(serverCopy("alice", D)).toMatchObject(records[D]);

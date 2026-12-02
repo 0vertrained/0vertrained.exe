@@ -145,3 +145,30 @@ it("hands over another device's merged changes and carries them into an edit mad
   expect(heard).toHaveBeenCalledTimes(1);
   expect(queue.pending()).toEqual({});
 });
+
+it("keeps another window's earlier edit of a day, and saves it first, when the copies can't be stored", async () => {
+  const upload = vi.fn(async () => ({ ok: true }));
+  const window = () => {
+    const queue = createEntrySaveQueue({ upload, notify: () => {}, online: () => true, locks: () => undefined });
+    queue.open("alice");
+    return queue;
+  };
+  const other = window();
+  const mine = window();
+  // The other window's edit waits; this window adds its own on its own view.
+  other.stage("alice", { [day]: first });
+  const setItem = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (key, value) {
+    if (key.startsWith("ovt-pending-bases")) throw new Error("quota");
+    return setItem.call(this, key, value);
+  });
+  expect(mine.stage("alice", { [day]: both })).toBe(true);
+  vi.restoreAllMocks();
+  expect(readPendingSaves("alice")).toEqual({ [day]: both });
+  mine.start("alice");
+  await tick(700);
+  await mine.whenIdle();
+  expect(upload.mock.calls.map(call => call[1])).toEqual([first, both]);
+  expect(readPendingSaves("alice")).toEqual({});
+  expect(mine.pending()).toEqual({});
+});

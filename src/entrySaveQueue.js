@@ -2,8 +2,8 @@ import {
   forgetServerDays, mergeEntryDay, rememberServerDays, restoreServerDays, sameValue, serverDayRecords, settleServerDay,
 } from "./entrySync";
 import {
-  noteSendingEdit, pendingCopy as copyOf, pendingEdits as pairsOf, readPendingBases, readPendingSaves, setPendingEdits as setPairs,
-  writePendingBases, writePendingSaves,
+  noteSendingEdit, pendingCopy as copyOf, pendingEdits as pairsOf, readPendingBases, readPendingEdits, readPendingSaves,
+  setPendingEdits as setPairs, writePendingEdits,
 } from "./pendingSavesStore";
 
 const DEBOUNCE_MS = 700;
@@ -73,9 +73,8 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       owner = nextOwner;
       pauses.clear();
       entries = readPendingSaves(owner);
-      const journal = readPendingSaves(owner);
-      const bases = readPendingBases(owner);
-      mine = new Map(Object.keys(entries).map(day => [day, pairsOf(journal, bases, day).at(-1)?.id]));
+      const stored = readPendingEdits(owner);
+      mine = new Map(Object.keys(entries).map(day => [day, pairsOf(stored, day).at(-1)?.id]));
       failed = false;
       storageRisk = false;
       attempts.clear();
@@ -91,22 +90,13 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     return entries;
   }
 
-  // Store the journal with the copies its days were built on. A journal that
-  // couldn't be written may hold older edits than the copies: keep none.
-  function store(journal, bases) {
-    const written = writePendingSaves(owner, journal);
-    writePendingBases(owner, written ? pickDays(bases, Object.keys(journal).filter(day => journal[day] != null)) : {});
-    return written;
-  }
-
   // Change one day's waiting edits as stored now.
   function updatePairs(day, change) {
-    const journal = readPendingSaves(owner);
-    const bases = readPendingBases(owner);
-    const list = pairsOf(journal, bases, day);
+    const stored = readPendingEdits(owner);
+    const list = pairsOf(stored, day);
     if (change(list) === false) return !storageRisk;
-    setPairs(journal, bases, day, list);
-    return store(journal, bases);
+    setPairs(stored, day, list);
+    return writePendingEdits(owner, stored);
   }
 
   function schedule(day, delay) {
@@ -158,8 +148,9 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       .finally(() => noteSendingEdit(sendingOwner, day, null));
   };
 
-  // Whether `edit` (stored) is this window's waiting day as it shows it.
-  const isMine = (day, edit, view) => edit.id === mine.get(day) && sameValue(edit.payload, view);
+  // Whether `edit` (stored) is this window's waiting day as it shows it. The
+  // journaled edit's id goes with its copy when the copies can't be stored.
+  const isMine = (day, edit, view) => (edit.id === mine.get(day) || edit.id === "journaled") && sameValue(edit.payload, view);
 
   // Runs under the day's lock.
   async function uploadDay(day) {
@@ -181,7 +172,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       if (shownCopy) restoreServerDays(owner, { [day]: shownCopy }, { replace: true });
       else forgetServerDays(owner, [day]);
     };
-    let waiting = pairsOf(readPendingSaves(owner), readPendingBases(owner), day);
+    let waiting = pairsOf(readPendingEdits(owner), day);
     if (!waiting.some(edit => isMine(day, edit, view))) {
       // Another window saved this window's edit of the day, or carried it in
       // its own. Its next edit is built on the day the server takes it in from.
@@ -218,7 +209,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
         else list[index].copy = sent;
       });
       keepShownCopy();
-      waiting = pairsOf(readPendingSaves(owner), readPendingBases(owner), day);
+      waiting = pairsOf(readPendingEdits(owner), day);
     }
   }
 
@@ -249,17 +240,14 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
         } else stored.copy = sent;
       });
     } else {
+      // Without storage this window's days are all there is: its edit is
+      // the newest one stored, if any.
       if (current !== view) carried = carry();
-      const journal = readPendingSaves(owner);
-      const bases = readPendingBases(owner);
-      if (carried) {
-        journal[day] = carried;
-        bases[day] = serverDayRecords(owner, [day])[day];
-      } else {
-        delete journal[day];
-        delete bases[day];
-      }
-      storageRisk = !store(journal, bases);
+      storageRisk = !updatePairs(day, list => {
+        if (!carried) list.pop();
+        else if (list.length) Object.assign(list[list.length - 1], { payload: carried, copy: serverDayRecords(owner, [day])[day] });
+        else list.push({ id: mine.get(day) ?? pairId(), payload: carried, copy: serverDayRecords(owner, [day])[day] });
+      });
     }
     settled(day);
     if (current !== view && !carried) {
@@ -284,12 +272,11 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
   function stage(expectedOwner, days, { requireDurable = false } = {}) {
     if (!owner || owner !== expectedOwner) return false;
     // Other windows' days stay as stored; they aren't this window's to send.
-    const journal = readPendingSaves(owner);
-    const bases = readPendingBases(owner);
+    const stored = readPendingEdits(owner);
     const ids = new Map();
     for (const [day, edit] of Object.entries(days)) {
       const view = entries[day];
-      const list = pairsOf(journal, bases, day);
+      const list = pairsOf(stored, day);
       const newest = list[list.length - 1];
       if (newest && view && (storageRisk || isMine(day, newest, view))) {
         // This window's waiting edit, built on the same copy.
@@ -305,9 +292,9 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
         list.push({ id, payload: edit, copy });
         ids.set(day, id);
       }
-      setPairs(journal, bases, day, list);
+      setPairs(stored, day, list);
     }
-    const written = store(journal, bases);
+    const written = writePendingEdits(owner, stored);
     if (!written && requireDurable) return false;
     entries = { ...entries, ...days };
     for (const [day, id] of ids) mine.set(day, id);

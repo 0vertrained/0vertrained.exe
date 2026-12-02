@@ -486,10 +486,8 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
     if (process.env.SIM_DAY) {
       for (const each of devices) {
         const copy = each.m?.sync.serverCopy(each.owner, process.env.SIM_DAY);
-        const journal = JSON.parse(localStorage.getItem(`ovt-pending-saves-v1-${each.owner}`) || "{}");
-        const bases = JSON.parse(localStorage.getItem(`ovt-pending-bases-v1-${each.owner}`) || "{}");
         const show = c => !c ? "none" : `${c.version} ${brief(c.payload)}${c.sent ? " sent " + brief(c.sent) : ""} att[${(c.attempts || []).map(a => a.id.slice(-4) + "@" + a.expected + ":" + brief(a.saving)).join(";")}]`;
-        const waiting = each.m ? each.m.store.pendingEdits(journal, bases, process.env.SIM_DAY) : [];
+        const waiting = each.m ? each.m.store.pendingEdits(each.m.store.readPendingEdits(each.owner), process.env.SIM_DAY) : [];
         trace(`  [${each.name} view ${brief(each.queue?.pending()[process.env.SIM_DAY])} copy ${show(copy)} | stored ${waiting.map(edit => `{${String(edit.id).slice(-4)} ${brief(edit.payload)} on ${show(edit.copy)}}`).join(" ")}]`);
       }
     }
