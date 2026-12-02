@@ -268,6 +268,7 @@ async function connectStrava(userId, code, acceptedScope, { native = false } = {
     userId,
     provider: PROVIDERS.STRAVA,
     providerUserId: athleteId,
+    link: true,
     accessToken: tokenData.access_token,
     refreshToken: tokenData.refresh_token,
     expiresAt,

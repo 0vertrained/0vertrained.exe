@@ -85,10 +85,16 @@ export function getAiPolicyForProvider(provider, { userOptedIn = true } = {}) {
   };
 }
 
+// `link` marks a connection (from the web callback or the app's confirm): it
+// always writes provider_user_id, as the account the provider named or null
+// when it named none, so a reconnect never keeps an account an earlier
+// connection named. Without it (a token refresh or a legacy migration) the
+// column is written only when given, and otherwise the upsert keeps it.
 export function buildConnectedAccountRecord({
   userId,
   provider,
   providerUserId = null,
+  link = false,
   accessToken,
   refreshToken,
   expiresAt = null,
@@ -103,12 +109,13 @@ export function buildConnectedAccountRecord({
     return null;
   }
   const aiPolicy = getAiPolicyForProvider(provider);
+  const named = providerUserId ? String(providerUserId) : null;
   return {
     user_id: userId,
     provider,
     // Only a connection names the provider account. A token refresh leaves the
     // column out, so the upsert keeps the account it was linked with.
-    ...(providerUserId ? { provider_user_id: String(providerUserId) } : {}),
+    ...(link || named ? { provider_user_id: named } : {}),
     access_token_ciphertext: accessTokenCiphertext,
     refresh_token_ciphertext: refreshTokenCiphertext,
     scopes_granted: Array.isArray(scopes) ? scopes : String(scopes || "").split(/\s+/).filter(Boolean),
@@ -449,15 +456,17 @@ export async function deleteLegacyTokenRow(supabaseUrl, serviceKey, userId, prov
 // The only sanctioned token WRITE path. Encrypts into connected_accounts and,
 // on success, removes the user's plaintext row so it can't go stale-but-live.
 // Returns { ok } or { ok:false, reason } — callers surface the reason.
+// `link: true` for a connection, which always records the provider account
+// (buildConnectedAccountRecord); never for a token refresh.
 export async function persistProviderTokens(supabaseUrl, serviceKey, {
-  userId, provider, providerUserId = null, accessToken, refreshToken,
+  userId, provider, providerUserId = null, link = false, accessToken, refreshToken,
   expiresAt = null, scopes = [], env = process.env,
 } = {}) {
   if (!tokenEncryptionConfigured(env)) {
     return { ok: false, reason: "encryption_not_configured" };
   }
   const result = await mirrorConnectedAccount(supabaseUrl, serviceKey, {
-    userId, provider, providerUserId, accessToken, refreshToken, expiresAt, scopes, env,
+    userId, provider, providerUserId, link, accessToken, refreshToken, expiresAt, scopes, env,
   });
   if (!result?.ok) {
     return { ok: false, reason: result?.reason || `upsert_failed_${result?.status || "unknown"}` };

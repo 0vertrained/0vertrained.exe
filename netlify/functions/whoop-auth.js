@@ -285,6 +285,7 @@ async function connectWhoop(userId, code, { native = false } = {}) {
     userId,
     provider: PROVIDERS.WHOOP,
     providerUserId: memberId,
+    link: true,
     accessToken,
     refreshToken,
     expiresAt,

@@ -785,6 +785,7 @@ async function connectOura(userId, code, redirectUri, { native = false } = {}) {
     userId,
     provider: PROVIDERS.OURA,
     providerUserId: ouraId,
+    link: true,
     accessToken,
     refreshToken,
     expiresAt,
