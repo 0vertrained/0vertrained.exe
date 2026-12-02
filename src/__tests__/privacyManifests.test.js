@@ -4,10 +4,10 @@
 // declare, so scripts/check-privacy-manifests.mjs follows the Xcode build
 // phases to the sources each target compiles (the quality gate runs it).
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { apiUses, findProblems, loadTargets, nativeTargets, parsePlist, stripComments } from "../../scripts/check-privacy-manifests.mjs";
 
@@ -128,6 +128,24 @@ describe("native privacy manifest check", () => {
     const passed = spawnSync(process.execPath, [script, project], { encoding: "utf8" });
     expect(passed.status).toBe(0);
     expect(passed.stdout).toContain("Widget");
+
+    // Run through a symlinked path (macOS /tmp and /var are symlinks), the
+    // check still runs instead of exiting 0 without a word.
+    writeFileSync(join(scratch, "Widget/PrivacyInfo.xcprivacy"), manifest());
+    symlinkSync(join(root, "scripts"), join(scratch, "scripts"), "dir");
+    const linked = spawnSync(process.execPath, [join(scratch, "scripts/check-privacy-manifests.mjs"), project], { encoding: "utf8" });
+    expect(linked.status).toBe(1);
+    expect(linked.stderr).toMatch(/Widget: .*uses systemUptime/);
+  });
+
+  it("checks nothing when another script imports it", () => {
+    scratch = mkdtempSync(join(tmpdir(), "privacy-manifest-"));
+    const importer = join(scratch, "importer.mjs");
+    writeFileSync(importer, `import { findProblems } from ${JSON.stringify(pathToFileURL(script).href)};\nconsole.log(typeof findProblems);\n`);
+    const imported = spawnSync(process.execPath, [importer], { encoding: "utf8" });
+    expect(imported.status).toBe(0);
+    expect(imported.stdout).toBe("function\n");
+    expect(imported.stderr).toBe("");
   });
 });
 

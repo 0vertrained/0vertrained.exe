@@ -7,9 +7,9 @@
 // project.pbxproj. The patterns are deliberately broad: a match that is not a
 // required-reason call should be renamed rather than declared.
 // https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_PROJECT = join(root, "ios/App/App.xcodeproj/project.pbxproj");
@@ -326,7 +326,19 @@ export function loadTargets(projectFile = DEFAULT_PROJECT) {
   }));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Run as a command, not imported. Node loads the script at its real path, so
+// compare real paths: through a symlink (macOS /tmp and /var are symlinks)
+// argv[1] names the link and the checks would silently be skipped.
+function invokedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (invokedDirectly()) {
   const targets = loadTargets(process.argv[2] ? resolve(process.argv[2]) : DEFAULT_PROJECT);
   const problems = findProblems(targets);
   if (problems.length) {
