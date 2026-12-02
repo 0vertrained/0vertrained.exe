@@ -10,6 +10,8 @@
 // was left out of the grant). Strava names it in the token response, WHOOP on
 // every record (the latest cycle), Oura in personal_info. WHOOP_NO_CYCLES is a
 // WHOOP member who has no cycles yet: WHOOP answers with an empty list.
+// `identityStatuses[code]` lists statuses the identity read answers first, one
+// per read (a 429 or 503 that passes), and `identityReads` logs each read's code.
 import { vi } from "vitest";
 
 export const WHOOP_NO_CYCLES = "whoop:no-cycles";
@@ -55,13 +57,15 @@ function violatesChecks(row) {
   return holds && !(row.client === "native" && row.code_ciphertext != null && row.confirm_hash != null);
 }
 
-export function oauthBackend({ sessions = {}, accounts = {} } = {}) {
+export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = {} } = {}) {
   const tables = Object.fromEntries(STATE_TABLES.map(name => [name, new Map()]));
   // connected_accounts, one row per athlete and provider (its unique key).
   const connected = new Map();
   const linked = [];
   const exchanges = [];
   const revocations = [];
+  const identityReads = [];
+  const pendingStatuses = Object.fromEntries(Object.entries(identityStatuses).map(([code, list]) => [code, [...list]]));
   const accountFor = code => Object.hasOwn(accounts, code) ? accounts[code] : "account-" + code;
   const codeOf = headers => (headers.get("authorization") || "").replace(/^Bearer access-/, "");
 
@@ -85,7 +89,10 @@ export function oauthBackend({ sessions = {}, accounts = {} } = {}) {
       });
     }
     if (IDENTITY_URLS[endpoint]) {
-      const account = accountFor(codeOf(headers));
+      const code = codeOf(headers);
+      identityReads.push(code);
+      if (pendingStatuses[code]?.length) return Response.json({}, { status: pendingStatuses[code].shift() });
+      const account = accountFor(code);
       if (IDENTITY_URLS[endpoint] === "whoop") {
         if (account === WHOOP_NO_CYCLES) return Response.json({ records: [] });
         return account == null ? Response.json({}, { status: 403 }) : Response.json({ records: [{ id: 1, user_id: account }] });
@@ -147,5 +154,5 @@ export function oauthBackend({ sessions = {}, accounts = {} } = {}) {
 
   const row = state => [...STATE_TABLES].map(name => tables[name].get(state)).find(Boolean) || null;
   const account = (userId, provider) => connected.get(userId + "|" + provider) || null;
-  return { fetch, tables, connected, linked, exchanges, revocations, row, account };
+  return { fetch, tables, connected, linked, exchanges, revocations, identityReads, row, account };
 }

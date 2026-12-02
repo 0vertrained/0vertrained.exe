@@ -44,6 +44,13 @@ describe("reading the return", () => {
       .toBe("Whoop didn't connect: the connection couldn't be finished. You can try again below.");
   });
 
+  it("asks for Personal info when Oura wouldn't say which account the app connected", () => {
+    expect(readOAuthReturn(loc("/settings?oura_error=oura_personal_scope_missing")).notice).toMatchObject({
+      provider: "oura", status: "error", tone: "error",
+      text: "Oura didn't connect: it didn't share Personal info, which 0VERTRAINED uses only to check which Oura account this is. Connect again below and leave Personal info on.",
+    });
+  });
+
   it("reads Strava's pass-through exchange errors as a sign-in that didn't complete", () => {
     // strava-auth.js forwards the provider's own message or strava_token_<status>.
     for (const raw of ["Bad Request", "strava_token_401", "invalid_grant", "Unauthorized"]) {
@@ -94,6 +101,7 @@ describe("in step with the callbacks", () => {
     ["_native-oauth.js", '"state_expired"'],
     ["_native-oauth.js", '"not_authenticated"'],
     ["_native-oauth.js", '"connection_failed"'],
+    ["oura-auth.js", '"oura_personal_scope_missing"'],
   ])("%s sends %s…", (file, marker) => {
     expect(fn(file)).toContain(marker);
   });

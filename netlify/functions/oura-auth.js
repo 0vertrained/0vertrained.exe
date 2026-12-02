@@ -40,6 +40,8 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 // Treat an access token with <= 5 minutes of life left as due for refresh so
 // /status can self-heal before the token actually expires (no reconnect prompt).
 const TOKEN_NEAR_EXPIRY_MS = 5 * 60 * 1000;
+// The pause before reading personal_info again after a 429 or a 5xx.
+const IDENTITY_RETRY_MS = 250;
 
 function mergePayloadData(existingPayload, nextPayload) {
   const existingData = Array.isArray(existingPayload?.data) ? existingPayload.data : [];
@@ -715,16 +717,28 @@ async function handleConfirm(req) {
   return grant.response || confirmResponse(await connectOura(grant.userId, grant.code, resolveOuraRedirectUri(req), { native: true }));
 }
 
-// The Oura user a token belongs to (personal_info's id, under the `personal`
-// scope the app asks for), or null when Oura doesn't say.
-async function ouraUserId(accessToken) {
-  try {
-    const r = await fetch(`${OURA_API_BASE}/personal_info`, { headers: { "Authorization": `Bearer ${accessToken}` } });
-    if (!r.ok) return null;
-    const id = (await r.json())?.id;
-    return typeof id === "string" && id ? id : null;
-  } catch {
-    return null;
+// The Oura user a token belongs to: personal_info's id, under the `personal`
+// scope the app asks for. Resolves { id } when Oura names the user,
+// { id: null, denied: true } when Oura refuses the read (401 or 403: right
+// after a token exchange, the athlete turned Personal info off), and
+// { id: null } when Oura can't answer. A 429, a 5xx or a network failure is
+// tried once more first.
+export async function ouraUserId(accessToken) {
+  for (let attempt = 1; ; attempt += 1) {
+    let r;
+    try {
+      r = await fetch(`${OURA_API_BASE}/personal_info`, { headers: { "Authorization": `Bearer ${accessToken}` } });
+    } catch {
+      r = null;
+    }
+    if (r?.ok) {
+      const id = (await r.json().catch(() => null))?.id;
+      return { id: typeof id === "string" && id ? id : null };
+    }
+    if (r && (r.status === 401 || r.status === 403)) return { id: null, denied: true };
+    const transient = !r || r.status === 429 || r.status >= 500;
+    if (!transient || attempt === 2) return { id: null };
+    await new Promise(resolve => setTimeout(resolve, IDENTITY_RETRY_MS));
   }
 }
 
@@ -769,7 +783,12 @@ async function connectOura(userId, code, redirectUri, { native = false } = {}) {
   const expiresIn = tokenData.expires_in || 3600;
   if (!accessToken || !refreshToken) return { error: "invalid_token_response" };
 
-  const ouraId = await ouraUserId(accessToken);
+  const identity = await ouraUserId(accessToken);
+  const ouraId = identity.id;
+  // The app links only an Oura user it can name. When Oura refuses the read,
+  // the athlete turned Personal info off, so say that instead of a bare
+  // connection_failed.
+  if (native && identity.denied) return { error: "oura_personal_scope_missing" };
   const refused = await refuseProviderAccountLink(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     provider: PROVIDERS.OURA, providerUserId: ouraId, userId, native,
   });

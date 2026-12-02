@@ -47,6 +47,8 @@ function reasonFor(code) {
   if (code === "state_expired") return "the sign-in expired";
   if (code === "not_authenticated") return "you were signed out";
   if (code === "connection_failed") return "the connection couldn't be finished";
+  // The iPhone app links only an Oura account it can name (oura-auth.js).
+  if (code === "oura_personal_scope_missing") return "it didn't share Personal info, which 0VERTRAINED uses only to check which Oura account this is";
   if (code === "access_denied") return "access wasn't granted";
   if (code === "network_error") return "the provider couldn't be reached";
   if (code === "server_error" || code === "temporarily_unavailable") return "the provider had a temporary problem";
@@ -55,6 +57,12 @@ function reasonFor(code) {
   if (code === "storage_failed" || code === "token_store_failed") return "the connection couldn't be saved";
   if (code.includes("token") || code.includes("grant") || code === "badrequest" || code === "unauthorized") return "the sign-in couldn't be completed";
   return null;
+}
+
+// What to do next, when trying again needs more than tapping Connect.
+function nextStepFor(code) {
+  if (code === "oura_personal_scope_missing") return "Connect again below and leave Personal info on.";
+  return "You can try again below.";
 }
 
 /**
@@ -72,7 +80,7 @@ export function readOAuthReturn(loc) {
       const detail = reason ? `: ${reason}` : code ? ` (${code})` : "";
       return {
         section: "integrations",
-        notice: { provider: p.id, status: "error", tone: "error", text: `${p.label} didn't connect${detail}. You can try again below.` },
+        notice: { provider: p.id, status: "error", tone: "error", text: `${p.label} didn't connect${detail}. ${nextStepFor(code)}` },
       };
     }
     if (p.connected(params)) {

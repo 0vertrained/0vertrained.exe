@@ -373,7 +373,8 @@ describe.each(["whoop", "oura", "strava"])("a %s account links to one 0VERTRAINE
     useBackend({ sessions, accounts: { unnamed: null } });
     const app = await connectInApp(provider, "athlete-token", "unnamed");
     expect(app.status).toBe(502);
-    expect(await app.json()).toEqual({ error: "connection_failed" });
+    // Oura refuses the read when Personal info was turned off, and says so.
+    expect(await app.json()).toEqual({ error: provider === "oura" ? "oura_personal_scope_missing" : "connection_failed" });
     expect(backend.linked).toEqual([]);
     // The web callback links only in the browser that started the connection.
     expect(await connectOnWeb(provider, "athlete-token", "unnamed")).not.toMatch(/_error=/);
@@ -412,5 +413,41 @@ describe.each(["whoop", "oura", "strava"])("a %s account links to one 0VERTRAINE
     expect(await app.json()).toEqual({ error: "connection_failed" });
     expect(await connectOnWeb(provider, "athlete-token", "provider-code")).toContain(`${provider}_error=connection_failed`);
     expect(backend.linked).toEqual([]);
+  });
+});
+
+// personal_info names the Oura account an app connection links.
+describe("Oura's Personal info in an app connection", () => {
+  const sessions = { "athlete-token": "athlete-1" };
+
+  it.each([401, 403])("says Personal info is off when Oura refuses the read with %i, and links nothing", async status => {
+    useBackend({ sessions, identityStatuses: { "no-personal": [status] } });
+    const app = await connectInApp("oura", "athlete-token", "no-personal");
+    expect(app.status).toBe(502);
+    expect(await app.json()).toEqual({ error: "oura_personal_scope_missing" });
+    expect(backend.identityReads).toEqual(["no-personal"]);
+    expect(backend.linked).toEqual([]);
+  });
+
+  it.each([429, 500, 503])("reads it once more after a %i and links the account it names", async status => {
+    useBackend({ sessions, identityStatuses: { busy: [status] } });
+    const app = await connectInApp("oura", "athlete-token", "busy");
+    expect(await app.json()).toEqual({ connected: true });
+    expect(backend.identityReads).toEqual(["busy", "busy"]);
+    expect(backend.account("athlete-1", "oura").provider_user_id).toBe("account-busy");
+  });
+
+  it("still refuses a connection Oura can't name on the second read", async () => {
+    useBackend({ sessions, identityStatuses: { down: [503, 502] } });
+    const app = await connectInApp("oura", "athlete-token", "down");
+    expect(await app.json()).toEqual({ error: "connection_failed" });
+    expect(backend.identityReads).toEqual(["down", "down"]);
+    expect(backend.linked).toEqual([]);
+  });
+
+  it("links on the web when Personal info is off, as before", async () => {
+    useBackend({ sessions, identityStatuses: { "no-personal": [403] } });
+    expect(await connectOnWeb("oura", "athlete-token", "no-personal")).not.toMatch(/_error=/);
+    expect(backend.account("athlete-1", "oura")).toHaveProperty("provider_user_id", null);
   });
 });
