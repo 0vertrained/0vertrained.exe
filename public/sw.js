@@ -160,17 +160,38 @@ self.addEventListener("notificationclick", (event) => {
   } catch {
     target = "/";
   }
-  // An open window is told where to go (src/pwa.js passes it to the app,
-  // which reads ?tab=) and brought forward; otherwise a new one opens there.
+  // A window running the app is told where to go (src/pwa.js passes it to
+  // the app, which reads ?tab=) and brought forward. A window on a static
+  // page (the legal pages, the training guide) can't act on that message, so
+  // it is taken to the link instead; otherwise a new window opens there.
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
-      for (const client of clientList) {
-        if ("focus" in client) {
-          client.postMessage({ type: "ovt:open", url: target });
-          return client.focus();
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clientList) => {
+      const app = clientList.find((client) => runsApp(client) && "focus" in client);
+      if (app) {
+        app.postMessage({ type: "ovt:open", url: target });
+        return app.focus();
+      }
+      const other = clientList.find((client) => "navigate" in client);
+      if (other) {
+        try {
+          const opened = await other.navigate(target);
+          return opened ? opened.focus() : undefined;
+        } catch {
+          // Not this worker's window: open a new one below.
         }
       }
       return self.clients.openWindow(target);
     }),
   );
 });
+
+// The static pages served beside the app (/legal/*.html,
+// /training-guide.html) don't load it, so they can't act on ovt:open.
+function runsApp(client) {
+  try {
+    const { pathname } = new URL(client.url);
+    return !pathname.startsWith("/legal/") && !pathname.endsWith(".html");
+  } catch {
+    return false;
+  }
+}

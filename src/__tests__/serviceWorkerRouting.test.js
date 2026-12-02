@@ -63,13 +63,56 @@ function tap(handlers, url) {
 }
 
 it("takes an open window to the tapped notification's link and brings it forward", async () => {
-  const client = { postMessage: vi.fn(), focus: vi.fn(async () => client) };
+  const client = { url: origin + "/?tab=Today", postMessage: vi.fn(), focus: vi.fn(async () => client), navigate: vi.fn() };
   const clients = { matchAll: vi.fn(async () => [client]), openWindow: vi.fn() };
   const { handlers } = loadWorker({ fetch: async () => new Response(""), clients });
   await tap(handlers, "/?tab=Recovery");
   expect(client.postMessage).toHaveBeenCalledWith({ type: "ovt:open", url: "/?tab=Recovery" });
   expect(client.focus).toHaveBeenCalled();
+  expect(client.navigate).not.toHaveBeenCalled();
   expect(clients.openWindow).not.toHaveBeenCalled();
+});
+
+const staticPage = (path, navigate) => {
+  const client = { url: origin + path, postMessage: vi.fn(), focus: vi.fn(async () => client), navigate };
+  return client;
+};
+
+it("prefers a window running the app over one on a legal page or the training guide", async () => {
+  const legal = staticPage("/legal/privacy.html", vi.fn());
+  const guide = staticPage("/training-guide.html", vi.fn());
+  const app = staticPage("/", vi.fn());
+  const clients = { matchAll: vi.fn(async () => [legal, guide, app]), openWindow: vi.fn() };
+  const { handlers } = loadWorker({ fetch: async () => new Response(""), clients });
+  await tap(handlers, "/?tab=Recovery");
+  expect(app.postMessage).toHaveBeenCalledWith({ type: "ovt:open", url: "/?tab=Recovery" });
+  expect(app.focus).toHaveBeenCalled();
+  for (const page of [legal, guide]) {
+    expect(page.postMessage).not.toHaveBeenCalled();
+    expect(page.navigate).not.toHaveBeenCalled();
+  }
+  expect(clients.openWindow).not.toHaveBeenCalled();
+});
+
+it("takes a window on a legal page to the link instead of messaging it", async () => {
+  const navigated = { focus: vi.fn(async () => navigated) };
+  const legal = staticPage("/legal/terms.html", vi.fn(async () => navigated));
+  const clients = { matchAll: vi.fn(async () => [legal]), openWindow: vi.fn() };
+  const { handlers } = loadWorker({ fetch: async () => new Response(""), clients });
+  await tap(handlers, "/?tab=Recovery");
+  expect(legal.postMessage).not.toHaveBeenCalled();
+  expect(legal.navigate).toHaveBeenCalledWith("/?tab=Recovery");
+  expect(navigated.focus).toHaveBeenCalled();
+  expect(clients.openWindow).not.toHaveBeenCalled();
+});
+
+it("opens a new window when a static page's window can't be navigated", async () => {
+  const guide = staticPage("/training-guide.html", vi.fn(async () => { throw new TypeError("not controlled"); }));
+  const clients = { matchAll: vi.fn(async () => [guide]), openWindow: vi.fn(async () => null) };
+  const { handlers } = loadWorker({ fetch: async () => new Response(""), clients });
+  await tap(handlers, "/?tab=Recovery");
+  expect(guide.postMessage).not.toHaveBeenCalled();
+  expect(clients.openWindow).toHaveBeenCalledWith("/?tab=Recovery");
 });
 
 it("opens a window at the link when none is open, and never leaves the origin", async () => {
