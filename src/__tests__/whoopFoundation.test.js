@@ -27,6 +27,8 @@ const read = (p) => readFileSync(resolve(repoRoot, p), "utf8");
 const migrationSql = read("supabase/migration_add_whoop.sql");
 const migrationLower = migrationSql.toLowerCase();
 const fnSrc = read("netlify/functions/whoop-auth.js");
+// The authorize address and scopes every provider's start shares.
+const authorizeSrc = read("netlify/functions/_provider-authorize.js");
 const authSrc = read("src/whoop/auth.js");
 const dataSrc = read("src/whoop/dataLoading.js");
 const settingsSrc = read("src/SettingsScreen.jsx");
@@ -87,10 +89,11 @@ describe("V2.9 migration — tables + RLS + grants", () => {
 // Netlify function security
 describe("V2.9 whoop-auth.js — OAuth + sync security", () => {
   test("uses the documented Whoop URLs, v2 base, and requested scopes", () => {
-    expect(fnSrc).toContain("https://api.prod.whoop.com/oauth/oauth2/auth");
+    expect(authorizeSrc).toContain("https://api.prod.whoop.com/oauth/oauth2/auth");
     expect(fnSrc).toContain("https://api.prod.whoop.com/oauth/oauth2/token");
     expect(fnSrc).toContain("https://api.prod.whoop.com/developer/v2");
-    expect(fnSrc).toContain("read:recovery read:sleep read:cycles read:workout offline");
+    expect(authorizeSrc).toContain("read:recovery read:sleep read:cycles read:workout offline");
+    expect(fnSrc).toMatch(/providerAuthorizeUrl\(PROVIDERS\.WHOOP, state, req\)/);
   });
 
   test("mints an exactly-8-char state and stores it in whoop_oauth_state", () => {
