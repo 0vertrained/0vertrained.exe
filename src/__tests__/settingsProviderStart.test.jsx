@@ -49,6 +49,31 @@ describe("connecting a wearable in the iPhone app", () => {
     expect(screen.queryByText("Connection closed. You can try again.")).toBeNull();
   });
 
+  // The app's sign-in can also fail before it opens (DevicePlugin.swift).
+  // Older app builds reject with the same messages but no code.
+  const nativeStartFailures = [
+    ["the address is refused", { code: "start_failed", message: "The provider authorization address is invalid." }],
+    ["the session can't open", { code: "start_failed", message: "Could not open the provider authorization session." }],
+    ["another sign-in is still open", { code: "busy", message: "Return to the app before starting another connection." }],
+    ["the session fails to show", { code: "session_failed", message: "The provider authorization session failed." }],
+    ["an older app can't open the session", { message: "Could not open the provider authorization session." }],
+    ["an older app refuses the address", { message: "The provider authorization address is invalid." }],
+    ["an older app can't build the address", { message: "Could not start authorization." }],
+  ];
+  describe.each(PROVIDERS)("$label", ({ id, label, card: heading, button }) => {
+    it.each(nativeStartFailures)("says it couldn't start when %s", async (_case, failure) => {
+      fetch.mockImplementation(async path => String(path).includes("?client=native")
+        ? Response.json({ url: `https://provider.example/authorize?state=native-${id}` })
+        : Response.json({}, { status: 404 }));
+      authorizeProvider.mockImplementation(async () => { throw Object.assign(new Error(failure.message), failure); });
+      renderIntegrations();
+      fireEvent.click(await card(heading).findByRole("button", { name: button }));
+      expect(await card(heading).findByText(`Could not start ${label} connection.`)).toBeTruthy();
+      expect(authorizeProvider).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText("Connection closed. You can try again.")).toBeNull();
+    });
+  });
+
   it.each(PROVIDERS)("says the $label sign-in was closed when the athlete closes it", async ({ id, card: heading, button }) => {
     fetch.mockImplementation(async path => String(path).includes("?client=native")
       ? Response.json({ url: `https://provider.example/authorize?state=native-${id}` })

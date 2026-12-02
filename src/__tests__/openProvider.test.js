@@ -112,6 +112,28 @@ describe("in the iPhone app", () => {
     const error = await openProvider(webUrl, "whoop").catch(failure => failure);
     expect(error.message).toBe("Provider authorization closed.");
     expect(error.code).toBeUndefined();
+    authorizeProvider.mockRejectedValueOnce(Object.assign(new Error("Provider authorization closed."), { code: "closed" }));
+    expect((await openProvider(webUrl, "whoop").catch(failure => failure)).code).toBe("closed");
+  });
+
+  // DevicePlugin.authorizeProvider rejects before the sign-in opens with a
+  // code; older app builds reject the same way with only the message.
+  it.each([
+    [{ code: "start_failed", message: "The provider authorization address is invalid." }],
+    [{ code: "start_failed", message: "Could not start authorization." }],
+    [{ code: "start_failed", message: "Could not open the provider authorization session." }],
+    [{ code: "busy", message: "Return to the app before starting another connection." }],
+    [{ code: "session_failed", message: "The provider authorization session failed." }],
+    [{ message: "The provider authorization address is invalid." }],
+    [{ message: "Could not start authorization." }],
+    [{ message: "Could not open the provider authorization session." }],
+    [{ message: "Return to the app before starting another connection." }],
+  ])("calls a sign-in the app couldn't open a failed start: %o", async (failure) => {
+    authorizeProvider.mockRejectedValueOnce(Object.assign(new Error(failure.message), failure));
+    const error = await openProvider(webUrl, "whoop").catch(caught => caught);
+    expect(error).toMatchObject({ code: START_FAILED, message: failure.message });
+    expect(confirmCall()).toBeUndefined();
+    expect(location.assign).not.toHaveBeenCalled();
   });
 
   it("uses Oura's own return marker", async () => {

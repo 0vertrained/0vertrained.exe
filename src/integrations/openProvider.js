@@ -28,6 +28,29 @@ function startFailure(message, cause) {
   return Object.assign(new Error(message, cause ? { cause } : undefined), { code: START_FAILED });
 }
 
+// OTDevice.authorizeProvider (ios/App/App/DevicePlugin.swift) rejects with
+// these codes when the sign-in never opened: an address it won't open, one
+// already open ("busy"), or a session iOS couldn't show. App builds from
+// before the codes reject with only these messages. Anything else, such as
+// the athlete closing the sign-in ("closed"), passes through unchanged.
+const NATIVE_START_CODES = new Set([START_FAILED, "busy", "session_failed"]);
+const NATIVE_START_MESSAGES = new Set([
+  "The provider authorization address is invalid.",
+  "Could not start authorization.",
+  "Could not open the provider authorization session.",
+  "Return to the app before starting another connection.",
+]);
+async function authorizeInApp(device, options) {
+  try {
+    return await device.authorizeProvider(options);
+  } catch (error) {
+    if (NATIVE_START_CODES.has(error?.code) || NATIVE_START_MESSAGES.has(error?.message)) {
+      throw startFailure(error.message || "Could not start the connection.", error);
+    }
+    throw error;
+  }
+}
+
 function appRequest(path, session, options = {}) {
   return appApiFetch(path, {
     ...options,
@@ -81,7 +104,7 @@ export async function openProvider(url, provider) {
   }
   const session = await currentCloudSession().catch(error => { throw startFailure("Sign in to connect a provider.", error); });
   if (!session) throw startFailure("Sign in to connect a provider.");
-  const { search } = await device.authorizeProvider({ url: await startNative(provider, session), provider });
+  const { search } = await authorizeInApp(device, { url: await startNative(provider, session), provider });
   let params = new URLSearchParams(search);
   if (params.get("status") === "confirm") {
     const outcome = await confirmNative(provider, params);
