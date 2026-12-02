@@ -25,18 +25,24 @@ function roundToIncrement(value, increment) {
   return Math.max(0, Math.round(value / step) * step);
 }
 
+// The smallest kilogram plate change: a pair of 1.25 kg plates.
+const KG_PLATE_GRID = 2.5;
+
 // Loads are stored in pounds, but a kilogram lifter loads kilogram plates.
 // A load step (5 lb, or 2.5 kg) happens in the athlete's own unit. In
-// kilograms a changed load is then rounded to the step, since a load logged
-// in pounds (225 lb is 102.06 kg) plus 2.5 kg is no plate load, and goes back
-// to stored pounds so it reads as an exact kilogram load; a load the change
-// leaves alone keeps its stored pounds. In pounds this is the plain
-// arithmetic it always was.
+// kilograms a changed load is then rounded to the plate grid, since a load
+// logged in pounds (225 lb is 102.06 kg) plus 2.5 kg is no plate load, and
+// goes back to stored pounds so it reads as an exact kilogram load; a load the
+// change leaves alone keeps its stored pounds. The grid is 2.5 kg even for a
+// lift that steps 5 kg (a 10 lb leg press): 102.5 kg plus 5 kg is 107.5 kg,
+// not 110. `change` gets the grid to round to as its second argument. In
+// pounds this is the plain arithmetic it always was, on the step.
 function changeLoad(pounds, unit, step, change) {
-  if (unit !== "kg") return change(pounds);
+  if (unit !== "kg") return change(pounds, step);
+  const grid = Math.min(step, KG_PLATE_GRID);
   const shown = toDisplayWeight(pounds, "kg");
-  const changed = change(shown);
-  return changed === shown ? pounds : toStoredWeight(roundToIncrement(changed, step), "kg");
+  const changed = change(shown, grid);
+  return changed === shown ? pounds : toStoredWeight(roundToIncrement(changed, grid), "kg");
 }
 
 // A set loaded within half a step of the target is the target. That absorbs
@@ -403,7 +409,7 @@ export function buildExercisePrescription({ data, exercise, todayKey, currentSes
   // pain flag or a stall.
   const bodyweightMode = mode === TRACKING_MODES.BODYWEIGHT_REPS;
   const atBodyweight = bodyweightMode && lastWeight <= 0;
-  const stepBackWeight = changeLoad(lastWeight, unit, step, w => roundToIncrement(Math.max(bodyweightMode ? 0 : step, w - step), step));
+  const stepBackWeight = changeLoad(lastWeight, unit, step, (w, grid) => roundToIncrement(Math.max(bodyweightMode ? 0 : step, w - step), grid));
   if (adverseTechnique) {
     const rationale = atBodyweight
       ? (last.pain ? "Discomfort was flagged. Use an easier variation and only pain-free, controlled reps." : "Form broke down. Use an easier variation and rebuild clean reps.")
@@ -439,7 +445,7 @@ export function buildExercisePrescription({ data, exercise, todayKey, currentSes
       rationale: "Choose a harder bodyweight variation or reduce support using the exercise notes. Restart at the lower rep target." }), mode };
   }
   if (hitUpper && !grinding && !missingEffort) {
-    const targetWeight = changeLoad(lastWeight, unit, step, w => roundToIncrement(w + step, step));
+    const targetWeight = changeLoad(lastWeight, unit, step, (w, grid) => roundToIncrement(w + step, grid));
     return { ...prescriptionBase({
       kind: "add_load", exercise, sessions, range, targetSets, targetWeight,
       targetReps: Array(targetSets).fill(range.min),

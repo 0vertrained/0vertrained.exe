@@ -79,6 +79,35 @@ describe("kilogram targets", () => {
     expect(prescribe(bench, sets.map((set) => ({ ...set, pain: true })), "lb").targetWeights).toEqual([220, 180, 180]);
   });
 
+  // A 10 lb lift steps 5 kg, but kilogram plates go up in 2.5 kg: a changed
+  // load lands on that grid, not on a 5 kg one that would skip a plate.
+  it.each(["Leg Press", "Deadlift"])("moves a %s's top and back-off sets one 5 kg step, on the 2.5 kg grid", (name) => {
+    const lift = { name, sets: 3, reps: 8, rir: "1–2" };
+    const sets = [{ weight: kg(102.5), reps: "8" }, { weight: kg(82.5), reps: "8" }, { weight: kg(82.5), reps: "8" }];
+    expect(prescribe(lift, sets, "kg").targetWeights.map(shown)).toEqual([107.5, 87.5, 87.5]);
+    expect(prescribe(lift, sets.map((set) => ({ ...set, pain: true })), "kg").targetWeights.map(shown)).toEqual([97.5, 77.5, 77.5]);
+  });
+
+  it.each(["Leg Press", "Deadlift"])("moves a %s's straight sets one 5 kg step, on the 2.5 kg grid", (name) => {
+    const lift = { name, sets: 3, reps: "6-8" };
+    const out = prescribe(lift, [8, 8, 8].map((reps) => ({ weight: kg(102.5), reps: String(reps) })), "kg");
+    expect(out.kind).toBe("add_load");
+    expect(shown(out.targetWeight)).toBe(107.5);
+    const flagged = prescribe(lift, [8, 8, 8].map((reps) => ({ weight: kg(102.5), reps: String(reps), pain: true })), "kg");
+    expect(flagged.kind).toBe("reduce_load");
+    expect(shown(flagged.targetWeight)).toBe(97.5);
+  });
+
+  it("keeps a pound lifter's 10 lb steps exactly as before", () => {
+    const legPress = { name: "Leg Press", sets: 3, reps: 8, rir: "1–2" };
+    const sets = [{ weight: "225", reps: "8" }, { weight: "185", reps: "8" }, { weight: "185", reps: "8" }];
+    expect(prescribe(legPress, sets, "lb").targetWeights).toEqual([235, 195, 195]);
+    expect(prescribe(legPress, sets.map((set) => ({ ...set, pain: true })), "lb").targetWeights).toEqual([215, 175, 175]);
+    const straight = { name: "Leg Press", sets: 3, reps: "6-8" };
+    expect(prescribe(straight, [8, 8, 8].map((reps) => ({ weight: "225", reps: String(reps) })), "lb").targetWeight).toBe(240);
+    expect(prescribe(straight, [8, 8, 8].map((reps) => ({ weight: "225", reps: String(reps), pain: true })), "lb").targetWeight).toBe(220);
+  });
+
   it("keeps a load the targets leave alone exactly as logged", () => {
     const bench = { name: "Bench Press", sets: 3, reps: 8, rir: "1–2", weightIncrement: 5 };
     // Only the top set reached the ceiling; the back-off sets repeat 185 lb.
