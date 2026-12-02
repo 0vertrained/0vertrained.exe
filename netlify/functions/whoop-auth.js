@@ -1,9 +1,10 @@
 import { finishNativeProvider } from "./_ios-provider.js";
 import { claimNativeGrant, confirmResponse, holdNativeGrant, wantsNativeClient } from "./_native-oauth.js";
 import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
+import { WHOOP_SCOPES, providerAuthorizeUrl } from "./_provider-authorize.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/whoop-auth.js
-import { PROVIDERS, consumeProviderOAuthState, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
+import { PROVIDERS, consumeProviderOAuthState, refuseProviderAccountLink, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 
 // Whoop OAuth flow + manual sync handler
 //
@@ -35,13 +36,8 @@ import { PROVIDERS, consumeProviderOAuthState, resolveProviderTokens, persistPro
 // • We never log access_token, refresh_token, client_secret, Authorization
 //   headers, raw Whoop payloads, or full failing rows.
 
-const WHOOP_AUTH_URL = "https://api.prod.whoop.com/oauth/oauth2/auth";
 const WHOOP_TOKEN_URL = "https://api.prod.whoop.com/oauth/oauth2/token";
 const WHOOP_API_BASE = "https://api.prod.whoop.com/developer/v2";
-
-// Whoop user-data scopes for the Foundation sprint. `offline` is required to
-// receive a refresh token so manual sync can run after the access token expires.
-const WHOOP_SCOPES = "read:recovery read:sleep read:cycles read:workout offline";
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 const STATE_LEN = 8;
@@ -157,13 +153,7 @@ async function handleAuth(req) {
     return json({ error: "Could not start Whoop connection" }, 502);
   }
 
-  const authorizeUrl = new URL(WHOOP_AUTH_URL);
-  authorizeUrl.searchParams.set("client_id", WHOOP_CLIENT_ID);
-  authorizeUrl.searchParams.set("redirect_uri", WHOOP_REDIRECT_URI);
-  authorizeUrl.searchParams.set("response_type", "code");
-  authorizeUrl.searchParams.set("scope", WHOOP_SCOPES);
-  authorizeUrl.searchParams.set("state", state);
-
+  const authorizeUrl = providerAuthorizeUrl(PROVIDERS.WHOOP, state, req);
   const wantsJson = (req.headers.get("accept") || "").includes("application/json");
   const response = wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString());
   // The app confirms a native connection itself, so only the web gets the binding cookie.
@@ -212,13 +202,30 @@ async function handleConfirm(req) {
     return json({ error: "Server not configured" }, 500);
   }
   const grant = await claimNativeGrant(req, PROVIDERS.WHOOP);
-  return grant.response || confirmResponse(await connectWhoop(grant.userId, grant.code));
+  return grant.response || confirmResponse(await connectWhoop(grant.userId, grant.code, { native: true }));
+}
+
+// The WHOOP member a token belongs to, or null when WHOOP doesn't say. Every
+// WHOOP record names its member, and the app reads cycles already, so the
+// latest cycle answers without asking for the profile (name and email) scope.
+// A member with no cycles yet can't be named.
+async function whoopMemberId(accessToken) {
+  try {
+    const r = await fetch(`${WHOOP_API_BASE}/cycle?limit=1`, { headers: { "Authorization": `Bearer ${accessToken}` } });
+    if (!r.ok) return null;
+    const id = (await r.json())?.records?.[0]?.user_id;
+    return id == null || id === "" ? null : String(id);
+  } catch {
+    return null;
+  }
 }
 
 // The last step of every connection, from the web callback or the app's
-// confirm: exchanges the code and saves the tokens for userId, then syncs.
-// Resolves { ok: true } or { error } with a code src/oauthReturn.js reads.
-async function connectWhoop(userId, code) {
+// confirm: exchanges the code and saves the tokens for userId, unless that
+// WHOOP member is linked to another account here (refuseProviderAccountLink),
+// then syncs. Resolves { ok: true } or { error } with a code
+// src/oauthReturn.js reads.
+async function connectWhoop(userId, code, { native = false } = {}) {
   const WHOOP_CLIENT_ID = process.env.WHOOP_CLIENT_ID;
   const WHOOP_CLIENT_SECRET = process.env.WHOOP_CLIENT_SECRET;
   const WHOOP_REDIRECT_URI = process.env.WHOOP_REDIRECT_URI;
@@ -255,6 +262,12 @@ async function connectWhoop(userId, code) {
   const scope = tokenData.scope || WHOOP_SCOPES;
   if (!accessToken || !refreshToken) return { error: "invalid_token_response" };
 
+  const memberId = await whoopMemberId(accessToken);
+  const refused = await refuseProviderAccountLink(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    provider: PROVIDERS.WHOOP, providerUserId: memberId, userId, native,
+  });
+  if (refused) return { error: refused };
+
   const expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
   // Encrypted-only persistence — same stance as Oura: connected_accounts
   // is the sole token store, a successful persist deletes any surviving
@@ -263,6 +276,7 @@ async function connectWhoop(userId, code) {
   const persisted = await persistProviderTokens(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     userId,
     provider: PROVIDERS.WHOOP,
+    providerUserId: memberId,
     accessToken,
     refreshToken,
     expiresAt,

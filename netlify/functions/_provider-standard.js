@@ -106,7 +106,9 @@ export function buildConnectedAccountRecord({
   return {
     user_id: userId,
     provider,
-    provider_user_id: providerUserId,
+    // Only a connection names the provider account. A token refresh leaves the
+    // column out, so the upsert keeps the account it was linked with.
+    ...(providerUserId ? { provider_user_id: String(providerUserId) } : {}),
     access_token_ciphertext: accessTokenCiphertext,
     refresh_token_ciphertext: refreshTokenCiphertext,
     scopes_granted: Array.isArray(scopes) ? scopes : String(scopes || "").split(/\s+/).filter(Boolean),
@@ -145,6 +147,43 @@ export async function mirrorConnectedAccount(supabaseUrl, serviceKey, params) {
   const record = buildConnectedAccountRecord(params);
   if (!record) return { ok: false, skipped: true, reason: "encryption_not_configured_or_invalid_record" };
   return await upsertConnectedAccount(supabaseUrl, serviceKey, record);
+}
+
+// One provider account (a Strava athlete, a WHOOP member, an Oura user) links
+// to one 0VERTRAINED account. Every connection checks it before saving
+// anything, from the web callback or the iPhone app's confirm:
+// • Linked to another account here: refused with the generic
+//   state_token_mismatch, and nothing changes for that account. The new
+//   tokens are dropped unsaved, not revoked: Strava's deauthorize and WHOOP's
+//   user access endpoint end this app's whole authorization for the provider
+//   account, so revoking would also disconnect the athlete who holds the link.
+// • Linked to this account (a reconnect) or to none: goes ahead.
+// • Not named by the provider: goes ahead on the web, whose callback links
+//   only in the browser that started the connection (_oauth-binding.js), and
+//   is refused in the app, whose confirmation token another app on the same
+//   device can receive (_native-oauth.js).
+// This is what keeps a connection someone else started, and confirmed with a
+// token they intercepted, away from an athlete who already linked the account.
+// Resolves null to go ahead, or the error code to refuse with.
+export async function refuseProviderAccountLink(supabaseUrl, serviceKey, { provider, providerUserId, userId, native = false } = {}) {
+  if (!providerUserId) return native ? "connection_failed" : null;
+  if (!supabaseUrl || !serviceKey || !provider || !userId) return "connection_failed";
+  const query = new URLSearchParams({
+    provider: "eq." + provider,
+    provider_user_id: "eq." + String(providerUserId),
+    user_id: "neq." + userId,
+    select: "user_id",
+    limit: "1",
+  });
+  try {
+    const r = await fetch(`${supabaseUrl}/rest/v1/connected_accounts?${query}`, { headers: serviceHeaders(serviceKey) });
+    const rows = r.ok ? await r.json() : null;
+    // Refuse rather than guess when the lookup can't answer.
+    if (!Array.isArray(rows)) return "connection_failed";
+    return rows.some(row => row?.user_id && row.user_id !== userId) ? "state_token_mismatch" : null;
+  } catch {
+    return "connection_failed";
+  }
 }
 
 export function serviceHeaders(serviceKey, extra = {}) {
@@ -560,6 +599,7 @@ export default {
   buildConnectedAccountRecord,
   upsertConnectedAccount,
   mirrorConnectedAccount,
+  refuseProviderAccountLink,
   serviceHeaders,
   json,
   redirect,

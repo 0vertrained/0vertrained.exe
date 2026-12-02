@@ -35,7 +35,7 @@ describe("reading the return", () => {
 
   it("puts the browser binding and the iPhone app's confirm codes into words", () => {
     expect(readOAuthReturn(loc("/?whoop_error=state_token_mismatch#/settings")).notice.text)
-      .toBe("Whoop didn't connect: it was started in another browser or account. You can try again below.");
+      .toBe("Whoop didn't connect: it was started in another browser or account, or that account is linked to another 0VERTRAINED account. You can try again below.");
     expect(readOAuthReturn(loc("/settings?oura_error=state_expired")).notice.text)
       .toBe("Oura didn't connect: the sign-in expired. You can try again below.");
     expect(readOAuthReturn(loc("/?strava_error=not_authenticated#/settings")).notice.text)

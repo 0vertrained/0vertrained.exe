@@ -66,11 +66,17 @@ function appResult(response) {
 }
 
 // Start in the app, open the session, sign in at the provider and come back.
-async function signIn(provider, token = "athlete-token") {
+async function signIn(provider, token = "athlete-token", { code = "provider-code" } = {}) {
   const { authorize, state } = await start(provider, token);
   const opened = await openSession(provider, authorize);
-  const landing = await callback(provider, state, { cookie: jar(opened), query: provider === "strava" ? "&scope=read,activity:read_all" : "" });
+  const landing = await callback(provider, state, { code, cookie: jar(opened), query: provider === "strava" ? "&scope=read,activity:read_all" : "" });
   return { state, landing, returned: appResult(landing) };
+}
+
+// A connection finished in the app with this session.
+async function connectInApp(provider, token, code) {
+  const { state, returned } = await signIn(provider, token, { code });
+  return confirm(provider, token, { state, confirm: returned.get("confirm") });
 }
 
 describe.each(["whoop", "oura", "strava"])("%s connection started in the iPhone app", provider => {
@@ -89,6 +95,18 @@ describe.each(["whoop", "oura", "strava"])("%s connection started in the iPhone 
     expect(opened.status).toBe(302);
     expect(opened.headers.get("location")).toBe(authorize);
     expect(opened.headers.getSetCookie()).toEqual([`ot_auth_${provider}=${state}; Path=/api/${provider}/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax`]);
+  });
+
+  it("opens the address the server builds for the state, whatever else the passed address says", async () => {
+    const { authorize } = await start(provider);
+    const tampered = new URL(authorize);
+    for (const [name, value] of [
+      ["approval_prompt", "auto"], ["scope", "read"], ["client_id", "someone-else"],
+      ["redirect_uri", "https://elsewhere.example/api/" + provider + "/callback"], ["prompt", "none"],
+    ]) tampered.searchParams.set(name, value);
+    const opened = await openSession(provider, tampered.href);
+    expect(opened.status).toBe(302);
+    expect(opened.headers.get("location")).toBe(authorize);
   });
 
   it("refuses to open a web, unknown, expired or already returned state, and sets no cookie", async () => {
@@ -149,6 +167,8 @@ describe.each(["whoop", "oura", "strava"])("%s connection started in the iPhone 
     if (provider !== "strava") expect(backend.exchanges[0].redirectUri).toBe(`${origin}/api/${provider}/callback`);
     expect(backend.linked).toEqual([expect.objectContaining({ user_id: "athlete-1", provider })]);
     if (provider === "strava") expect(backend.linked[0].scopes_granted).toEqual(["read", "activity:read_all"]);
+    // The link names the provider account it was made with.
+    expect(backend.account("athlete-1", provider).provider_user_id).toBe("account-provider-code");
     expect(backend.row(state)).toBeNull();
 
     const again = await confirm(provider, "athlete-token", { state, confirm: returned.get("confirm") });
@@ -266,5 +286,111 @@ describe("returning to the app", () => {
     for (const cookie of ["", "ot_auth_whoop=" + state]) {
       expect(finishNativeProvider(request(cookie), held, "whoop").headers.get("location")).toBe(held.headers.get("location"));
     }
+  });
+});
+
+const useBackend = options => {
+  backend = oauthBackend(options);
+  vi.stubGlobal("fetch", backend.fetch);
+};
+
+// A web connection finished in the browser that started it.
+async function connectOnWeb(provider, token, code) {
+  const web = await start(provider, token, { native: false });
+  const cookie = web.cookies.map(item => item.split(";")[0]).join("; ");
+  return (await callback(provider, web.state, { code, cookie })).headers.get("location");
+}
+
+// The ovt-provider scheme isn't tied to this app: another app on the same
+// iPhone can register it and receive the return of a connection someone else
+// started, once the athlete has signed in to the provider (_native-oauth.js).
+describe.each(["whoop", "oura", "strava"])("%s return received by another app on the athlete's iPhone", provider => {
+  const sessions = { "attacker-token": "attacker-1", "victim-token": "victim-1" };
+
+  // The attacker starts a connection in their own app and sends the athlete
+  // its link. The athlete signs in, the other app receives the return and
+  // passes it on, and the attacker confirms with their own session.
+  async function intercept(athletesCode) {
+    const attacker = await start(provider, "attacker-token");
+    const link = new URL(attacker.authorize);
+    link.searchParams.set("approval_prompt", "auto");
+    const opened = await openSession(provider, link.href);
+    expect(opened.headers.get("location")).toBe(attacker.authorize);
+    const received = appResult(await callback(provider, attacker.state, { code: athletesCode, cookie: jar(opened) }));
+    return confirm(provider, "attacker-token", { state: received.get("state"), confirm: received.get("confirm") });
+  }
+
+  it("can't take over a provider account the athlete already linked", async () => {
+    useBackend({ sessions, accounts: { "athletes-code": "athletes-account", "athletes-next-code": "athletes-account" } });
+    expect((await connectInApp(provider, "victim-token", "athletes-code")).status).toBe(200);
+    const before = structuredClone(backend.account("victim-1", provider));
+
+    const response = await intercept("athletes-next-code");
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "state_token_mismatch" });
+    // Nothing changes for the athlete and nothing links for the attacker.
+    // Nothing is revoked at the provider either, which would end the athlete's own link.
+    expect(backend.account("victim-1", provider)).toEqual(before);
+    expect(backend.account("attacker-1", provider)).toBeNull();
+    expect(backend.linked.map(record => record.user_id)).toEqual(["victim-1"]);
+    expect(backend.revocations).toEqual([]);
+  });
+
+  it("KNOWN RESIDUAL RISK: links a provider account linked nowhere yet to whoever started the connection", async () => {
+    // Only an https callback on an Associated Domain closes this
+    // (_native-oauth.js). This records today's behaviour so the gap stays visible.
+    useBackend({ sessions, accounts: { "athletes-code": "athletes-account" } });
+    const response = await intercept("athletes-code");
+    expect(response.status).toBe(200);
+    expect(backend.account("attacker-1", provider)).toMatchObject({ provider_user_id: "athletes-account" });
+    expect(backend.account("victim-1", provider)).toBeNull();
+  });
+});
+
+describe.each(["whoop", "oura", "strava"])("a %s account links to one 0VERTRAINED account", provider => {
+  const sessions = { "athlete-token": "athlete-1", "other-token": "other-1" };
+
+  it("reconnects for the athlete who holds it, in the app or on the web", async () => {
+    useBackend({ sessions, accounts: { first: "one-account", second: "one-account", third: "one-account" } });
+    expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
+    expect((await connectInApp(provider, "athlete-token", "second")).status).toBe(200);
+    expect(await connectOnWeb(provider, "athlete-token", "third")).not.toMatch(/_error=/);
+    expect(backend.linked).toHaveLength(3);
+    expect([...backend.connected.values()]).toEqual([expect.objectContaining({ user_id: "athlete-1", provider_user_id: "one-account" })]);
+  });
+
+  it("refuses it to another athlete on the web too, and the holder keeps it", async () => {
+    useBackend({ sessions, accounts: { first: "one-account", second: "one-account" } });
+    expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
+    const before = structuredClone(backend.account("athlete-1", provider));
+    expect(await connectOnWeb(provider, "other-token", "second")).toContain(`${provider}_error=state_token_mismatch`);
+    expect(backend.account("athlete-1", provider)).toEqual(before);
+    expect(backend.account("other-1", provider)).toBeNull();
+    expect(backend.revocations).toEqual([]);
+  });
+
+  it("refuses an app connection whose provider account isn't named, and links it on the web", async () => {
+    useBackend({ sessions, accounts: { unnamed: null } });
+    const app = await connectInApp(provider, "athlete-token", "unnamed");
+    expect(app.status).toBe(502);
+    expect(await app.json()).toEqual({ error: "connection_failed" });
+    expect(backend.linked).toEqual([]);
+    // The web callback links only in the browser that started the connection.
+    expect(await connectOnWeb(provider, "athlete-token", "unnamed")).not.toMatch(/_error=/);
+    expect(backend.account("athlete-1", provider)).not.toHaveProperty("provider_user_id");
+  });
+
+  it("refuses rather than guesses when the accounts can't be checked", async () => {
+    useBackend({ sessions });
+    const fetchBackend = backend.fetch;
+    vi.stubGlobal("fetch", vi.fn((input, init = {}) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/rest/v1/connected_accounts" && (init.method || "GET") === "GET") return Promise.resolve(new Response(null, { status: 503 }));
+      return fetchBackend(input, init);
+    }));
+    const app = await connectInApp(provider, "athlete-token", "provider-code");
+    expect(await app.json()).toEqual({ error: "connection_failed" });
+    expect(await connectOnWeb(provider, "athlete-token", "provider-code")).toContain(`${provider}_error=connection_failed`);
+    expect(backend.linked).toEqual([]);
   });
 });

@@ -11,7 +11,7 @@ The **App Personal** Xcode scheme is a development build for the developer's own
 
 ## Cloud connections
 
-The personal build loads the `ios` branch deployment over HTTPS. It connects Oura, WHOOP and Strava the same way as the public app: the sign-in opens in the system authentication session (`OTDevice.authorizeProvider`), and the app then confirms the connection with your own session at `/api/<provider>/confirm`. See [Connections from the iPhone app](provider-integration.md#connections-from-the-iphone-app).
+The personal build loads the `ios` branch deployment over HTTPS. It connects Oura, WHOOP and Strava the same way as the public app: the sign-in opens in the system authentication session (`OTDevice.authorizeProvider`), and the app then confirms the connection with your own session at `/api/<provider>/confirm`. See [Connections from the iPhone app](provider-integration.md#connections-from-the-iphone-app), including its limits: the confirmation comes back over the `ovt-provider` custom URL scheme, which another app on the same iPhone can register, and a provider account links to only one 0VERTRAINED account.
 
 For this to work:
 

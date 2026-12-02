@@ -80,9 +80,11 @@ describe("system-browser provider returns", () => {
   const state = "abcd1234";
   const authorize = "https://api.prod.whoop.com/oauth/oauth2/auth?state=" + state + "&redirect_uri=" + encodeURIComponent(callback);
   const request = url => new Request(host + "/api/ios-provider?provider=whoop&authorize=" + encodeURIComponent(url));
-  it("limits the handoff to the exact provider and first-party callback of an open native state", async () => {
+  it("opens the provider's own sign-in, built on the server, only for an open native state", async () => {
     vi.stubEnv("SUPABASE_URL", "https://db.example.test");
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service");
+    vi.stubEnv("WHOOP_CLIENT_ID", "whoop-client");
+    vi.stubEnv("WHOOP_REDIRECT_URI", callback);
     // The state table holds this one open native WHOOP state.
     const lookup = vi.fn(async url => {
       const query = new URL(url).searchParams;
@@ -90,12 +92,15 @@ describe("system-browser provider returns", () => {
       return Response.json(open ? [{ state }] : []);
     });
     vi.stubGlobal("fetch", lookup);
+    const built = "https://api.prod.whoop.com/oauth/oauth2/auth?client_id=whoop-client&redirect_uri=" + encodeURIComponent(callback) +
+      "&response_type=code&scope=read%3Arecovery+read%3Asleep+read%3Acycles+read%3Aworkout+offline&state=" + state;
     const result = await startNativeProvider(request(authorize));
-    expect(result.headers.get("location")).toBe(authorize);
+    expect(result.headers.get("location")).toBe(built);
     expect(result.headers.getSetCookie()).toEqual(["ot_auth_whoop=abcd1234; Path=/api/whoop/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax"]);
     expect(lookup.mock.calls[0][0]).toContain("/rest/v1/whoop_oauth_state?");
+    // Only the state is read from the address the app passed.
+    expect((await startNativeProvider(request(authorize.replace("0vertrained.netlify.app", "elsewhere.com")))).headers.get("location")).toBe(built);
     expect((await startNativeProvider(request(authorize.replace("api.prod.whoop.com", "example.com")))).status).toBe(400);
-    expect((await startNativeProvider(request(authorize.replace("0vertrained.netlify.app", "elsewhere.com")))).status).toBe(400);
     expect((await startNativeProvider(request(authorize.replace(state, "efgh5678")))).status).toBe(400);
   });
   it("only returns a result marker to the native session for a matching cookie and state", () => {

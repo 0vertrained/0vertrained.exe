@@ -1,9 +1,10 @@
 import { finishNativeProvider } from "./_ios-provider.js";
 import { claimNativeGrant, confirmResponse, holdNativeGrant, wantsNativeClient } from "./_native-oauth.js";
 import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
+import { OURA_SCOPES, providerAuthorizeUrl, resolveOuraRedirectUri } from "./_provider-authorize.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/oura-auth.js
-import { PROVIDERS, storeProviderOAuthState, consumeProviderOAuthState, randomState, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
+import { PROVIDERS, storeProviderOAuthState, consumeProviderOAuthState, randomState, refuseProviderAccountLink, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 import { shapeBedtime, shapeMornings, shapeResilience, shapeStress, shapeTags } from "./_oura-extras.js";
 
 // Oura OAuth flow handler (PHASE 2)
@@ -32,14 +33,8 @@ import { shapeBedtime, shapeMornings, shapeResilience, shapeStress, shapeTags } 
 // • Client secret only in Netlify env vars (never browser).
 // • Tokens stored in Supabase via service_role key (server-to-server).
 
-const OURA_AUTH_URL = "https://cloud.ouraring.com/oauth/authorize";
 const OURA_TOKEN_URL = "https://api.ouraring.com/oauth/token";
 const OURA_API_BASE = "https://api.ouraring.com/v2/usercollection";
-
-
-// What the app asks Oura for. `tag` came later: connections made before it
-// read everything else, and /api/oura/tags asks them to reconnect.
-const OURA_SCOPES = ["personal", "daily", "heartrate", "spo2", "tag"];
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 // Treat an access token with <= 5 minutes of life left as due for refresh so
@@ -193,28 +188,6 @@ function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: SECURITY_HEADERS });
 }
 
-function resolveOuraRedirectUri(req) {
-  const derived = new URL("/api/oura/callback", req.url).toString();
-  const configured = (process.env.OURA_REDIRECT_URI || "").trim();
-  if (!configured) return derived;
-
-  // A stale Netlify env var is the most common cause of Oura's opaque
-  // `400 invalid_request` during the authorize step: Oura requires the
-  // redirect_uri to exactly match both the current app origin and the URI
-  // whitelisted in the Oura developer app. Prefer the live request origin when
-  // the configured host does not match this deployment, so production/custom
-  // domains don't accidentally send users to an old preview URL.
-  try {
-    const configuredUrl = new URL(configured);
-    const derivedUrl = new URL(derived);
-    if (configuredUrl.origin !== derivedUrl.origin) return derived;
-    if (configuredUrl.pathname !== derivedUrl.pathname) return derived;
-    return configured;
-  } catch {
-    return derived;
-  }
-}
-
 function redirect(location, status = 302) {
   return new Response(null, {
     status,
@@ -231,7 +204,6 @@ async function handleAuth(req) {
   const OURA_CLIENT_ID = process.env.OURA_CLIENT_ID;
   const SUPABASE_URL = process.env.SUPABASE_URL;
   const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const redirectUri = resolveOuraRedirectUri(req);
   if (!OURA_CLIENT_ID || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return json({ error: "Oura not configured" }, 500);
   }
@@ -258,13 +230,7 @@ async function handleAuth(req) {
   });
   if (!stored) return json({ error: "Could not start Oura connection. Try again." }, 502);
 
-  const authorizeUrl = new URL(OURA_AUTH_URL);
-  authorizeUrl.searchParams.set("client_id", OURA_CLIENT_ID);
-  authorizeUrl.searchParams.set("redirect_uri", redirectUri);
-  authorizeUrl.searchParams.set("response_type", "code");
-  authorizeUrl.searchParams.set("state", state);
-  authorizeUrl.searchParams.set("scope", OURA_SCOPES.join(" "));
-
+  const authorizeUrl = providerAuthorizeUrl(PROVIDERS.OURA, state, req);
   const wantsJson = (req.headers.get("accept") || "").includes("application/json");
   const response = wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString());
   // The app confirms a native connection itself, so only the web gets the binding cookie.
@@ -746,13 +712,28 @@ async function handleConfirm(req) {
   const grant = await claimNativeGrant(req, PROVIDERS.OURA);
   // The confirm request comes to the same deployment as the callback, so this
   // is the redirect_uri the authorize step used.
-  return grant.response || confirmResponse(await connectOura(grant.userId, grant.code, resolveOuraRedirectUri(req)));
+  return grant.response || confirmResponse(await connectOura(grant.userId, grant.code, resolveOuraRedirectUri(req), { native: true }));
+}
+
+// The Oura user a token belongs to (personal_info's id, under the `personal`
+// scope the app asks for), or null when Oura doesn't say.
+async function ouraUserId(accessToken) {
+  try {
+    const r = await fetch(`${OURA_API_BASE}/personal_info`, { headers: { "Authorization": `Bearer ${accessToken}` } });
+    if (!r.ok) return null;
+    const id = (await r.json())?.id;
+    return typeof id === "string" && id ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 // The last step of every connection, from the web callback or the app's
-// confirm: exchanges the code and saves the tokens for userId, then syncs.
-// Resolves { ok: true } or { error } with a code src/oauthReturn.js reads.
-async function connectOura(userId, code, redirectUri) {
+// confirm: exchanges the code and saves the tokens for userId, unless that
+// Oura user is linked to another account here (refuseProviderAccountLink),
+// then syncs. Resolves { ok: true } or { error } with a code
+// src/oauthReturn.js reads.
+async function connectOura(userId, code, redirectUri, { native = false } = {}) {
   const OURA_CLIENT_ID = process.env.OURA_CLIENT_ID;
   const OURA_CLIENT_SECRET = process.env.OURA_CLIENT_SECRET;
   const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -788,6 +769,12 @@ async function connectOura(userId, code, redirectUri) {
   const expiresIn = tokenData.expires_in || 3600;
   if (!accessToken || !refreshToken) return { error: "invalid_token_response" };
 
+  const ouraId = await ouraUserId(accessToken);
+  const refused = await refuseProviderAccountLink(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    provider: PROVIDERS.OURA, providerUserId: ouraId, userId, native,
+  });
+  if (refused) return { error: refused };
+
   const expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
   // Encrypted-only persistence. This is the moment plaintext-at-rest
   // ends for Oura: connected_accounts (AES-256-GCM) is the sole store, and a
@@ -797,6 +784,7 @@ async function connectOura(userId, code, redirectUri) {
   const persisted = await persistProviderTokens(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     userId,
     provider: PROVIDERS.OURA,
+    providerUserId: ouraId,
     accessToken,
     refreshToken,
     expiresAt,

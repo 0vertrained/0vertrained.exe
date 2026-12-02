@@ -12,7 +12,10 @@
 // callback, so only the authenticated web start response sets it (a
 // same-origin fetch, then a navigation). The iPhone app's system
 // authentication session can't be authenticated: connections it starts are
-// confirmed by the app with the athlete's session instead (_native-oauth.js).
+// confirmed by the app with the athlete's session instead (_native-oauth.js),
+// which is weaker against a malicious app on the same iPhone; that file says
+// how. Either way, a provider account links to only one 0VERTRAINED account
+// (refuseProviderAccountLink in _provider-standard.js).
 import crypto from "node:crypto";
 
 const MAX_AGE_SECONDS = 600; // the state rows' 10-minute lifetime

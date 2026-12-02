@@ -11,6 +11,17 @@
 -- only for the athlete who started the connection
 -- (netlify/functions/_native-oauth.js).
 --
+-- The token reaches the app over the ovt-provider custom URL scheme, which any
+-- other app on the same iPhone can also register. So this stops a link sent
+-- to an athlete with nothing installed, but not a malicious app on the
+-- athlete's own device, which can pass the token to whoever started the
+-- connection. The remaining defence is that a provider account links to one
+-- 0VERTRAINED account (refuseProviderAccountLink in _provider-standard.js);
+-- a provider account linked nowhere yet still links to the starter. The
+-- complete fix is an https callback on an Associated Domain
+-- (ASWebAuthenticationSession.Callback.https, iOS 17.4+), the recommended
+-- next step. See docs/provider-integration.md.
+--
 -- Apply before deploying the functions that use it. Until then, web
 -- connections work as before and connections started in the app can't start.
 begin;

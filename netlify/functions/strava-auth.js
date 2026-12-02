@@ -1,6 +1,7 @@
 import { finishNativeProvider } from "./_ios-provider.js";
 import { claimNativeGrant, confirmResponse, holdNativeGrant, wantsNativeClient } from "./_native-oauth.js";
 import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
+import { providerAuthorizeUrl } from "./_provider-authorize.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 import {
   PROVIDERS,
@@ -16,6 +17,7 @@ import {
   purgeExpiredRawPayloads,
   randomState,
   redirect,
+  refuseProviderAccountLink,
   resolveUserIdFromBearer,
   secretsMatch,
   serviceHeaders,
@@ -24,10 +26,8 @@ import {
   upsertConnectedAccount,
 } from "./_provider-standard.js";
 
-const STRAVA_AUTH_URL = "https://www.strava.com/oauth/authorize";
 const STRAVA_TOKEN_URL = "https://www.strava.com/oauth/token";
 const STRAVA_API_BASE = "https://www.strava.com/api/v3";
-const STRAVA_SCOPES = "read,activity:read,activity:read_all,profile:read_all";
 const MAX_SYNC_DAYS = 90;
 const TOKEN_NEAR_EXPIRY_MS = 5 * 60 * 1000;
 // Strava's webhook events are a few hundred bytes.
@@ -211,14 +211,7 @@ async function handleAuth(req) {
   const native = wantsNativeClient(req);
   const stored = await storeProviderOAuthState(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state, userId, native });
   if (!stored) return json({ error: "Could not start Strava connection" }, 502);
-  const url = new URL(STRAVA_AUTH_URL);
-  url.searchParams.set("client_id", process.env.STRAVA_CLIENT_ID);
-  url.searchParams.set("redirect_uri", process.env.STRAVA_REDIRECT_URI);
-  url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", STRAVA_SCOPES);
-  // Always show Strava's consent screen, even to an athlete who approved before.
-  url.searchParams.set("approval_prompt", "force");
-  url.searchParams.set("state", state);
+  const url = providerAuthorizeUrl(PROVIDERS.STRAVA, state, req);
   const response = (req.headers.get("accept") || "").includes("application/json") ? json({ url: url.toString() }) : redirect(url.toString());
   // The app confirms a native connection itself, so only the web gets the binding cookie.
   return native ? response : withCookie(response, oauthBindingCookie(PROVIDERS.STRAVA, state));
@@ -249,13 +242,15 @@ async function handleCallback(req) {
 async function handleConfirm(req) {
   if (!envReady()) return json({ error: "Server not configured" }, 500);
   const grant = await claimNativeGrant(req, PROVIDERS.STRAVA);
-  return grant.response || confirmResponse(await connectStrava(grant.userId, grant.code, grant.scope || ""));
+  return grant.response || confirmResponse(await connectStrava(grant.userId, grant.code, grant.scope || "", { native: true }));
 }
 
 // The last step of every connection, from the web callback or the app's
-// confirm: exchanges the code and saves the connection for userId. Resolves
-// { ok: true } or { error } with a code src/oauthReturn.js reads.
-async function connectStrava(userId, code, acceptedScope) {
+// confirm: exchanges the code and saves the connection for userId, unless
+// the Strava athlete is linked to another account here
+// (refuseProviderAccountLink). Resolves { ok: true } or { error } with a code
+// src/oauthReturn.js reads.
+async function connectStrava(userId, code, acceptedScope, { native = false } = {}) {
   let tokenData;
   try {
     tokenData = await exchangeToken({ client_id: process.env.STRAVA_CLIENT_ID, client_secret: process.env.STRAVA_CLIENT_SECRET, code, grant_type: "authorization_code" });
@@ -265,6 +260,10 @@ async function connectStrava(userId, code, acceptedScope) {
   const scopes = parseScopes(tokenData.scope || acceptedScope);
   const expiresAt = tokenData.expires_at ? new Date(tokenData.expires_at * 1000).toISOString() : null;
   const athleteId = tokenData.athlete?.id ? String(tokenData.athlete.id) : null;
+  const refused = await refuseProviderAccountLink(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+    provider: PROVIDERS.STRAVA, providerUserId: athleteId, userId, native,
+  });
+  if (refused) return { error: refused };
   const record = buildConnectedAccountRecord({
     userId,
     provider: PROVIDERS.STRAVA,

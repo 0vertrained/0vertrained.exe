@@ -40,8 +40,9 @@ const CONNECTED_COPY = {
 // request reads as a sign-in that couldn't be completed.
 function reasonFor(code) {
   // A connection links only in the browser that started it, or, from the
-  // iPhone app, only for the account that started it.
-  if (code === "state_token_mismatch") return "it was started in another browser or account";
+  // iPhone app, only for the account that started it, and a provider account
+  // links to one 0VERTRAINED account. One code covers all three on purpose.
+  if (code === "state_token_mismatch") return "it was started in another browser or account, or that account is linked to another 0VERTRAINED account";
   // The iPhone app's confirm step (src/integrations/openProvider.js).
   if (code === "state_expired") return "the sign-in expired";
   if (code === "not_authenticated") return "you were signed out";

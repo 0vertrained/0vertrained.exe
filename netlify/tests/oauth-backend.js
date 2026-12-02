@@ -1,14 +1,28 @@
 // A stand-in for what the OAuth flow talks to: Supabase auth, the two OAuth
 // state tables (with migration_v43's defaults and checks), connected_accounts,
-// and the providers' token endpoints. The state tables answer the PostgREST
-// filters the functions use (eq, gt, lte, is.null, not.is.null), so a
-// claim that matches nothing really finds nothing.
+// and the providers' token, identity and revocation endpoints. The tables
+// answer the PostgREST filters the functions use (eq, neq, gt, lte, is.null,
+// not.is.null), so a claim or lookup that matches nothing really finds nothing.
+//
+// Each provider code belongs to a provider account: `accounts[code]`, or
+// "account-<code>" when the test doesn't say. null means the provider doesn't
+// name the account. Strava names it in the token response, WHOOP on every
+// record (the latest cycle), Oura in personal_info.
 import { vi } from "vitest";
 
 const TOKEN_URLS = {
   "https://api.prod.whoop.com/oauth/oauth2/token": "whoop",
   "https://api.ouraring.com/oauth/token": "oura",
   "https://www.strava.com/oauth/token": "strava",
+};
+const IDENTITY_URLS = {
+  "https://api.prod.whoop.com/developer/v2/cycle": "whoop",
+  "https://api.ouraring.com/v2/usercollection/personal_info": "oura",
+};
+const REVOKE_URLS = {
+  "https://www.strava.com/oauth/deauthorize": "strava",
+  "https://api.ouraring.com/oauth/revoke": "oura",
+  "https://api.prod.whoop.com/developer/v2/user/access": "whoop",
 };
 const STATE_TABLES = ["provider_oauth_state", "whoop_oauth_state"];
 const IGNORED = new Set(["select", "limit", "order", "on_conflict"]);
@@ -22,9 +36,10 @@ function matches(row, params) {
     const [op, ...rest] = filter.split(".");
     const operand = rest.join(".");
     if (op === "eq" && (value == null || String(value) !== operand)) return false;
+    if (op === "neq" && (value == null || String(value) === operand)) return false;
     if (op === "gt" && !(Date.parse(value) > Date.parse(operand))) return false;
     if (op === "lte" && !(Date.parse(value) <= Date.parse(operand))) return false;
-    if (!["eq", "gt", "lte"].includes(op)) throw new Error("Unsupported filter " + filter);
+    if (!["eq", "neq", "gt", "lte"].includes(op)) throw new Error("Unsupported filter " + filter);
   }
   return true;
 }
@@ -36,10 +51,15 @@ function violatesChecks(row) {
   return holds && !(row.client === "native" && row.code_ciphertext != null && row.confirm_hash != null);
 }
 
-export function oauthBackend({ sessions = {} } = {}) {
+export function oauthBackend({ sessions = {}, accounts = {} } = {}) {
   const tables = Object.fromEntries(STATE_TABLES.map(name => [name, new Map()]));
+  // connected_accounts, one row per athlete and provider (its unique key).
+  const connected = new Map();
   const linked = [];
   const exchanges = [];
+  const revocations = [];
+  const accountFor = code => Object.hasOwn(accounts, code) ? accounts[code] : "account-" + code;
+  const codeOf = headers => (headers.get("authorization") || "").replace(/^Bearer access-/, "");
 
   const fetch = vi.fn(async (input, init = {}) => {
     const url = new URL(String(input));
@@ -49,11 +69,25 @@ export function oauthBackend({ sessions = {} } = {}) {
       const token = (headers.get("authorization") || "").replace(/^Bearer /, "");
       return Object.hasOwn(sessions, token) ? Response.json({ id: sessions[token] }) : Response.json({}, { status: 401 });
     }
-    const provider = TOKEN_URLS[url.origin + url.pathname];
+    const endpoint = url.origin + url.pathname;
+    const provider = TOKEN_URLS[endpoint];
     if (provider) {
       const body = typeof init.body === "string" && init.body.startsWith("{") ? JSON.parse(init.body) : Object.fromEntries(new URLSearchParams(init.body));
       exchanges.push({ provider, code: body.code, redirectUri: body.redirect_uri });
-      return Response.json({ access_token: "access-" + body.code, refresh_token: "refresh-" + body.code, expires_in: 3600, athlete: { id: 7 } });
+      const athlete = accountFor(body.code);
+      return Response.json({
+        access_token: "access-" + body.code, refresh_token: "refresh-" + body.code, expires_in: 3600,
+        ...(athlete == null ? {} : { athlete: { id: athlete } }),
+      });
+    }
+    if (IDENTITY_URLS[endpoint]) {
+      const account = accountFor(codeOf(headers));
+      if (IDENTITY_URLS[endpoint] === "whoop") return Response.json({ records: account == null ? [] : [{ id: 1, user_id: account }] });
+      return account == null ? Response.json({}, { status: 401 }) : Response.json({ id: account });
+    }
+    if (REVOKE_URLS[endpoint]) {
+      revocations.push(REVOKE_URLS[endpoint]);
+      return new Response(null, { status: 200 });
     }
     const table = url.pathname.match(/^\/rest\/v1\/(\w+)$/)?.[1];
     if (STATE_TABLES.includes(table)) {
@@ -80,16 +114,31 @@ export function oauthBackend({ sessions = {} } = {}) {
       }
     }
     if (table === "connected_accounts") {
+      const params = [...url.searchParams];
       if (method === "POST") {
-        linked.push(JSON.parse(init.body));
+        // An upsert on (user_id, provider): columns the record leaves out keep their value.
+        const record = JSON.parse(init.body);
+        linked.push(record);
+        const key = record.user_id + "|" + record.provider;
+        connected.set(key, { ...connected.get(key), ...record });
         return new Response(null, { status: 201 });
       }
-      return Response.json([]);
+      const found = [...connected.entries()].filter(([, row]) => matches(row, params));
+      if (method === "GET") return Response.json(found.map(([, row]) => ({ ...row })));
+      if (method === "PATCH") {
+        for (const [, row] of found) Object.assign(row, JSON.parse(init.body));
+        return new Response(null, { status: 204 });
+      }
+      if (method === "DELETE") {
+        for (const [key] of found) connected.delete(key);
+        return new Response(null, { status: 204 });
+      }
     }
     // Legacy token tables, sync events, provider data reads and writes.
     return Response.json([]);
   });
 
   const row = state => [...STATE_TABLES].map(name => tables[name].get(state)).find(Boolean) || null;
-  return { fetch, tables, linked, exchanges, row };
+  const account = (userId, provider) => connected.get(userId + "|" + provider) || null;
+  return { fetch, tables, connected, linked, exchanges, revocations, row, account };
 }

@@ -7,8 +7,9 @@
 // the athlete's session nor that cookie. So the app marks its start as native
 // (client=native on /api/<provider>/auth), and a native connection finishes in
 // three steps:
-// 1. /api/ios-provider (_ios-provider.js) opens only the authorize address of
-//    an unexpired native state that hasn't reached its callback yet.
+// 1. /api/ios-provider (_ios-provider.js) opens the provider's sign-in only
+//    for an unexpired native state that hasn't reached its callback yet, at an
+//    authorize address the server builds again (_provider-authorize.js).
 // 2. The callback doesn't link. It keeps the provider's code on the state row,
 //    encrypted like the stored tokens, for ten minutes, and returns to the app
 //    with the state and a one-time confirmation token:
@@ -16,9 +17,25 @@
 // 3. The app posts the state and the token to /api/<provider>/confirm with its
 //    session. The row is claimed once, and the connection links only when that
 //    session belongs to the athlete who started it.
-// Someone who starts a connection and sends its link to another athlete gets
-// neither half: the token only reaches the browser that finished the provider's
-// sign-in, and the session check refuses the athlete who finished it.
+//
+// What this does and doesn't defend against. The token travels back over the
+// ovt-provider custom URL scheme, and any other app on the same iPhone can
+// register that scheme too; iOS doesn't tie a custom-scheme callback to the
+// app that started the sign-in. So:
+// • A link alone fails. Someone who starts a connection and sends its link to
+//   another athlete, with nothing installed on that athlete's phone, never
+//   gets the token, and the session check refuses the athlete who finished it.
+// • A malicious app on the athlete's own iPhone can receive the state and the
+//   token and pass them to whoever started the connection, whose session the
+//   confirm then accepts. The remaining defence is that a provider account
+//   links to one 0VERTRAINED account (refuseProviderAccountLink in
+//   _provider-standard.js): an athlete who already connected that provider
+//   account keeps it, and the confirm is refused. A provider account not yet
+//   linked anywhere still links to whoever started the connection.
+// The complete fix, and the recommended next step, is a callback on an https
+// Associated Domain (ASWebAuthenticationSession.Callback.https, iOS 17.4+),
+// which only this app can receive. It needs the domain set up for the app in
+// the Apple Developer portal and testing on a device.
 import crypto from "node:crypto";
 import {
   PROVIDERS,
@@ -165,5 +182,8 @@ export async function claimNativeGrant(req, provider, env = process.env) {
 
 /** The confirm answer, in the callbacks' result codes (src/oauthReturn.js). */
 export function confirmResponse(result) {
-  return result?.ok ? json({ connected: true }) : json({ error: result?.error || "connection_failed" }, 502);
+  if (result?.ok) return json({ connected: true });
+  // A provider account linked to another athlete is refused like another athlete's state.
+  const error = result?.error || "connection_failed";
+  return json({ error }, error === "state_token_mismatch" ? 403 : 502);
 }
