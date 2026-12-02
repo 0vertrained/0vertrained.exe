@@ -10,7 +10,7 @@ import strava from "../functions/strava-auth.js";
 import iosProvider from "../functions/ios-provider.js";
 import { finishNativeProvider } from "../functions/_ios-provider.js";
 import { decryptSecret } from "../functions/_provider-standard.js";
-import { oauthBackend } from "./oauth-backend.js";
+import { WHOOP_NO_CYCLES, oauthBackend } from "./oauth-backend.js";
 
 const origin = "https://0vertrained.netlify.app";
 const APP_RETURN = "ovt-provider://completed?";
@@ -377,6 +377,14 @@ describe.each(["whoop", "oura", "strava"])("a %s account links to one 0VERTRAINE
     expect(backend.linked).toEqual([]);
     // The web callback links only in the browser that started the connection.
     expect(await connectOnWeb(provider, "athlete-token", "unnamed")).not.toMatch(/_error=/);
+    expect(backend.account("athlete-1", provider)).not.toHaveProperty("provider_user_id");
+  });
+
+  it.runIf(provider === "whoop")("connects a new WHOOP member who has no cycles yet in the app", async () => {
+    useBackend({ sessions, accounts: { "new-strap": WHOOP_NO_CYCLES } });
+    const app = await connectInApp(provider, "athlete-token", "new-strap");
+    expect(app.status).toBe(200);
+    expect(await app.json()).toEqual({ connected: true });
     expect(backend.account("athlete-1", provider)).not.toHaveProperty("provider_user_id");
   });
 

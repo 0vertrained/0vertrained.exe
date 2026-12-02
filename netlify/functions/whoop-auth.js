@@ -205,18 +205,23 @@ async function handleConfirm(req) {
   return grant.response || confirmResponse(await connectWhoop(grant.userId, grant.code, { native: true }));
 }
 
-// The WHOOP member a token belongs to, or null when WHOOP doesn't say. Every
-// WHOOP record names its member, and the app reads cycles already, so the
-// latest cycle answers without asking for the profile (name and email) scope.
-// A member with no cycles yet can't be named.
-async function whoopMemberId(accessToken) {
+// The WHOOP member a token belongs to. Every WHOOP record names its member, and
+// the app reads cycles already, so the latest cycle answers without asking for
+// the profile (name and email) scope. Resolves { id } when WHOOP names the
+// member, { id: null, empty: true } when WHOOP answers but the member has no
+// cycles yet (a new strap: nothing to protect and nothing linked elsewhere by
+// id), and { id: null } when WHOOP doesn't answer, for example because the
+// cycles scope was left out of the grant.
+async function whoopMember(accessToken) {
   try {
     const r = await fetch(`${WHOOP_API_BASE}/cycle?limit=1`, { headers: { "Authorization": `Bearer ${accessToken}` } });
-    if (!r.ok) return null;
-    const id = (await r.json())?.records?.[0]?.user_id;
-    return id == null || id === "" ? null : String(id);
+    if (!r.ok) return { id: null };
+    const records = (await r.json())?.records;
+    if (Array.isArray(records) && records.length === 0) return { id: null, empty: true };
+    const id = records?.[0]?.user_id;
+    return { id: id == null || id === "" ? null : String(id) };
   } catch {
-    return null;
+    return { id: null };
   }
 }
 
@@ -262,9 +267,12 @@ async function connectWhoop(userId, code, { native = false } = {}) {
   const scope = tokenData.scope || WHOOP_SCOPES;
   if (!accessToken || !refreshToken) return { error: "invalid_token_response" };
 
-  const memberId = await whoopMemberId(accessToken);
+  const member = await whoopMember(accessToken);
+  const memberId = member.id;
+  // A member WHOOP confirms has no cycles yet can't be told apart by id, and
+  // has no data or link here to protect, so the app may connect them too.
   const refused = await refuseProviderAccountLink(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-    provider: PROVIDERS.WHOOP, providerUserId: memberId, userId, native,
+    provider: PROVIDERS.WHOOP, providerUserId: memberId, userId, native: native && !member.empty,
   });
   if (refused) return { error: refused };
 
