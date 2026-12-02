@@ -770,6 +770,61 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
     expect(h.store.settings.theme).toBe("whitepaperDark");
   }, 20000);
 
+  it("keeps the confirmed theme in this device's copy of the account, so an offline relaunch paints it", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperLight" };
+    const first = render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+
+    let confirmDark;
+    dataLayer.patchSettings.mockImplementationOnce((patch) => new Promise((resolve) => {
+      confirmDark = () => { h.store.settings = { ...h.store.settings, ...patch }; resolve({ ok: true }); };
+    }));
+    dataLayer.patchSettings.mockImplementationOnce(async () => ({ error: "network down" }));
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(dataLayer.patchSettings).toHaveBeenCalledTimes(1), WAIT);
+    fireEvent.click(themes().getByRole("radio", { name: "System" }));
+    // Dark is confirmed after System superseded it on screen; System then fails.
+    await act(async () => { confirmDark(); });
+    expect(await screen.findByText("Theme not saved. Check your connection and try again.", {}, WAIT)).toBeTruthy();
+    await waitFor(() => expect(ink()).toBe("dark"), WAIT);
+    flushCacheWrites();
+    const cached = () => JSON.parse(localStorage.getItem(`ovt-cache-${h.user.id}`));
+    expect(cached().settings.theme).toBe("whitepaperDark");
+    expect(cached().settings.onboarded).toBe(true);
+
+    // The next launch can't read the server and runs on this device's copy.
+    first.unmount();
+    h.store.failSettingsReads = 1;
+    render(<App />);
+    await liveToday();
+    await waitFor(() => expect(dataLayer.loadSettingsChecked).toHaveBeenCalledTimes(2), WAIT);
+    await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
+    expect(ink()).toBe("dark");
+    expect(keptTheme()).toEqual({ owner: h.user.id, theme: "whitepaperDark" });
+  }, 20000);
+
+  it("a theme save that fails on its own puts this device's copy of the account back too", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperLight" };
+    render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+    const cached = () => { flushCacheWrites(); return JSON.parse(localStorage.getItem(`ovt-cache-${h.user.id}`)); };
+
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(cached().settings.theme).toBe("whitepaperDark"), WAIT);
+    h.store.failSettingsSaves = 1;
+    fireEvent.click(themes().getByRole("radio", { name: "Light" }));
+    expect(await screen.findByText("Theme not saved. Check your connection and try again.", {}, WAIT)).toBeTruthy();
+    expect(cached().settings.theme).toBe("whitepaperDark");
+  }, 20000);
+
   it("a failed theme save goes back to the theme a full settings save already stored", async () => {
     h.store.settings = { ...PROFILE, theme: "whitepaperLight" };
     render(<App />);

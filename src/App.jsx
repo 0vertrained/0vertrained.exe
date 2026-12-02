@@ -1169,6 +1169,13 @@ function AppInner({ onThemeChange }) {
   // to the theme the server last stored, not to an earlier unsaved choice.
   const latestThemeChoice = useRef(0);
   const themeSaves = useRef(Promise.resolve());
+  // This device's copy of the account (appDataCache) paints the next launch,
+  // and sets the theme the device keeps, until the server answers. Only its
+  // theme changes here, and only in a copy that exists.
+  const cacheTheme = (owner, theme) => {
+    const cached = readCache(owner);
+    if (cached?.settings) writeCache(owner, { ...cached, settings: { ...cached.settings, theme } });
+  };
   const handleThemeChange = async (newThemeId) => {
     const choice = ++latestThemeChoice.current;
     onThemeChange(newThemeId);
@@ -1184,12 +1191,17 @@ function AppInner({ onThemeChange }) {
     // Another account owns the theme now.
     if (!sameAccount()) return;
     if (!res?.error) confirmedTheme.current = newThemeId;
-    // A later choice owns what shows.
-    if (choice !== latestThemeChoice.current || !accountReadyRef.current) return;
+    // A later choice owns what shows. The cached copy still takes a theme the
+    // server confirmed, so a launch before that choice settles paints it.
+    if (choice !== latestThemeChoice.current || !accountReadyRef.current) {
+      if (!res?.error) cacheTheme(owner, newThemeId);
+      return;
+    }
     if (res?.error) {
       const stored = confirmedTheme.current || SYSTEM_THEME;
       setSettings(prev => ({ ...prev, theme: stored }));
       rememberDeviceTheme(owner, stored);
+      cacheTheme(owner, stored);
       showToast("Theme not saved. Check your connection and try again.");
       return;
     }
