@@ -982,6 +982,8 @@ function AppInner({ onThemeChange }) {
     const res = await saveSettings(merged);
     setSettingsBusy(false);
     if (res.error) { showToast("Settings save error"); return; }
+    // The whole object went to the server, theme included.
+    confirmedTheme.current = merged.theme ?? null;
     setSettings(merged);
     // Keep cache warm after successful settings save
     if (user?.id) {
@@ -1029,6 +1031,7 @@ function AppInner({ onThemeChange }) {
       showToast("Coaching system save error");
       return { ok: false, error: res.error };
     }
+    confirmedTheme.current = merged.theme ?? null;
     setSettings(merged);
     if (user?.id) {
       writeCache(user.id, { entries: data, program, settings: merged, myUsername });
@@ -1044,6 +1047,7 @@ function AppInner({ onThemeChange }) {
     if (demoMode) { setSettings(merged); showToast("Coach preferences updated locally"); return; }
     const res = await saveSettings(merged);
     if (res.error) { showToast("Coach prefs save error"); return; }
+    confirmedTheme.current = merged.theme ?? null;
     setSettings(merged);
     if (user?.id) writeCache(user.id, { entries: data, program, settings: merged, myUsername });
     showToast("Coach preferences saved");
@@ -1367,6 +1371,8 @@ function AppInner({ onThemeChange }) {
         // A program the file couldn't hold stays as it is.
         if (backup.program) setProgram(backup.program);
         setSettings(nextSettings);
+        // The restore wrote the file's preferences, theme included.
+        if (!demoMode) confirmedTheme.current = nextSettings.theme ?? null;
       }
       if (!demoMode) {
         const cached = readCache(accountOwner);

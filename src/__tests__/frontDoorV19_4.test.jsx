@@ -770,6 +770,29 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
     expect(h.store.settings.theme).toBe("whitepaperDark");
   }, 20000);
 
+  it("a failed theme save goes back to the theme a full settings save already stored", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperLight" };
+    render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+
+    let failDark;
+    dataLayer.patchSettings.mockImplementationOnce(() => new Promise((resolve) => { failDark = () => resolve({ error: "network down" }); }));
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(dataLayer.patchSettings).toHaveBeenCalledTimes(1), WAIT);
+    // Saving the other settings sends the whole object, Dark included.
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(h.store.settings.theme).toBe("whitepaperDark"), WAIT);
+    await act(async () => { failDark(); });
+    // The server holds Dark now, so the failed patch doesn't put Light back.
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(ink()).toBe("dark");
+    expect(keptTheme()).toEqual({ owner: h.user.id, theme: "whitepaperDark" });
+  }, 20000);
+
   it("signed out, the app follows the phone and the device forgets the account's theme", async () => {
     h.store.settings = { ...PROFILE, theme: "whitepaperDark" };
     render(<App />);
