@@ -3,7 +3,7 @@
 // when the waiting worker serves a different build than the page runs, links
 // from tapped notifications, and a reload when a deploy removed a lazy chunk.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { APP_UPDATE_EVENT, OPEN_LINK_EVENT, registerAppServiceWorker, reloadOnMissingChunk, runningEntry, servesNewerBuild } from "../pwa";
+import { APP_UPDATE_EVENT, OPEN_LINK_EVENT, registerAppServiceWorker, reloadOnMissingChunk, reloadingForNewBuild, runningEntry, servesNewerBuild } from "../pwa";
 
 // A worker that answers the page's build question with this asset list.
 const workerServing = (assets) => ({
@@ -141,10 +141,14 @@ describe("a lazy chunk a deploy removed", () => {
     try {
       const win = fakeWindow();
       reloadOnMissingChunk(win);
+      expect(reloadingForNewBuild(win)).toBe(false);
       const first = preloadError();
       win.dispatchEvent(first);
       expect(win.location.reload).toHaveBeenCalledTimes(1);
-      expect(first.defaultPrevented).toBe(true);
+      // The import still rejects with Vite's error; undefined would surface
+      // as a misleading TypeError in the lazy wrapper.
+      expect(first.defaultPrevented).toBe(false);
+      expect(reloadingForNewBuild(win)).toBe(true);
 
       const again = preloadError();
       win.dispatchEvent(again);
@@ -165,5 +169,6 @@ describe("a lazy chunk a deploy removed", () => {
     reloadOnMissingChunk(win);
     win.dispatchEvent(preloadError());
     expect(win.location.reload).not.toHaveBeenCalled();
+    expect(reloadingForNewBuild(win)).toBe(false);
   });
 });

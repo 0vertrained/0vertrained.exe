@@ -14,6 +14,7 @@ import { appApiFetch } from "./appApi";
 // requires a JWT; an anonymous error sink is an abuse vector we don't want).
 
 import { supabase } from "./supabaseClient";
+import { reloadingForNewBuild } from "./pwa";
 
 export const MAX_REPORTS_PER_SESSION = 8;
 import { APP_VERSION } from "./appMeta";
@@ -85,6 +86,9 @@ async function send(normalized) {
 
 export function reportError(err, context = {}) {
   try {
+    // A deploy removed a lazy chunk and the page is reloading onto the new
+    // build (pwa.js): the failed import is expected, not a crash.
+    if (reloadingForNewBuild()) return;
     const normalized = normalizeError(err, context);
     if (!shouldReport(state, normalized)) return;
     send(normalized);

@@ -8,9 +8,15 @@
 // instead of reloading forever.
 const CHUNK_RELOAD_KEY = "ovt-chunk-reload-at";
 const CHUNK_RELOAD_GAP_MS = 60_000;
+const CHUNK_RELOAD_FLAG = "__ovtChunkReload";
 
+// The failed import still rejects (preventing the event would make Vite
+// resolve it with undefined, which then breaks as a misleading TypeError).
+// The page is marked just before it reloads, so that rejection isn't
+// reported (errorReporting.js) and boundaries don't show a failure card
+// (ErrorBoundary.jsx) in the moment before the new build loads.
 export function reloadOnMissingChunk(win = window) {
-  win.addEventListener("vite:preloadError", (event) => {
+  win.addEventListener("vite:preloadError", () => {
     const now = Date.now();
     try {
       const last = Number(win.sessionStorage.getItem(CHUNK_RELOAD_KEY));
@@ -19,9 +25,14 @@ export function reloadOnMissingChunk(win = window) {
     } catch {
       return; // without the guard a reload could loop
     }
-    event.preventDefault();
+    win[CHUNK_RELOAD_FLAG] = true;
     win.location.reload();
   });
+}
+
+// True once the page is reloading onto a new build.
+export function reloadingForNewBuild(win = typeof window === "undefined" ? undefined : window) {
+  return Boolean(win?.[CHUNK_RELOAD_FLAG]);
 }
 
 export const APP_UPDATE_EVENT = "ovt:service-worker-update";
