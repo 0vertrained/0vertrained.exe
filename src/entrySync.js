@@ -9,6 +9,7 @@
 // (hydrateEntryDays), the same shape every screen edits.
 import { defaultDay } from "./constants";
 import { hydrateEntryDays } from "./entryBackup";
+import { MACRO_KEYS, itemTotals } from "./foodLog";
 
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -22,24 +23,30 @@ export function sameValue(a, b) {
     keys.every(key => sameValue(a[key], b[key]));
 }
 
-// Totals that each device moves by an amount (a food's share, a glass of
-// water). When both devices changed one, both amounts count.
-const ADDITIVE = new Set(["nutrition.calories", "nutrition.protein", "nutrition.carbs", "nutrition.fats", "nutrition.water"]);
+// Nutrition totals that each device moves by an amount: a food's share, a
+// glass of water, calories typed in by hand. When both devices changed one,
+// both amounts count.
+const ADDITIVE = ["calories", "protein", "carbs", "fats", "water"];
 const amount = value => value === "" || value == null ? 0 : Number(value);
+const round2 = value => Math.round(value * 100) / 100;
 
 const keyedRows = rows => rows.every(row => isRecord(row) && (typeof row.id === "string" || typeof row.id === "number"));
 
+// Whether `local` moved a nutrition total from `base` (path: the day, or its nutrition).
+function movedTotals(base, local, path) {
+  const [before, after] = path === "" ? [base?.nutrition, local?.nutrition] : path === "nutrition" ? [base, local] : [];
+  return isRecord(after) && ADDITIVE.some(key => amount(before?.[key]) !== amount(after[key]));
+}
+
 function mergeValue(base, local, server, path) {
-  if (sameValue(local, server)) return local;
   if (sameValue(base, local)) return server;
   if (sameValue(base, server)) return local;
+  // The same change on both devices is one change, except a total both
+  // moved by the same amount (a glass of water on each): both count.
+  if (sameValue(local, server) && !movedTotals(base, local, path)) return local;
   if (isRecord(local) && isRecord(server)) return mergeRecords(isRecord(base) ? base : {}, local, server, path);
   if (Array.isArray(local) && Array.isArray(server) && keyedRows(local) && keyedRows(server)) {
     return mergeRows(Array.isArray(base) && keyedRows(base) ? base : [], local, server, path);
-  }
-  if (ADDITIVE.has(path)) {
-    const [before, here, there] = [base, local, server].map(amount);
-    if ([before, here, there].every(Number.isFinite)) return String(Math.max(0, Math.round((here + there - before) * 100) / 100));
   }
   // Both devices changed the same value: this device's edit is the newer intent.
   return local;
@@ -51,7 +58,38 @@ function mergeRecords(base, local, server, path) {
     const value = mergeValue(base[key], local[key], server[key], path ? path + "." + key : key);
     if (value !== undefined) result[key] = value;
   }
+  if (path === "nutrition") mergeTotals(base, local, server, result);
   return result;
+}
+
+// What a day's logged foods add to one of its totals (foodLog moves the
+// total by each item's share as it's added, changed or taken off).
+function foodsAmount(nutrition, key) {
+  if (!MACRO_KEYS.includes(key) || !Array.isArray(nutrition?.meals)) return 0;
+  let total = 0;
+  for (const item of nutrition.meals) {
+    if (isRecord(item) && item.id && item.name) total += itemTotals(item)[key];
+  }
+  return total;
+}
+
+// A total is its foods' shares plus what was added without a food (typed
+// in, or water). The foods come from the merged list, so a food both devices
+// added, removed or changed counts once. The rest takes the side that changed
+// it, and when both did, both amounts count.
+function mergeTotals(base, local, server, merged) {
+  for (const key of ADDITIVE) {
+    const totals = [base, local, server].map(side => amount(side?.[key]));
+    if (!totals.every(Number.isFinite)) continue;
+    const [before, here, there] = [base, local, server].map((side, i) => round2(totals[i] - foodsAmount(side, key)));
+    const extra = before === there ? here : before === here ? there : here + there - before;
+    const exact = foodsAmount(merged, key) + extra;
+    const total = Math.max(0, totals.every(Number.isInteger) ? Math.round(exact) : round2(exact));
+    // Keep a side's own spelling ("" or "400") when it already says this.
+    const value = total === totals[1] ? local[key] : total === totals[2] ? server[key] : String(total);
+    if (value === undefined) delete merged[key];
+    else merged[key] = value;
+  }
 }
 
 // Lists of items with ids (meals, foods) merge item by item. An item removed

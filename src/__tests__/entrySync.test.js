@@ -70,6 +70,29 @@ describe("mergeEntryDay", () => {
     expect(merged.nutrition.meals.map(m => m.id)).toEqual(["m2", "m1"]);
   });
 
+  it("counts a glass logged on each device, though both days then look the same", () => {
+    const base = day({ nutrition: { water: "8" } });
+    const glass = day({ nutrition: { water: "16" } });
+    expect(mergeEntryDay(base, glass, glass).nutrition.water).toBe("24");
+    // Any other change made on both is one change.
+    const weighed = day({ body: { weight: "181" } });
+    expect(mergeEntryDay(day(), weighed, weighed)).toEqual(weighed);
+  });
+
+  it("keeps the totals what the merged foods add up to, plus what was typed in", () => {
+    const base = day({ nutrition: { calories: "1000", meals: [breakfast, lunch] } });
+    // Both took lunch off; the phone added a snack, the web typed in 150.
+    const snack = { id: "m3", name: "Apple", calories: 100 };
+    const phone = day({ nutrition: { calories: "500", meals: [breakfast, snack] } });
+    const web = day({ nutrition: { calories: "550", meals: [breakfast] } });
+    const merged = mergeEntryDay(base, phone, web);
+    expect(merged.nutrition.meals.map(m => m.id)).toEqual(["m1", "m3"]);
+    expect(merged.nutrition.calories).toBe("650");
+    // Both added the same food (a send whose answer was lost): it counts once.
+    const both = day({ nutrition: { calories: "1100", meals: [breakfast, lunch, snack] } });
+    expect(mergeEntryDay(base, both, { ...both, nutrition: { ...both.nutrition, water: "8" } }).nutrition).toMatchObject({ calories: "1100", water: "8" });
+  });
+
   it("keeps this device's list when items have no ids", () => {
     const base = day({ workout: { exercises: { Bench: { sets: [{ reps: "5" }] } } } });
     const phone = day({ workout: { exercises: { Bench: { sets: [{ reps: "5" }, { reps: "6" }] } } } });
