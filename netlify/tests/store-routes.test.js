@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Environment, Type, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
+import { APIException, Environment, Type, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
 import { PRO_MONTHLY } from "../../src/billing/products";
 import subscriptionRoute from "../functions/pro-subscription";
 import notificationRoute from "../functions/pro-store-notifications";
@@ -137,15 +137,61 @@ describe("App Review and TestFlight purchases on the live backend", () => {
     expect(Date.parse(db.apply.mock.calls.at(-1)[0].p_checked_at)).toBeGreaterThan(Date.parse(old));
   });
 
-  it("drops an unverified Sandbox row even when recording it fails", async () => {
+  it("drops a Sandbox row Apple no longer answers for even when recording it fails", async () => {
     const old = new Date(Date.now() - 3_600_000).toISOString();
     db.rows.mockResolvedValue([{ environment: "Sandbox", original_transaction_id: "2", product_id: PRO_MONTHLY,
       active_until: new Date(Date.now() + 900_000).toISOString(), checked_at: old }]);
-    currentAppleStatus.mockRejectedValue(Error("Sandbox unavailable"));
+    currentAppleStatus.mockRejectedValue(Error("Transaction not found in subscription group"));
     db.apply.mockRejectedValue(Error("Could not store subscription"));
     const response = await subscription(request("pro-subscription"));
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ owner, activeUntil: null, productId: null });
+  });
+
+  // An App Review or TestFlight subscription that is still active.
+  const activeSandbox = () => ({ environment: "Sandbox", original_transaction_id: "2", product_id: PRO_MONTHLY,
+    active_until: new Date(Date.now() + 900_000).toISOString(), checked_at: new Date(Date.now() - 3_600_000).toISOString() });
+  const lapses = () => db.apply.mock.calls.filter(([state]) => state.p_active_until === null);
+
+  it.each([
+    ["Apple's 5xx", () => new APIException(503)],
+    ["Apple's 429", () => new APIException(429)],
+    ["a retryable verification failure", () => new VerificationException(VerificationStatus.RETRYABLE_VERIFICATION_FAILURE)],
+    ["a network failure", () => new TypeError("fetch failed")],
+    ["a database error", () => Error("Could not store subscription")],
+  ])("keeps an active Sandbox subscription through %s, failing the request instead of lapsing it", async (_name, failure) => {
+    db.rows.mockResolvedValue([activeSandbox()]);
+    currentAppleStatus.mockRejectedValue(failure());
+    expect((await subscription(request("pro-subscription"))).status).toBe(503);
+    expect(lapses()).toEqual([]);
+  });
+
+  it("answers from a checked row when a Sandbox row can't be checked this time, and leaves that row as it was", async () => {
+    const production = new Date(Date.now() + 100_000).toISOString();
+    db.rows.mockResolvedValue([
+      { environment: "Production", original_transaction_id: "1", product_id: PRO_MONTHLY, active_until: production, checked_at: new Date().toISOString() },
+      activeSandbox(),
+    ]);
+    currentAppleStatus.mockRejectedValue(new APIException(500));
+    const response = await subscription(request("pro-subscription"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: production, productId: PRO_MONTHLY });
+    expect(currentAppleStatus).toHaveBeenCalledOnce();
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Purchase ownership mismatch", () => Error("Purchase ownership mismatch")],
+    ["Apple's 404", () => new APIException(404, 4040010)],
+    ["Apple's 400", () => new APIException(400)],
+    ["a failed verification", () => new VerificationException(VerificationStatus.VERIFICATION_FAILURE)],
+  ])("records a Sandbox row as lapsed after %s", async (_name, failure) => {
+    db.rows.mockResolvedValue([activeSandbox()]);
+    currentAppleStatus.mockRejectedValue(failure());
+    const response = await subscription(request("pro-subscription"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: null, productId: null });
+    expect(lapses()).toEqual([[expect.objectContaining({ p_environment: "Sandbox", p_original: "2", p_active_until: null })]]);
   });
 
   it("still fails closed when a stale Production row can't be checked", async () => {

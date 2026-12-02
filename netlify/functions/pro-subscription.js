@@ -1,9 +1,22 @@
-import { Environment, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
+import { APIException, Environment, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
 import { appleStore, belongsTo, bestEntitlement, billingMode, environmentsFor, result, storeDatabase, verifyAthlete } from "./_store-subscription.js";
 import { reconcile } from "./_store-reconcile.js";
 
 const OWNED_ELSEWHERE = "This App Store subscription belongs to another 0VERTRAINED account.";
 const chain = row => row.environment + ":" + row.original_transaction_id;
+
+// Whether a failed lookup is Apple's answer that the purchase is gone for
+// good: currentAppleStatus found no such chain or a chain for another product,
+// Apple refused the query (a 4xx other than 429), or the signed data failed
+// verification for a reason a retry won't change. Anything else (a network
+// failure, a 429 or 5xx, a retryable verification failure, a database error)
+// may pass, so it says nothing about the subscription.
+const GONE = new Set(["Transaction not found in subscription group", "Purchase ownership mismatch"]);
+function goneForGood(error) {
+  if (error instanceof APIException) return error.httpStatusCode >= 400 && error.httpStatusCode < 500 && error.httpStatusCode !== 429;
+  if (error instanceof VerificationException) return error.status !== VerificationStatus.RETRYABLE_VERIFICATION_FAILURE;
+  return GONE.has(error?.message);
+}
 
 export default async function subscription(req, context) {
   if (!["GET", "POST"].includes(req.method)) return result(405, { error: "Use GET or POST." });
@@ -54,17 +67,25 @@ export default async function subscription(req, context) {
       // after returning to the app, including expired rows that may have renewed.
       // Each row stands alone: one now held by another athlete is dropped here.
       // On the live backend a Sandbox row (an App Review or TestFlight
-      // purchase) may be one Apple no longer answers for, so a failed Sandbox
-      // lookup only drops that row; Production rows still fail the request.
+      // purchase) may be one Apple no longer answers for. When Apple says so,
+      // the row is recorded as lapsed and dropped. When the lookup only failed
+      // this time, the row keeps its stored state: it leaves this answer only
+      // if a checked row already grants Pro, and otherwise the request fails,
+      // so the app keeps the entitlement it has. Production rows always fail
+      // the request.
       const stale = rows.filter(row => environments.includes(row.environment) && Date.now() - Date.parse(row.checked_at) >= 15 * 60_000);
-      const moved = new Set(), unverified = new Set();
+      const moved = new Set(), lapsed = new Set(), unchecked = new Set();
       for (const row of stale) {
         const checkedAt = new Date().toISOString();
         try {
           if (!await reconcile(stores.get(row.environment), db, owner, row.original_transaction_id)) moved.add(chain(row));
         } catch (error) {
           if (mode !== "live" || row.environment !== Environment.SANDBOX) throw error;
-          unverified.add(chain(row));
+          if (!goneForGood(error)) {
+            unchecked.add(chain(row));
+            continue;
+          }
+          lapsed.add(chain(row));
           // Record it as lapsed so it isn't looked up again on every request.
           try {
             await db.apply({ p_environment: row.environment, p_original: row.original_transaction_id, p_owner: owner,
@@ -72,7 +93,12 @@ export default async function subscription(req, context) {
           } catch { /* it stays excluded from this answer either way */ }
         }
       }
-      if (stale.length) rows = (await db.rows(filter)).filter(row => !moved.has(chain(row)) && !unverified.has(chain(row)));
+      if (stale.length) {
+        rows = (await db.rows(filter)).filter(row => !moved.has(chain(row)) && !lapsed.has(chain(row)));
+        const checked = rows.filter(row => !unchecked.has(chain(row)));
+        if (unchecked.size && !bestEntitlement(checked).activeUntil) throw Error("Sandbox subscription unavailable");
+        rows = checked;
+      }
       ownedByAnotherAccount = moved.size > 0;
     }
     return result(200, { owner, ...bestEntitlement(rows), ...(ownedByAnotherAccount && { ownedByAnotherAccount: true }) });
