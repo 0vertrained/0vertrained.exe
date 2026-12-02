@@ -4,7 +4,7 @@
 // ovt_save_entry. Each case once lost or duplicated another device's work.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, rpcCalls: [], upserts: [], offline: false }));
+const db = vi.hoisted(() => ({ rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, receiptReads: [], rpcCalls: [], upserts: [], offline: false }));
 
 // The server as migration_v42 answers: ovt_save_entry and its save receipts.
 vi.mock("../supabaseClient", () => {
@@ -36,6 +36,7 @@ vi.mock("../supabaseClient", () => {
       if (db.offline) return Promise.resolve({ data: null, error: { message: "Failed to fetch" } }).then(resolve, reject);
       if (table === "entry_save_receipts") {
         if (db.rpcMissing) return Promise.resolve({ data: null, error: { code: "PGRST205", message: "Could not find the table" } }).then(resolve, reject);
+        db.receiptReads.push(q.filters.limit === 0 ? [] : q.filters.in || []);
         const ids = q.filters.limit === 0 ? [] : (q.filters.in || []).filter(id => receipted(q.filters.entry_date, id));
         return Promise.resolve({ data: ids.map(save_id => ({ save_id })), error: null }).then(resolve, reject);
       }
@@ -153,7 +154,7 @@ function device() {
 const relaunch = () => forgetOtherAccounts(null);
 
 beforeEach(() => {
-  Object.assign(db, { rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, rpcCalls: [], upserts: [], offline: false });
+  Object.assign(db, { rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, receiptReads: [], rpcCalls: [], upserts: [], offline: false });
   localStorage.clear();
   setCachedUserId(OWNER);
   forgetOtherAccounts(null);
@@ -524,6 +525,30 @@ describe("a lost send through failed retries, other windows and other devices", 
     expect(serverDay().workout.notes).toBe("web 19");
     consistent(serverDay());
     expect(readPendingSaves(OWNER)).toEqual({});
+  });
+
+  it("reads which of 64 unanswered sends were saved before sending anything new (F1)", async () => {
+    const base = defaultDay();
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    db.loseAnswers = 1;
+    let day = withWater(base, 8);
+    expect((await saveEntry(D, day, OWNER)).error).toBeTruthy();
+    db.failSends = 1000;
+    for (let i = 1; i < 64; i++) {
+      day = withNotes(day, "set " + i);
+      expect((await saveEntry(D, day, OWNER)).error).toBeTruthy();
+    }
+    expect(db.receiptReads).toEqual([]);
+    db.failSends = 0;
+    day = withNotes(day, "set 64");
+    expect(await saveEntry(D, day, OWNER)).toEqual({ ok: true });
+    // All 64 asked about in one read, then one send that waits on none.
+    expect(db.receiptReads).toHaveLength(1);
+    expect(db.receiptReads[0]).toHaveLength(64);
+    expect(db.rpcCalls.at(-1).p_pending).toEqual([]);
+    expect(serverDay().nutrition.water).toBe("8");
+    expect(serverDay().workout.notes).toBe("set 64");
   });
 
   describe("two windows of one browser (F2)", () => {
