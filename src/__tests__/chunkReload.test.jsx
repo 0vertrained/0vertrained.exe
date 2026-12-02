@@ -22,10 +22,16 @@ function MissingChunk() {
 
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
+// React rethrows a render error to the page; jsdom would print it.
+const handled = (event) => event.preventDefault();
 let quiet;
-beforeEach(() => { quiet = vi.spyOn(console, "error").mockImplementation(() => {}); });
+beforeEach(() => {
+  quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  window.addEventListener("error", handled);
+});
 afterEach(() => {
   cleanup();
+  window.removeEventListener("error", handled);
   quiet.mockRestore();
   h.appApiFetch.mockClear();
 });
