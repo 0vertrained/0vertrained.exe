@@ -58,25 +58,29 @@ function prng(seed) {
 // entries rows for one athlete; both devices sign in as that athlete.
 function createServer(mode) {
   const rows = new Map();
+  // entry_save_receipts: `${date}/${save id}` for each save ovt_save_entry wrote.
+  const receipts = new Set();
   let seq = 0;
   const account = owner => String(owner).split("@")[0];
+  const receipted = (date, id) => receipts.has(date + "/" + id);
   // touch_entry_version: every write gets a new version.
-  // touch_entry_version gives every write a new version; ovt_save_entry also
-  // keeps the last 16 save ids (a plain upsert leaves them).
-  const write = (date, payload, save) => {
+  const write = (date, payload) => {
     const updated_at = "t" + String(++seq).padStart(6, "0");
-    const saves = rows.get(date)?.saves || [];
-    rows.set(date, { payload: clone(payload), updated_at, saves: save == null ? saves : [...saves, save].slice(-16) });
+    rows.set(date, { payload: clone(payload), updated_at });
     return updated_at;
   };
   return {
-    mode, rows,
+    mode, rows, receipts,
     list: ({ gte, lt, entry_date }) => [...rows].filter(([date]) => (!gte || date >= gte) && (!lt || date < lt) && (!entry_date || date === entry_date))
       .sort(([a], [b]) => a.localeCompare(b)).map(([entry_date, row]) => ({ entry_date, payload: clone(row.payload), updated_at: row.updated_at })),
     one: date => {
       const row = rows.get(date);
-      return row ? { payload: clone(row.payload), updated_at: row.updated_at, ...(mode === "versioned" && { saves: [...row.saves] }) } : null;
+      return row ? { payload: clone(row.payload), updated_at: row.updated_at } : null;
     },
+    // Before migration_v42 there's no receipts table either.
+    readReceipts: ({ entry_date, in: ids = [], limit }) => mode === "fallback"
+      ? { data: null, error: { code: "PGRST205", message: "Could not find the table 'public.entry_save_receipts' in the schema cache" } }
+      : { data: limit === 0 ? [] : ids.filter(id => receipted(entry_date, id)).map(save_id => ({ save_id })), error: null },
     upsert: ({ user_id, entry_date, payload }) => {
       if (account(user_id) !== ACCOUNT) return { error: { message: "RLS" } };
       write(entry_date, payload);
@@ -87,12 +91,19 @@ function createServer(mode) {
       if (mode === "fallback") return { data: null, error: { code: "PGRST202", message: "Could not find the function public.ovt_save_entry" } };
       if (account(uid) !== account(args.p_owner)) return { data: null, error: { code: "42501", message: "Sign in to the same account before saving." } };
       if (!args.p_entry_date || !isRecord(args.p_payload)) return { data: null, error: { code: "22023", message: "Invalid entry." } };
-      const row = rows.get(args.p_entry_date);
+      const date = args.p_entry_date;
+      const row = rows.get(date);
       let saved = null;
-      if (args.p_expected_updated_at === null) { if (!row) saved = write(args.p_entry_date, args.p_payload, args.p_save); }
-      else if (row && row.updated_at === args.p_expected_updated_at) saved = write(args.p_entry_date, args.p_payload, args.p_save);
-      if (saved) return { data: { saved: true, updated_at: saved }, error: null };
-      return { data: { saved: false, conflict: true, payload: clone(row?.payload ?? null), updated_at: row?.updated_at ?? null, saves: [...(row?.saves || [])] }, error: null };
+      // A retry of a saved send is never written twice.
+      if (args.p_save != null && receipted(date, args.p_save)) saved = null;
+      else if (args.p_expected_updated_at === null) { if (!row) saved = write(date, args.p_payload); }
+      else if (row && row.updated_at === args.p_expected_updated_at) saved = write(date, args.p_payload);
+      if (saved) {
+        if (args.p_save != null) receipts.add(date + "/" + args.p_save);
+        return { data: { saved: true, updated_at: saved }, error: null };
+      }
+      const asked = [...(args.p_pending || []).slice(0, 64), ...(args.p_save == null ? [] : [args.p_save])];
+      return { data: { saved: false, conflict: true, payload: clone(row?.payload ?? null), updated_at: row?.updated_at ?? null, saved_ids: [...new Set(asked.filter(id => receipted(date, id)))] }, error: null };
     },
   };
 }
@@ -127,24 +138,25 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
       if (!dev.online || dev.gen !== gen) return Promise.resolve(kind === "upsert" ? { error: { message: "Failed to fetch" } } : failed());
       return new Promise(resolve => net.push({ dev, gen, kind, run, resolve, meta, args }));
     };
-    const query = () => {
+    const query = table => {
       const q = { filters: {} };
       q.select = columns => { q.columns = columns; return q; };
       q.eq = (key, value) => { if (key === "entry_date") q.filters.entry_date = value; return q; };
       q.gte = (key, value) => { q.filters.gte = value; return q; };
       q.lt = (key, value) => { q.filters.lt = value; return q; };
+      q.in = (key, values) => { q.filters.in = values; return q; };
+      q.limit = count => { q.filters.limit = count; return q; };
       q.order = () => q;
       q.range = () => request("read", () => ({ data: server.list(q.filters), error: null }));
-      // Before migration_v42 there's no saves column either.
-      q.maybeSingle = () => request("read", () => server.mode === "fallback" && /\bsaves\b/.test(q.columns)
-        ? { data: null, error: { code: "42703", message: "column entries.saves does not exist" } }
-        : { data: server.one(q.filters.entry_date), error: null });
+      q.maybeSingle = () => request("read", () => ({ data: server.one(q.filters.entry_date), error: null }));
       q.upsert = row => request("upsert", () => server.upsert(row), { date: row.entry_date });
-      q.then = (resolve, reject) => request("read", () => ({ data: server.list(q.filters), error: null })).then(resolve, reject);
+      q.then = (resolve, reject) => request("read", () => table === "entry_save_receipts"
+        ? server.readReceipts(q.filters)
+        : { data: server.list(q.filters), error: null }).then(resolve, reject);
       return q;
     };
     return {
-      from: () => query(),
+      from: table => query(table),
       auth: { getUser: async () => ({ data: { user: { id: dev.owner } } }) },
       rpc: (name, args) => request("rpc", () => server.rpc(args, dev.owner), { date: args.p_entry_date }, args),
     };
@@ -295,7 +307,7 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
     if (tracing) {
       const date = meta?.date;
       const before = date && server.rows.get(date);
-      trace(`${dev.name}${gen !== dev.gen ? " (closed)" : ""} ${kind} ${fate}${date ? " " + date.slice(8) : ""}${request.args ? ` id ${String(request.args.p_save).slice(-4)} expects ${request.args.p_expected_updated_at} sends ${brief(request.args.p_payload)}` : ""}${before ? ` server ${before.updated_at} ${brief(before.payload)} saves ${(before.saves || []).map(id => id.slice(-4))}` : ""}`);
+      trace(`${dev.name}${gen !== dev.gen ? " (closed)" : ""} ${kind} ${fate}${date ? " " + date.slice(8) : ""}${request.args ? ` id ${String(request.args.p_save).slice(-4)} expects ${request.args.p_expected_updated_at} waits [${(request.args.p_pending || []).map(id => id.slice(-4))}] sends ${brief(request.args.p_payload)}` : ""}${before ? ` server ${before.updated_at} ${brief(before.payload)}` : ""}`);
     }
     if (gen !== dev.gen) return; // settled when the app closed
     if (!dev.online || fate === "fail") resolve(kind === "upsert" ? { error: { message: "Failed to fetch" } } : failed());
@@ -386,7 +398,7 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
       for (const each of devices) {
         const copy = each.m?.sync.serverCopy(each.owner, process.env.SIM_DAY);
         const stored = JSON.parse(localStorage.getItem(`ovt-pending-bases-v1-${each.owner}`) || "{}")[process.env.SIM_DAY];
-        const show = c => !c ? "none" : `${c.version} ${brief(c.payload)}${c.sent ? " sent" : ""} att[${(c.attempts || []).map(a => a.ids.map(id => id.slice(-4)).join(",") + ":" + brief(a.saving)).join(";")}]`;
+        const show = c => !c ? "none" : `${c.version} ${brief(c.payload)}${c.sent ? " sent" : ""} att[${(c.attempts || []).map(a => a.id.slice(-4) + "@" + a.expected + ":" + brief(a.saving)).join(";")}]`;
         trace(`  [${each.name} copy ${show(copy)} | stored ${show(stored)}]`);
       }
     }

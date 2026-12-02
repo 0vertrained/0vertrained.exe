@@ -3,9 +3,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultDay } from "../constants";
 import {
-  adoptServerRows, coverServerDays, dropSaveAttempt, forgetOtherAccounts, forgetServerDays, mergeEntryDay, noteSaveAttempt, omitDays,
-  onServerCopy, pruneSaveAttempts, rememberEmptyDay, rememberLaunchRead, rememberSavedDay, rememberServerDays, restoreServerDays,
-  sameValue, savedAttempt, serverClock, serverCopy, serverDayRecords, settleServerDay,
+  MAX_WAITING_SENDS, adoptServerRows, coverServerDays, forgetOtherAccounts, forgetServerDays, mergeEntryDay, noteSaveAttempt, omitDays,
+  onServerCopy, rememberEmptyDay, rememberLaunchRead, rememberSavedDay, rememberServerDays, restoreServerDays, sameValue, serverClock,
+  serverCopy, serverDayRecords, settleSaveAttempts, settleServerDay, waitingSends,
 } from "../entrySync";
 
 const day = (change = {}) => {
@@ -211,45 +211,49 @@ describe("sends whose answers never came", () => {
   const first = day({ nutrition: { water: "8" } });
   const second = day({ nutrition: { water: "16" } });
 
-  it("notes each send with the copy, one attempt per day sent", () => {
-    expect(noteSaveAttempt("alice", D, { id: "s1", local: first, saving: first })).toBeNull();
+  it("notes each send with the copy, and a retry of a send keeps its id", () => {
+    let made = 0;
+    const newId = () => "s" + ++made;
+    expect(noteSaveAttempt("alice", D, { expected: "v1", local: first, saving: first }, newId)).toBeNull();
     rememberServerDays("alice", { [D]: base }, { [D]: "v1" });
-    noteSaveAttempt("alice", D, { id: "s1", local: first, saving: first });
-    noteSaveAttempt("alice", D, { id: "s2", local: second, saving: second });
-    noteSaveAttempt("alice", D, { id: "s3", local: first, saving: first });
-    expect(serverCopy("alice", D).attempts).toEqual([{ ids: ["s2"], local: second, saving: second }, { ids: ["s1", "s3"], local: first, saving: first }]);
-    dropSaveAttempt("alice", D, "s2");
-    expect(serverCopy("alice", D).attempts.map(sent => sent.ids)).toEqual([["s1", "s3"]]);
+    expect(noteSaveAttempt("alice", D, { expected: "v1", local: first, saving: first }, newId).id).toBe("s1");
+    expect(noteSaveAttempt("alice", D, { expected: "v1", local: second, saving: second }, newId).id).toBe("s2");
+    // The same day over the same version again: the same send.
+    expect(noteSaveAttempt("alice", D, { expected: "v1", local: first, saving: first }, newId).id).toBe("s1");
+    // Over another version it's another send.
+    expect(noteSaveAttempt("alice", D, { expected: "v2", local: first, saving: first }, newId).id).toBe("s3");
+    expect(waitingSends(serverCopy("alice", D))).toEqual(["s1", "s2", "s3"]);
+    expect(serverCopy("alice", D).attempts[0]).toEqual({ id: "s1", expected: "v1", local: first, saving: first });
     // A new copy starts without them.
     rememberServerDays("alice", { [D]: base }, { [D]: "v2" });
     expect(serverCopy("alice", D).attempts).toBeUndefined();
   });
 
-  it("recognises a send by its id, still on the server or saved over since", () => {
+  it("never forgets a waiting send until an answer about the day comes", () => {
     rememberServerDays("alice", { [D]: base }, { [D]: "v1" });
-    noteSaveAttempt("alice", D, { id: "s1", local: first, saving: first });
-    const copy = serverCopy("alice", D);
-    expect(savedAttempt(copy, first, ["w1", "s1"])).toEqual({ local: first, saving: first, exact: true });
-    expect(savedAttempt(copy, second, ["s1", "w2"])).toEqual({ local: first, saving: first, exact: false });
-    // The same day from another device isn't this send.
-    expect(savedAttempt(copy, first, ["w1"])).toBeNull();
-    // A server that doesn't list its saves: the content is all there is.
-    expect(savedAttempt(copy, first, undefined)).toMatchObject({ exact: true });
-    expect(savedAttempt(copy, second, undefined)).toBeNull();
+    let made = 0;
+    for (let i = 0; i < 100; i++) noteSaveAttempt("alice", D, { expected: "v1", local: first, saving: day({ notes: String(i) }) }, () => "s" + ++made);
+    expect(waitingSends(serverCopy("alice", D))).toHaveLength(100);
+    expect(MAX_WAITING_SENDS).toBe(64);
   });
 
-  it("forgets sends a complete list of the day's saves doesn't name", () => {
-    rememberServerDays("alice", { [D]: base }, { [D]: "v1" });
-    noteSaveAttempt("alice", D, { id: "s1", local: first, saving: first });
-    noteSaveAttempt("alice", D, { id: "s2", local: second, saving: second });
-    pruneSaveAttempts("alice", D, Array.from({ length: 16 }, (_, i) => "w" + i));
-    expect(serverCopy("alice", D).attempts).toHaveLength(2);
-    pruneSaveAttempts("alice", D, ["w1", "s2"]);
-    expect(serverCopy("alice", D).attempts.map(sent => sent.ids)).toEqual([["s2"]]);
-    pruneSaveAttempts("alice", D, []);
+  it("settles every waiting send with the answer: the saved one, still on the server or saved over since", () => {
+    const note = () => {
+      rememberServerDays("alice", { [D]: base }, { [D]: "v1" });
+      noteSaveAttempt("alice", D, { expected: "v1", local: first, saving: first }, () => "s1");
+      noteSaveAttempt("alice", D, { expected: "v1", local: second, saving: second }, () => "s2");
+    };
+    note();
+    expect(settleSaveAttempts("alice", D, ["s1"], first)).toEqual({ local: first, saving: first, exact: true });
+    expect(serverCopy("alice", D).attempts).toBeUndefined();
+    note();
+    expect(settleSaveAttempts("alice", D, ["w1", "s2"], first)).toEqual({ local: second, saving: second, exact: false });
+    // The same day from another device isn't this device's send.
+    note();
+    expect(settleSaveAttempts("alice", D, ["w1"], first)).toBeNull();
+    expect(serverCopy("alice", D)).toMatchObject({ payload: base, version: "v1" });
     expect(serverCopy("alice", D).attempts).toBeUndefined();
   });
-
   it("carries a day built on a send onto the copy that took it in, until the queue settles it", () => {
     const merged = day({ nutrition: { water: "8", meals: [breakfast], calories: "400" } });
     const copy = rememberSavedDay("alice", D, merged, "v3", first);
@@ -262,15 +266,22 @@ describe("sends whose answers never came", () => {
 
   it("keeps the copies of waiting edits across a relaunch, unless this page knows newer ones", () => {
     rememberServerDays("alice", { [D]: base }, { [D]: "v1" });
-    noteSaveAttempt("alice", D, { id: "s1", local: first, saving: first });
+    noteSaveAttempt("alice", D, { expected: "v1", local: first, saving: first }, () => "s1");
     const records = JSON.parse(JSON.stringify(serverDayRecords("alice", [D, "2026-11-11"])));
-    expect(records).toEqual({ [D]: { payload: base, version: "v1", attempts: [{ ids: ["s1"], local: first, saving: first }] } });
+    expect(records).toEqual({ [D]: { payload: base, version: "v1", attempts: [{ id: "s1", expected: "v1", local: first, saving: first }] } });
     forgetOtherAccounts(null);
-    restoreServerDays("alice", { ...records, "2026-11-12": { payload: "nope" } });
+    expect(restoreServerDays("alice", { ...records, "2026-11-12": { payload: "nope" } })).toBe(false);
     expect(serverCopy("alice", D)).toMatchObject(records[D]);
     expect(serverCopy("alice", "2026-11-12")).toBeNull();
     rememberServerDays("alice", { [D]: second }, { [D]: "v9" });
     restoreServerDays("alice", records);
     expect(serverCopy("alice", D).version).toBe("v9");
+    // Another window's stored copy replaces this page's when asked.
+    expect(restoreServerDays("alice", records, { replace: true })).toBe(true);
+    expect(serverCopy("alice", D)).toMatchObject(records[D]);
+    // A record from before sends had one id each isn't taken.
+    forgetOtherAccounts(null);
+    restoreServerDays("alice", { [D]: { payload: base, version: "v1", attempts: [{ ids: ["s1"], local: first, saving: first }] } });
+    expect(serverCopy("alice", D)).toBeNull();
   });
 });

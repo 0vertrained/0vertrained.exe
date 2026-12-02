@@ -5,11 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({ rows: new Map(), rpcCalls: [], upserts: [], reads: 0, seq: 0, rpcMissing: false, failRead: false, beforeRpc: null, session: "alice" }));
 
 vi.mock("../supabaseClient", () => {
-  function query() {
+  function query(table) {
     const q = { filters: {} };
     q.select = () => q;
     q.eq = (key, value) => { q.filters[key] = value; return q; };
     q.gte = (key, value) => { q.filters.gte = value; return q; };
+    q.in = () => q;
+    q.limit = () => q;
     q.order = () => q;
     q.range = async () => q.then(result => result);
     q.maybeSingle = async () => {
@@ -23,7 +25,8 @@ vi.mock("../supabaseClient", () => {
       db.rows.set(row.entry_date, { payload: row.payload, updated_at: "v" + ++db.seq });
       return { error: null };
     };
-    q.then = (resolve, reject) => Promise.resolve({
+    // No send of these days was saved (entry_save_receipts holds none).
+    q.then = (resolve, reject) => Promise.resolve(table === "entry_save_receipts" ? { data: [], error: null } : {
       data: [...db.rows].filter(([date]) => !q.filters.gte || date >= q.filters.gte).map(([entry_date, row]) => ({ entry_date, ...row })),
       error: null,
     }).then(resolve, reject);
@@ -31,7 +34,7 @@ vi.mock("../supabaseClient", () => {
   }
   return {
     supabase: {
-      from: () => query(),
+      from: table => query(table),
       auth: { getUser: async () => ({ data: { user: { id: "alice" } } }) },
       rpc: async (name, args) => {
         db.rpcCalls.push({ name, ...args });
@@ -78,7 +81,7 @@ describe("saveEntry with versions", () => {
     db.rows.set(DATE, { payload: morning, updated_at: "v1" });
     rememberServerDays("alice", { [DATE]: morning }, { [DATE]: "v1" });
     expect(await saveEntry(DATE, phone, "alice")).toEqual({ ok: true });
-    expect(db.rpcCalls).toEqual([{ name: "ovt_save_entry", p_owner: "alice", p_entry_date: DATE, p_payload: phone, p_expected_updated_at: "v1", p_save: expect.any(String) }]);
+    expect(db.rpcCalls).toEqual([{ name: "ovt_save_entry", p_owner: "alice", p_entry_date: DATE, p_payload: phone, p_expected_updated_at: "v1", p_save: expect.any(String), p_pending: [] }]);
     expect(db.reads).toBe(0);
     expect(serverCopy("alice", DATE)).toMatchObject({ payload: phone, version: "v11" });
     // The next edit builds on the saved version.

@@ -4,24 +4,27 @@
 // ovt_save_entry. Each case once lost or duplicated another device's work.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ rows: new Map(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, rpcCalls: [], upserts: [], offline: false }));
+const db = vi.hoisted(() => ({ rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, rpcCalls: [], upserts: [], offline: false }));
 
+// The server as migration_v42 answers: ovt_save_entry and its save receipts.
 vi.mock("../supabaseClient", () => {
   // supabase-js answers a request that never got an answer with an error.
   const unreachable = async () => ({ data: null, error: { message: "Failed to fetch" } });
-  function query() {
+  const receipted = (date, id) => db.receipts.has(date + "/" + id);
+  function query(table) {
     const q = { filters: {} };
     q.select = columns => { q.columns = columns; return q; };
     q.eq = (key, value) => { q.filters[key] = value; return q; };
     q.gte = (key, value) => { q.filters.gte = value; return q; };
     q.lt = (key, value) => { q.filters.lt = value; return q; };
+    q.in = (key, values) => { q.filters.in = values; return q; };
+    q.limit = count => { q.filters.limit = count; return q; };
     q.order = () => q;
     q.range = () => q.then(result => result);
     q.maybeSingle = async () => {
       if (db.offline) return { data: null, error: { message: "Failed to fetch" } };
-      if (db.rpcMissing && q.columns.includes("saves")) return { data: null, error: { code: "42703", message: "column entries.saves does not exist" } };
       const row = db.rows.get(q.filters.entry_date);
-      return { data: row ? { payload: row.payload, updated_at: row.updated_at, saves: row.saves || [] } : null, error: null };
+      return { data: row ? { payload: row.payload, updated_at: row.updated_at } : null, error: null };
     };
     q.upsert = async (row) => {
       if (db.offline) return unreachable();
@@ -29,27 +32,43 @@ vi.mock("../supabaseClient", () => {
       db.rows.set(row.entry_date, { payload: row.payload, updated_at: "v" + ++db.seq });
       return { error: null };
     };
-    q.then = (resolve, reject) => (db.offline ? Promise.resolve({ data: null, error: { message: "Failed to fetch" } }) : Promise.resolve({
-      data: [...db.rows].filter(([date]) => (!q.filters.gte || date >= q.filters.gte) && (!q.filters.lt || date < q.filters.lt))
-        .map(([entry_date, row]) => ({ entry_date, payload: row.payload, updated_at: row.updated_at })),
-      error: null,
-    })).then(resolve, reject);
+    q.then = (resolve, reject) => {
+      if (db.offline) return Promise.resolve({ data: null, error: { message: "Failed to fetch" } }).then(resolve, reject);
+      if (table === "entry_save_receipts") {
+        if (db.rpcMissing) return Promise.resolve({ data: null, error: { code: "PGRST205", message: "Could not find the table" } }).then(resolve, reject);
+        const ids = q.filters.limit === 0 ? [] : (q.filters.in || []).filter(id => receipted(q.filters.entry_date, id));
+        return Promise.resolve({ data: ids.map(save_id => ({ save_id })), error: null }).then(resolve, reject);
+      }
+      return Promise.resolve({
+        data: [...db.rows].filter(([date]) => (!q.filters.gte || date >= q.filters.gte) && (!q.filters.lt || date < q.filters.lt))
+          .map(([entry_date, row]) => ({ entry_date, payload: row.payload, updated_at: row.updated_at })),
+        error: null,
+      }).then(resolve, reject);
+    };
     return q;
   }
   return {
     supabase: {
-      from: () => query(),
+      from: table => query(table),
       auth: { getUser: async () => ({ data: { user: { id: "alice" } } }) },
       rpc: async (name, args) => {
         if (db.offline) return unreachable();
+        // The send never reaches the server.
+        if (db.failSends > 0) { db.failSends -= 1; return unreachable(); }
         db.rpcCalls.push(args);
         if (db.rpcMissing) return { data: null, error: { code: "PGRST202", message: "Could not find the function" } };
-        const row = db.rows.get(args.p_entry_date);
-        const current = args.p_expected_updated_at === null ? !row : row?.updated_at === args.p_expected_updated_at;
+        const date = args.p_entry_date;
+        const row = db.rows.get(date);
+        const retry = args.p_save != null && receipted(date, args.p_save);
+        const current = !retry && (args.p_expected_updated_at === null ? !row : row?.updated_at === args.p_expected_updated_at);
         if (!current && db.loseConflicts > 0) { db.loseConflicts -= 1; return unreachable(); }
-        if (!current) return { data: { saved: false, conflict: true, payload: row?.payload ?? null, updated_at: row?.updated_at ?? null, saves: row?.saves || [] }, error: null };
+        if (!current) {
+          const asked = [...(args.p_pending || []).slice(0, 64), ...(args.p_save == null ? [] : [args.p_save])];
+          return { data: { saved: false, conflict: true, payload: row?.payload ?? null, updated_at: row?.updated_at ?? null, saved_ids: [...new Set(asked.filter(id => receipted(date, id)))] }, error: null };
+        }
         const updated_at = "v" + ++db.seq;
-        db.rows.set(args.p_entry_date, { payload: args.p_payload, updated_at, saves: [...(row?.saves || []), args.p_save].slice(-16) });
+        db.rows.set(date, { payload: args.p_payload, updated_at });
+        if (args.p_save != null) db.receipts.add(date + "/" + args.p_save);
         // Saved, but the answer never reaches the device.
         if (db.loseAnswers > 0) { db.loseAnswers -= 1; return unreachable(); }
         return { data: { saved: true, updated_at }, error: null };
@@ -134,7 +153,7 @@ function device() {
 const relaunch = () => forgetOtherAccounts(null);
 
 beforeEach(() => {
-  Object.assign(db, { rows: new Map(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, rpcCalls: [], upserts: [], offline: false });
+  Object.assign(db, { rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, rpcCalls: [], upserts: [], offline: false });
   localStorage.clear();
   setCachedUserId(OWNER);
   forgetOtherAccounts(null);
@@ -385,7 +404,7 @@ describe("cases the two-device simulation found", () => {
     expect((await saveEntry(D, glass, OWNER)).error).toBeTruthy();
     db.offline = false;
     // The web logged a glass too, before this device's send went out again.
-    db.rows.set(D, { payload: withWater(defaultDay(), 8), updated_at: "v5", saves: ["web-1"] });
+    db.rows.set(D, { payload: withWater(defaultDay(), 8), updated_at: "v5" });
     expect((await saveEntry(D, glass, OWNER)).ok).toBe(true);
     expect(serverDay().nutrition.water).toBe("16");
   });
@@ -398,7 +417,7 @@ describe("cases the two-device simulation found", () => {
     expect((await saveEntry(D, withFood(base, rice), OWNER)).error).toBeTruthy();
     // The web read the phone's rice and added a glass.
     const saved = db.rows.get(D);
-    db.rows.set(D, { payload: withWater(saved.payload, 8), updated_at: "v30", saves: [...saved.saves, "web-1"] });
+    db.rows.set(D, { payload: withWater(saved.payload, 8), updated_at: "v30" });
     // The phone takes the rice off again.
     const result = await saveEntry(D, base, OWNER);
     expect(result.ok).toBe(true);
@@ -408,10 +427,110 @@ describe("cases the two-device simulation found", () => {
   });
 });
 
+// The final review's cases: a send whose answer was lost must be recognised
+// however long it takes to hear back, whichever window of the browser sends
+// the day next, and however many saves other devices make meanwhile.
+describe("a lost send through failed retries, other windows and other devices", () => {
+  const banana = food("banana", 100);
+  const eggs = food("eggs", 200);
+  // Another device's save, through the same function.
+  let webSaves = 0;
+  const webSave = async change => {
+    const { supabase } = await import("../supabaseClient");
+    const row = db.rows.get(D);
+    const { data } = await supabase.rpc("ovt_save_entry", {
+      p_owner: OWNER, p_entry_date: D, p_payload: change(row.payload), p_expected_updated_at: row.updated_at, p_save: "web-" + ++webSaves, p_pending: [],
+    });
+    expect(data.saved).toBe(true);
+  };
+  // A phone with the day loaded at version v1.
+  const loaded = base => {
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    const phone = device();
+    phone.open({ [D]: base });
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    phone.queue.start(OWNER);
+    return phone;
+  };
+  // Every send fails before it reaches the server until `count` have.
+  const failNextSends = async (phone, count) => {
+    db.failSends = count;
+    for (let i = 0; i < 40 && db.failSends > 0; i++) {
+      await vi.advanceTimersByTimeAsync(61_000);
+      await phone.queue.whenIdle();
+    }
+    expect(db.failSends).toBe(0);
+  };
+
+  // The send goes out and is saved; its answer is lost.
+  const lostSend = async phone => {
+    db.loseAnswers = 1;
+    await vi.advanceTimersByTimeAsync(800);
+    await phone.queue.whenIdle();
+    expect(db.loseAnswers).toBe(0);
+  };
+
+  it("recognises the saved send after ten retries that never reached the server (F1)", async () => {
+    const phone = loaded(defaultDay());
+    phone.edit(D, day => withWater(day, 8));
+    await lostSend(phone);
+    expect(serverDay().nutrition.water).toBe("8");
+    await webSave(day => withFood(day, eggs));
+    await failNextSends(phone, 10);
+    await settle(phone.queue, 61_000);
+    expect(serverDay().nutrition.water).toBe("8");
+    expect(ids(serverDay())).toEqual(["eggs"]);
+    consistent(serverDay());
+    expect(readPendingSaves(OWNER)).toEqual({});
+  });
+
+  it("keeps a food taken off through ten later edits whose sends failed (F1)", async () => {
+    const phone = loaded(defaultDay());
+    phone.edit(D, day => withWater(withFood(day, banana), 8));
+    await lostSend(phone);
+    expect(ids(serverDay())).toEqual(["banana"]);
+    await webSave(day => withWater(day, 8));
+    db.failSends = 1000;
+    phone.edit(D, day => withoutFood(day, "banana"));
+    for (let i = 1; i <= 10; i++) {
+      await vi.advanceTimersByTimeAsync(800);
+      await phone.queue.whenIdle();
+      phone.edit(D, day => withNotes(day, "set " + i));
+    }
+    db.failSends = 0;
+    phone.queue.retry();
+    await settle(phone.queue, 61_000);
+    expect(ids(serverDay())).toEqual([]);
+    expect(serverDay().nutrition.water).toBe("16");
+    expect(serverDay().workout.notes).toBe("set 10");
+    consistent(serverDay());
+  });
+
+  it("recognises it after more than 16 saves from another device (F3)", async () => {
+    const phone = loaded(defaultDay());
+    phone.edit(D, day => withWater(withFood(day, banana), 8));
+    await lostSend(phone);
+    phone.queue.suspend();
+    // The web takes the banana off, then saves the day 20 more times.
+    await webSave(day => withoutFood(day, "banana"));
+    for (let i = 0; i < 20; i++) await webSave(day => withNotes(day, "web " + i));
+    relaunch();
+    const relaunched = device();
+    relaunched.open({});
+    relaunched.queue.start(OWNER);
+    await settle(relaunched.queue);
+    expect(ids(serverDay())).toEqual([]);
+    expect(serverDay().nutrition.water).toBe("8");
+    expect(serverDay().workout.notes).toBe("web 19");
+    consistent(serverDay());
+    expect(readPendingSaves(OWNER)).toEqual({});
+  });
+});
+
 // Last: once the server says ovt_save_entry is missing, data.js stays on the
 // whole-day upsert for the rest of the session.
 describe("saves before migration_v42 is installed (F2)", () => {
-  it("replaces the day when the version read finds no saves column", async () => {
+  it("replaces the day when the version read finds no receipts table", async () => {
     db.rpcMissing = true;
     db.rows.set(D, { payload: defaultDay(), updated_at: "v1" });
     rememberServerDays(OWNER, { [D]: defaultDay() });

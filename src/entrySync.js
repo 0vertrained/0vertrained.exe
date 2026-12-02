@@ -138,10 +138,11 @@ export function mergeEntryDay(base, local, server) {
 // the day had no row.
 // sent: the day this device sent that the copy took in, until the save queue
 // has carried its waiting edit onto the copy. That edit was built on `sent`.
-// attempts: sends from this copy whose answers never came ({ ids, local,
-// saving }: each send's id, the waiting edit and the day sent for it). The
-// server holding `saving`, or listing one of the ids among the day's last
-// saves, later says that send was saved.
+// attempts: sends whose answers never came ({ id, expected, local, saving }:
+// the send's id, the version it was sent over, the waiting edit and the day
+// sent for it). The server keeps a receipt for each id it saved; the next
+// answer about the day says which of these were saved, and every other one
+// never will be (it reached the server before that answer, or never will).
 const accounts = new Map();
 let clock = 0;
 
@@ -272,77 +273,58 @@ export function onServerCopy(copy, local) {
   return sameValue(local, copy.sent) ? copy.payload : mergeEntryDay(copy.sent, local, copy.payload);
 }
 
-const MAX_ATTEMPTS = 8;
-const MAX_SEND_IDS = 8;
-// ovt_save_entry lists a day's last 16 save ids.
-const LISTED_SAVES = 16;
+// The most sends of a day that may wait for an answer. ovt_save_entry looks
+// up at most 64 of them; with this many waiting, the next save reads which
+// were saved before it sends anything new, so none is ever forgotten.
+export const MAX_WAITING_SENDS = 64;
 
 /**
- * A save is about to send `saving` for the waiting edit `local`, as the send
- * `id`. Kept with the copy until a save from it is confirmed; sending the
- * same day again adds its id to the same attempt.
- * @returns {object|null} the copy, or null when none is known
+ * A save is about to send `saving` over the version `expected` for the
+ * waiting edit `local`. Kept with the copy until an answer about the day
+ * comes. Sending the same day over the same version again is a retry of that
+ * send and keeps its id, so the server can tell it was saved.
+ * @param {() => string} newId makes an id for a send not made before
+ * @returns {{ id: string, copy: object }|null} null when no copy is known
  */
-export function noteSaveAttempt(owner, date, { id, local, saving }) {
+export function noteSaveAttempt(owner, date, { expected, local, saving }, newId) {
   const copy = owner ? serverCopy(owner, date) : null;
   if (!copy) return null;
   const attempts = copy.attempts || [];
-  const same = attempts.find(sent => sameValue(sent.saving, saving) && sameValue(sent.local, local));
-  const next = same
-    ? [...attempts.filter(sent => sent !== same), { ...same, ids: [...same.ids, id].slice(-MAX_SEND_IDS) }]
-    : [...attempts, { ids: [id], local, saving }];
-  const noted = { ...copy, attempts: next.slice(-MAX_ATTEMPTS) };
+  const same = attempts.find(sent => sent.expected === expected && sameValue(sent.saving, saving) && sameValue(sent.local, local));
+  if (same) return { id: same.id, copy };
+  const id = newId();
+  const noted = { ...copy, attempts: [...attempts, { id, expected, local, saving }] };
   account(owner).days.set(date, noted);
-  return noted;
+  return { id, copy: noted };
 }
 
-/** The server answered that the send `id` wasn't saved (or it never went). */
-export function dropSaveAttempt(owner, date, id) {
-  const known = accounts.get(owner)?.days;
-  const copy = known?.get(date);
-  if (!copy?.attempts) return;
-  const attempts = copy.attempts.map(sent => ({ ...sent, ids: sent.ids.filter(sentId => sentId !== id) })).filter(sent => sent.ids.length);
-  const next = { ...copy };
-  if (attempts.length) next.attempts = attempts;
-  else delete next.attempts;
-  known.set(date, next);
+/** The ids of a copy's sends still waiting for an answer, oldest first. */
+export function waitingSends(copy) {
+  return (copy?.attempts || []).map(sent => sent.id);
 }
 
 /**
- * The server listed the day's last saves and none of these sends is among
- * them: when nothing can have dropped off the list, none was saved.
+ * An answer about the day came after every waiting send: of those, the ones
+ * in `savedIds` were saved and the rest never will be. Forgets them all.
+ * At most one can have been saved (each was sent over a version no longer
+ * current once an earlier one saved); should more be listed, the latest wins.
+ * @param {string[]} savedIds the ids the server holds receipts for
+ * @param {object|null} serverPayload the server's day now
+ * @returns {{ local, saving, exact }|null} the saved send; exact: the
+ *   server's day is still the day that send saved
  */
-export function pruneSaveAttempts(owner, date, saves) {
-  if (!Array.isArray(saves) || saves.length >= LISTED_SAVES) return;
+export function settleSaveAttempts(owner, date, savedIds, serverPayload) {
   const known = accounts.get(owner)?.days;
   const copy = known?.get(date);
-  if (!copy?.attempts) return;
-  const attempts = copy.attempts.filter(sent => sent.ids.some(id => saves.includes(id)));
-  const next = { ...copy };
-  if (attempts.length) next.attempts = attempts;
-  else delete next.attempts;
-  known.set(date, next);
-}
-
-/**
- * The latest send whose answer never came that was saved after all: the
- * server lists its id among the day's last saves. The same day from another
- * device (both added a glass of water) isn't this device's send. A server
- * that doesn't list its saves only has the day's content to go on.
- * @param {string[]} [saves] the row's last save ids, newest last
- * @returns {{ local, saving, exact }|null} exact: the server's day is still that send's
- */
-export function savedAttempt(copy, serverPayload, saves) {
-  const attempts = copy?.attempts || [];
-  for (let i = attempts.length - 1; i >= 0; i--) {
-    const { local, saving, ids } = attempts[i];
-    if (Array.isArray(saves)) {
-      if (!ids.some(id => saves.includes(id))) continue;
-      return { local, saving, exact: ids.includes(saves[saves.length - 1]) && sameValue(serverPayload, saving) };
-    }
-    if (serverPayload && sameValue(serverPayload, saving)) return { local, saving, exact: true };
-  }
-  return null;
+  if (!copy?.attempts) return null;
+  const ids = Array.isArray(savedIds) ? savedIds : [];
+  const saved = copy.attempts.filter(sent => ids.includes(sent.id)).pop();
+  const { attempts: _attempts, ...rest } = copy;
+  void _attempts;
+  known.set(date, rest);
+  if (!saved) return null;
+  const { local, saving } = saved;
+  return { local, saving, exact: Boolean(serverPayload) && sameValue(serverPayload, saving) };
 }
 
 /**
@@ -365,20 +347,26 @@ const validRecord = record => isRecord(record) && (record.payload === null || is
   (record.version === undefined || record.version === null || typeof record.version === "string") &&
   (record.sent === undefined || isRecord(record.sent)) &&
   (record.attempts === undefined || (Array.isArray(record.attempts) && record.attempts.every(sent => isRecord(sent) &&
-    isRecord(sent.local) && isRecord(sent.saving) && Array.isArray(sent.ids) && sent.ids.every(id => typeof id === "string"))));
+    typeof sent.id === "string" && (sent.expected === null || typeof sent.expected === "string") &&
+    isRecord(sent.local) && isRecord(sent.saving))));
 
 /**
  * Restore the copies kept with waiting edits by an earlier launch, for days
  * this page knows nothing newer about.
+ * @param {{ replace?: boolean }} [options] replace: take the stored copies
+ *   over this page's (another window of the browser may have sent the day).
+ * @returns {boolean} whether every record was valid
  */
-export function restoreServerDays(owner, records) {
-  if (!owner) return;
+export function restoreServerDays(owner, records, { replace = false } = {}) {
+  if (!owner) return false;
   const { days: known } = account(owner);
+  let valid = true;
   for (const [date, record] of Object.entries(records || {})) {
     const current = known.get(date);
-    if ((current && !current.unknown) || !validRecord(record)) continue;
-    known.set(date, { ...record, at: ++clock });
+    if (!validRecord(record)) valid = false;
+    else if (replace || !current || current.unknown) known.set(date, { ...record, at: ++clock });
   }
+  return valid;
 }
 
 /**
