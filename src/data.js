@@ -1,6 +1,10 @@
 import { DEFAULT_PROGRAM } from "./constants";
 import { entryBackupError, restoreEntryBackup } from "./entryBackup";
-import { mergeEntryDay, rememberServerDays, sameValue, serverCopy } from "./entrySync";
+import {
+  dropSaveAttempt, mergeEntryDay, noteSaveAttempt, onServerCopy, pruneSaveAttempts, rememberSavedDay, rememberServerDays, sameValue,
+  savedAttempt, serverCopy, serverDayRecords,
+} from "./entrySync";
+import { notePendingBase } from "./pendingSavesStore";
 import { supabase } from "./supabaseClient";
 import { DEFAULT_COACH_PREFERENCES, normalizeCoachPreferences } from "./coachMemory";
 
@@ -181,9 +185,15 @@ async function upsertEntry(userId, entryDate, payload) {
   return { ok: true };
 }
 
-// Until migration_v42 is installed, a save replaces the whole day.
+// Until migration_v42 is installed, a save replaces the whole day. Without it
+// there's neither ovt_save_entry nor the entries.saves column.
 let versionedSaves = true;
 const missingFunction = error => error?.code === "PGRST202" || error?.code === "42883";
+const missingColumn = error => error?.code === "42703" || error?.code === "PGRST204";
+
+// An id for one send of a day, unique across devices.
+let sends = 0;
+const sendId = () => `${Date.now().toString(36)}-${(++sends).toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 // Save a single day's entry. Uses cached user ID — no auth round-trip per save.
 // The save names the server version this device's day was built on. If
@@ -191,6 +201,18 @@ const missingFunction = error => error?.code === "PGRST202" || error?.code === "
 // save tries once more; a day that keeps changing is left to the queue's retry.
 // Answers { ok: true, payload } when the saved day took in another device's
 // changes, so the caller can show them.
+//
+// A send whose answer never came (the connection dropped, the app closed) may
+// still have been saved. Each send has an id, which ovt_save_entry keeps among
+// the day's last saves, and is noted with the day's copy and kept with the
+// waiting edit (pendingSavesStore) until a save is confirmed. When the
+// server's day is one of those sends, or a conflict answer lists its id
+// (another device saved over it since), the save builds on that send instead
+// of merging this device's changes in a second time: water would count twice
+// and a food taken off after the send would come back.
+//
+// The save queue is the only caller. It calls settleServerDay once it has
+// carried the day's waiting edit onto the saved copy.
 export async function saveEntry(entryDate, payload, expectedOwner) {
   const userId = await getUserId();
   if (!userId) return { error: "Not authenticated." };
@@ -199,43 +221,88 @@ export async function saveEntry(entryDate, payload, expectedOwner) {
 
   const oversized = oversizedEntry(entryDate, payload);
   if (oversized) return oversized;
-  if (!versionedSaves) return upsertEntry(userId, entryDate, payload);
 
-  const base = serverCopy(userId, entryDate);
-  // With no known copy to compare against, this device's day wins as before.
-  const combine = server => base && server ? mergeEntryDay(base.payload, payload, server) : payload;
+  let copy = serverCopy(userId, entryDate);
+  // This device's day on the copy it was built on. With no known copy to
+  // compare against, this device's day wins as before.
+  let local = onServerCopy(copy, payload);
   const saved = day => sameValue(day, payload) ? { ok: true } : { ok: true, payload: day };
-  let saving = payload;
-  let expected = base?.version;
+  const done = (day, version) => {
+    rememberSavedDay(userId, entryDate, day, version, payload);
+    return saved(day);
+  };
+  const keep = noted => { if (noted) notePendingBase(userId, entryDate, serverDayRecords(userId, [entryDate])[entryDate]); };
+  // Without versions a save replaces the day. It still remembers the content
+  // it wrote, so the next read merges another device's changes against it.
+  const replace = async day => {
+    const result = await upsertEntry(userId, entryDate, day);
+    return result.ok ? done(day, undefined) : result;
+  };
+  if (!versionedSaves) return replace(local);
+
+  let expected = copy?.version;
+  // The server's day now (with its last save ids, from a conflict): built on
+  // one of this device's sends, or another device's changes to merge with.
+  const meet = (server, version, saves) => {
+    expected = version;
+    const sent = savedAttempt(copy, server, saves);
+    if (!sent) {
+      // The others weren't saved either (an earlier send has reached the
+      // server, or never will, by the time a later one is answered).
+      pruneSaveAttempts(userId, entryDate, saves);
+      copy = serverCopy(userId, entryDate);
+    }
+    if (sent) {
+      // That send was saved: this day is built on it. The server's day is
+      // still that send's, or another device saved over it since.
+      copy = rememberSavedDay(userId, entryDate, sent.saving, sent.exact ? version : undefined, sent.local);
+      keep(copy);
+      local = onServerCopy(copy, payload);
+      if (sent.exact) return local;
+    }
+    return copy && server ? mergeEntryDay(copy.payload, local, server) : local;
+  };
+  let saving = local;
   if (expected === undefined) {
     // Only the content this day was built on is known, or nothing: read the
     // current version first.
-    const { data, error } = await supabase.from("entries").select("payload, updated_at")
+    const { data, error } = await supabase.from("entries").select("payload, updated_at, saves")
       .eq("user_id", userId).eq("entry_date", entryDate).maybeSingle();
+    if (missingColumn(error)) {
+      versionedSaves = false;
+      return replace(local);
+    }
     if (error) { console.error("Save failed:", error); return { error: error.message }; }
-    expected = data?.updated_at ?? null;
-    saving = combine(data?.payload ?? null);
+    saving = meet(data?.payload ?? null, data?.updated_at ?? null, data ? data.saves : []);
+    if (data?.payload && sameValue(saving, data.payload)) return done(data.payload, data.updated_at);
+  } else if (!copy.attempts && sameValue(local, copy.payload)) {
+    // The copy already holds this day: nothing to write. (After a send whose
+    // answer never came, the server may hold that send instead.)
+    return done(copy.payload, copy.version);
   }
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let round = 0; round < 2; round++) {
     const tooLarge = saving !== payload && oversizedEntry(entryDate, saving);
     if (tooLarge) return tooLarge;
+    const id = sendId();
+    keep(noteSaveAttempt(userId, entryDate, { id, local: payload, saving }));
     const { data, error } = await supabase.rpc("ovt_save_entry", {
-      p_owner: userId, p_entry_date: entryDate, p_payload: saving, p_expected_updated_at: expected,
+      p_owner: userId, p_entry_date: entryDate, p_payload: saving, p_expected_updated_at: expected, p_save: id,
     });
     if (missingFunction(error)) {
       versionedSaves = false;
-      const result = await upsertEntry(userId, entryDate, saving);
-      return result.ok ? saved(saving) : result;
+      dropSaveAttempt(userId, entryDate, id);
+      return replace(saving);
     }
     if (error) { console.error("Save failed:", error); return { error: error.message }; }
-    if (data?.saved) {
-      rememberServerDays(userId, { [entryDate]: saving }, { [entryDate]: data.updated_at });
-      return saved(saving);
-    }
+    if (data?.saved) return done(saving, data.updated_at);
     if (!data?.conflict) return { error: "The save couldn’t be confirmed." };
-    // Another device saved this day first: keep both and try against its version.
-    expected = data.updated_at ?? null;
-    saving = combine(data.payload ?? null);
+    // Not saved: another device saved this day first (or an earlier send of
+    // this one did). Keep both and try against its version.
+    copy = serverCopy(userId, entryDate);
+    saving = meet(data.payload ?? null, data.updated_at ?? null, data.saves);
+    dropSaveAttempt(userId, entryDate, id);
+    copy = serverCopy(userId, entryDate);
+    if (data.payload && sameValue(saving, data.payload)) return done(data.payload, data.updated_at);
   }
   return { error: "This day changed on another device. Trying again." };
 }

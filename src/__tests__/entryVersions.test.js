@@ -78,7 +78,7 @@ describe("saveEntry with versions", () => {
     db.rows.set(DATE, { payload: morning, updated_at: "v1" });
     rememberServerDays("alice", { [DATE]: morning }, { [DATE]: "v1" });
     expect(await saveEntry(DATE, phone, "alice")).toEqual({ ok: true });
-    expect(db.rpcCalls).toEqual([{ name: "ovt_save_entry", p_owner: "alice", p_entry_date: DATE, p_payload: phone, p_expected_updated_at: "v1" }]);
+    expect(db.rpcCalls).toEqual([{ name: "ovt_save_entry", p_owner: "alice", p_entry_date: DATE, p_payload: phone, p_expected_updated_at: "v1", p_save: expect.any(String) }]);
     expect(db.reads).toBe(0);
     expect(serverCopy("alice", DATE)).toMatchObject({ payload: phone, version: "v11" });
     // The next edit builds on the saved version.

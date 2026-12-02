@@ -69,6 +69,59 @@ function storeWithRoom(key, serialized, userId) {
   return false;
 }
 
+// Beside the queue: the server copy each queued day was built on (entrySync's
+// record, with any send whose answer never came), so a relaunch still merges
+// another device's changes into the day instead of replacing them. A day
+// without one is saved as this device's day, as before; a stale one would be
+// worse than none, so a write that fails keeps none.
+const basesKeyFor = (userId) => `ovt-pending-bases-v${STORE_VERSION}-${userId}`;
+
+/**
+ * @param {string} userId
+ * @returns {Record<string, object>} entryDate → { payload, version, sent?, attempts? } ({} on any failure)
+ */
+export function readPendingBases(userId) {
+  if (!userId) return {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem(basesKeyFor(userId)) || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Replace the stored copies.
+ * @returns {boolean} whether they were stored (when not, none are kept)
+ */
+export function writePendingBases(userId, map) {
+  if (!userId) return false;
+  const key = basesKeyFor(userId);
+  try {
+    const entries = Object.entries(map || {}).filter(([, copy]) => copy && typeof copy === "object");
+    if (!entries.length) {
+      localStorage.removeItem(key);
+      return true;
+    }
+    const serialized = JSON.stringify(Object.fromEntries(entries));
+    if (serialized.length <= MAX_STORE_BYTES && storeWithRoom(key, serialized, userId)) return true;
+  } catch {
+    // Not stored: keep none.
+  }
+  try { localStorage.removeItem(key); } catch { /* Nothing more to do. */ }
+  return false;
+}
+
+/**
+ * Update the stored copy of one queued day (a save about to go out). Days
+ * with no stored copy are left without one.
+ */
+export function notePendingBase(userId, date, copy) {
+  const bases = readPendingBases(userId);
+  if (!Object.hasOwn(bases, date) || !copy) return false;
+  return writePendingBases(userId, { ...bases, [date]: copy });
+}
+
 /**
  * Remove the stored queue for a user. Not called on logout (see header note);
  * exists for explicit account-deletion / data-wipe paths.
@@ -78,6 +131,7 @@ export function clearPendingSaves(userId) {
   if (!userId) return;
   try {
     localStorage.removeItem(keyFor(userId));
+    localStorage.removeItem(basesKeyFor(userId));
   } catch {
     // Ignore — absence of the key is the goal either way.
   }
