@@ -291,6 +291,13 @@ describe("returning to the app", () => {
   });
 });
 
+// What a connected_accounts row links: the account, the provider account and
+// the tokens (the ciphertexts change whenever a refresh saves them again).
+const linkOf = row => row && {
+  user_id: row.user_id, provider: row.provider, provider_user_id: row.provider_user_id, status: row.status,
+  access: decryptSecret(row.access_token_ciphertext), refresh: decryptSecret(row.refresh_token_ciphertext),
+};
+
 const useBackend = options => {
   backend = oauthBackend(options);
   vi.stubGlobal("fetch", backend.fetch);
@@ -332,9 +339,11 @@ describe.each(["whoop", "oura", "strava"])("%s return received by another app on
     expect(await response.json()).toEqual({ error: "state_token_mismatch" });
     // Nothing changes for the athlete and nothing links for the attacker.
     // Nothing is revoked at the provider either, which would end the athlete's own link.
-    expect(backend.account("victim-1", provider)).toEqual(before);
+    expect(linkOf(backend.account("victim-1", provider))).toEqual(linkOf(before));
     expect(backend.account("attacker-1", provider)).toBeNull();
-    expect(backend.linked.map(record => record.user_id)).toEqual(["victim-1"]);
+    // (Oura and WHOOP check the athlete's link with a token refresh, which saves the tokens again.)
+    expect(backend.linked.filter(record => record.user_id !== "victim-1")).toEqual([]);
+    expect(backend.linked.filter(record => "provider_user_id" in record)).toHaveLength(1);
     expect(backend.revocations).toEqual([]);
   });
 
@@ -366,7 +375,7 @@ describe.each(["whoop", "oura", "strava"])("a %s account links to one 0VERTRAINE
     expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
     const before = structuredClone(backend.account("athlete-1", provider));
     expect(await connectOnWeb(provider, "other-token", "second")).toContain(`${provider}_error=state_token_mismatch`);
-    expect(backend.account("athlete-1", provider)).toEqual(before);
+    expect(linkOf(backend.account("athlete-1", provider))).toEqual(linkOf(before));
     expect(backend.account("other-1", provider)).toBeNull();
     expect(backend.revocations).toEqual([]);
   });
@@ -536,4 +545,79 @@ describe("a link saved without its provider account", () => {
     if (provider === "oura") expect(backend.identityReads).toHaveLength(reads);
     expect(backend.account("athlete-1", provider).provider_user_id).toBe("account-named");
   });
+});
+
+const status = (provider, token) => handlers[provider](new Request(`${origin}/api/${provider}/status`, {
+  headers: { authorization: `Bearer ${token}` },
+}));
+
+// Strava ends a dead link through its deauthorization webhook. Oura and WHOOP
+// don't, so a connection checks whether the holder's link still works.
+describe.each(["whoop", "oura"])("a %s account linked to an account whose tokens no longer work", provider => {
+  const sessions = { "athlete-token": "athlete-1", "other-token": "other-1" };
+  const accounts = { first: "one-account", second: "one-account" };
+
+  it.each([400, 401, 403])("is released to the athlete connecting it when the provider refuses the holder's refresh with %i", async refused => {
+    useBackend({ sessions, accounts, refreshStatus: { first: refused } });
+    expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
+    const app = await connectInApp(provider, "other-token", "second");
+    expect(await app.json()).toEqual({ connected: true });
+    expect(backend.refreshes).toEqual([{ provider, code: "first" }]);
+    expect(backend.account("other-1", provider)).toMatchObject({ provider_user_id: "one-account", status: "connected" });
+    // The holder's link is gone, and their Settings says so.
+    expect(backend.account("athlete-1", provider)).toBeNull();
+    expect(await (await status(provider, "athlete-token")).json()).toMatchObject({ connected: false });
+    expect(backend.revocations).toEqual([]);
+  });
+
+  it("is refused, and the holder keeps the tokens the refresh rotated, while the provider accepts them", async () => {
+    useBackend({ sessions, accounts });
+    expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
+    const before = structuredClone(backend.account("athlete-1", provider));
+    expect(await connectOnWeb(provider, "other-token", "second")).toContain(`${provider}_error=state_token_mismatch`);
+    expect(backend.refreshes).toEqual([{ provider, code: "first" }]);
+    // The refresh saved the holder's tokens again, and left the link as it was.
+    expect(backend.linked.at(-1)).toMatchObject({ user_id: "athlete-1", provider });
+    expect(backend.linked.at(-1)).not.toHaveProperty("provider_user_id");
+    expect(linkOf(backend.account("athlete-1", provider))).toEqual(linkOf(before));
+    expect(backend.account("other-1", provider)).toBeNull();
+  });
+
+  it.each([429, 500, 503])("is refused with connection_failed when the holder's refresh fails with %i", async failed => {
+    useBackend({ sessions, accounts, refreshStatus: { first: failed } });
+    expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
+    const before = structuredClone(backend.account("athlete-1", provider));
+    const app = await connectInApp(provider, "other-token", "second");
+    expect(app.status).toBe(502);
+    expect(await app.json()).toEqual({ error: "connection_failed" });
+    expect(backend.account("athlete-1", provider)).toEqual(before);
+    expect(backend.account("other-1", provider)).toBeNull();
+  });
+
+  it("is refused when another refresh saved the holder's tokens while this one was refused", async () => {
+    useBackend({ sessions, accounts, refreshStatus: { first: 400 } });
+    expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
+    const fetchBackend = backend.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input, init = {}) => {
+      const response = await fetchBackend(input, init);
+      // The holder's own sync rotated the token first, so this refresh was refused.
+      if (String(init.body || "").includes("grant_type=refresh_token")) {
+        backend.account("athlete-1", provider).updated_at = new Date(Date.now() + 1000).toISOString();
+      }
+      return response;
+    }));
+    const app = await connectInApp(provider, "other-token", "second");
+    expect(await app.json()).toEqual({ error: "connection_failed" });
+    expect(backend.account("athlete-1", provider)).toMatchObject({ provider_user_id: "one-account" });
+    expect(backend.account("other-1", provider)).toBeNull();
+  });
+});
+
+it("still refuses a Strava account linked elsewhere without touching the holder's tokens", async () => {
+  useBackend({ sessions: { "athlete-token": "athlete-1", "other-token": "other-1" }, accounts: { first: "one-account", second: "one-account" }, refreshStatus: { first: 401 } });
+  expect((await connectInApp("strava", "athlete-token", "first")).status).toBe(200);
+  const app = await connectInApp("strava", "other-token", "second");
+  expect(await app.json()).toEqual({ error: "state_token_mismatch" });
+  expect(backend.refreshes).toEqual([]);
+  expect(backend.account("athlete-1", "strava")).toMatchObject({ provider_user_id: "one-account" });
 });

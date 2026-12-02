@@ -14,6 +14,8 @@
 // per read (a 429 or 503 that passes), and `identityReads` logs each read's code.
 // WHOOP's recovery, sleep and workout lists name `whoopRecords[code]` on one
 // record each, and are empty when the test doesn't say.
+// A token refresh (refresh token "refresh-<code>") answers `refreshStatus[code]`,
+// 200 when the test doesn't say, with the same tokens, and `refreshes` logs it.
 import { vi } from "vitest";
 
 export const WHOOP_NO_CYCLES = "whoop:no-cycles";
@@ -64,13 +66,14 @@ function violatesChecks(row) {
   return holds && !(row.client === "native" && row.code_ciphertext != null && row.confirm_hash != null);
 }
 
-export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = {}, whoopRecords = {} } = {}) {
+export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = {}, whoopRecords = {}, refreshStatus = {} } = {}) {
   const tables = Object.fromEntries(STATE_TABLES.map(name => [name, new Map()]));
   // connected_accounts, one row per athlete and provider (its unique key).
   const connected = new Map();
   const linked = [];
   const exchanges = [];
   const revocations = [];
+  const refreshes = [];
   const identityReads = [];
   const pendingStatuses = Object.fromEntries(Object.entries(identityStatuses).map(([code, list]) => [code, [...list]]));
   const accountFor = code => Object.hasOwn(accounts, code) ? accounts[code] : "account-" + code;
@@ -88,6 +91,13 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
     const provider = TOKEN_URLS[endpoint];
     if (provider) {
       const body = typeof init.body === "string" && init.body.startsWith("{") ? JSON.parse(init.body) : Object.fromEntries(new URLSearchParams(init.body));
+      if (body.grant_type === "refresh_token") {
+        const code = String(body.refresh_token || "").replace(/^refresh-/, "");
+        refreshes.push({ provider, code });
+        const status = refreshStatus[code] ?? 200;
+        if (status !== 200) return Response.json({ error: "invalid_grant" }, { status });
+        return Response.json({ access_token: "access-" + code, refresh_token: "refresh-" + code, expires_in: 3600 });
+      }
       exchanges.push({ provider, code: body.code, redirectUri: body.redirect_uri });
       const athlete = accountFor(body.code);
       return Response.json({
@@ -156,7 +166,8 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
       }
       if (method === "DELETE") {
         for (const [key] of found) connected.delete(key);
-        return new Response(null, { status: 204 });
+        const representation = (headers.get("prefer") || "").includes("return=representation");
+        return representation ? Response.json(found.map(([, row]) => row)) : new Response(null, { status: 204 });
       }
     }
     // Legacy token tables, sync events, provider data reads and writes.
@@ -165,5 +176,5 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
 
   const row = state => [...STATE_TABLES].map(name => tables[name].get(state)).find(Boolean) || null;
   const account = (userId, provider) => connected.get(userId + "|" + provider) || null;
-  return { fetch, tables, connected, linked, exchanges, revocations, identityReads, row, account };
+  return { fetch, tables, connected, linked, exchanges, revocations, refreshes, identityReads, row, account };
 }

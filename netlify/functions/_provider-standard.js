@@ -164,6 +164,14 @@ export async function mirrorConnectedAccount(supabaseUrl, serviceKey, params) {
 //   tokens are dropped unsaved, not revoked: Strava's deauthorize and WHOOP's
 //   user access endpoint end this app's whole authorization for the provider
 //   account, so revoking would also disconnect the athlete who holds the link.
+//   Strava ends a dead link itself, through its deauthorization webhook.
+//   Oura and WHOOP don't, so for them the caller passes refreshHolder, the
+//   holder's own token refresh (it saves the tokens it rotates). When the
+//   provider still accepts the holder's tokens, the link is live and the
+//   connection is refused. When it refuses them (400, 401 or 403), nobody can
+//   use that link any more: it is released (releaseDeadLink) and the
+//   connection goes ahead. When the refresh can't tell, the connection is
+//   refused with connection_failed, so the athlete can try again.
 // • Linked to this account (a reconnect) or to none: goes ahead.
 // • Not named by the provider: goes ahead on the web, whose callback links
 //   only in the browser that started the connection (_oauth-binding.js), and
@@ -172,24 +180,67 @@ export async function mirrorConnectedAccount(supabaseUrl, serviceKey, params) {
 // This is what keeps a connection someone else started, and confirmed with a
 // token they intercepted, away from an athlete who already linked the account.
 // Resolves null to go ahead, or the error code to refuse with.
-export async function refuseProviderAccountLink(supabaseUrl, serviceKey, { provider, providerUserId, userId, native = false } = {}) {
+export async function refuseProviderAccountLink(supabaseUrl, serviceKey, { provider, providerUserId, userId, native = false, refreshHolder = null } = {}) {
   if (!providerUserId) return native ? "connection_failed" : null;
   if (!supabaseUrl || !serviceKey || !provider || !userId) return "connection_failed";
   const found = await findProviderAccountHolder(supabaseUrl, serviceKey, { provider, providerUserId, userId });
   // Refuse rather than guess when the lookup can't answer.
   if (!found) return "connection_failed";
-  return found.holder ? "state_token_mismatch" : null;
+  if (!found.holder) return null;
+  if (typeof refreshHolder !== "function") return "state_token_mismatch";
+  let refreshed;
+  try {
+    refreshed = await refreshHolder(found.holder.user_id);
+  } catch {
+    return "connection_failed";
+  }
+  if (refreshed?.accessToken) return "state_token_mismatch";
+  if (!refreshed?.rejected) return "connection_failed";
+  const released = await releaseDeadLink(supabaseUrl, serviceKey, { provider, providerUserId, holder: found.holder });
+  return released ? null : "connection_failed";
+}
+
+// Ends a link whose provider refused its tokens: deletes the holder's
+// connected_accounts row for the provider (and any legacy token row), so the
+// holder's Settings shows the provider disconnected and the hourly sync skips
+// them, and notes it in their sync events. The holder's synced data stays.
+// The delete matches the row as it was read: when another refresh saved
+// tokens meanwhile, the link is live after all and nothing is deleted.
+// Resolves true when the row was deleted.
+async function releaseDeadLink(supabaseUrl, serviceKey, { provider, providerUserId, holder }) {
+  const filters = new URLSearchParams({
+    user_id: "eq." + holder.user_id,
+    provider: "eq." + provider,
+    provider_user_id: "eq." + String(providerUserId),
+  });
+  if (holder.updated_at) filters.set("updated_at", "eq." + holder.updated_at);
+  try {
+    const r = await fetch(`${supabaseUrl}/rest/v1/connected_accounts?${filters}`, {
+      method: "DELETE",
+      headers: serviceHeaders(serviceKey, { "Prefer": "return=representation" }),
+    });
+    const rows = r.ok ? await r.json() : null;
+    if (!Array.isArray(rows) || rows.length === 0) return false;
+  } catch {
+    return false;
+  }
+  await deleteLegacyTokenRow(supabaseUrl, serviceKey, holder.user_id, provider);
+  await logSyncEvent(supabaseUrl, serviceKey, {
+    userId: holder.user_id, source: provider, eventType: "disconnect", status: "info",
+    message: "Disconnected: the provider no longer accepts this connection, and the account was connected to another 0VERTRAINED account.",
+  });
+  return true;
 }
 
 // The link, on an account here other than userId, that holds this provider
-// account. Resolves { holder } with that row (user_id) or null when no other
-// account holds it, or null when the lookup can't answer.
+// account. Resolves { holder } with that row (user_id, updated_at) or null
+// when no other account holds it, or null when the lookup can't answer.
 async function findProviderAccountHolder(supabaseUrl, serviceKey, { provider, providerUserId, userId }) {
   const query = new URLSearchParams({
     provider: "eq." + provider,
     provider_user_id: "eq." + String(providerUserId),
     user_id: "neq." + userId,
-    select: "user_id",
+    select: "user_id,updated_at",
     limit: "1",
   });
   try {

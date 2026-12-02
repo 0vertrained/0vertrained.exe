@@ -513,7 +513,9 @@ async function refreshOuraAccessToken(supabaseUrl, serviceKey, userId) {
     });
     if (!refreshRes.ok) {
       console.error("Oura token refresh failed:", refreshRes.status);
-      return { retryable: ![400, 401, 403].includes(refreshRes.status) };
+      // Oura refused the refresh token: only a reconnect recovers.
+      const rejected = [400, 401, 403].includes(refreshRes.status);
+      return { retryable: !rejected, rejected };
     }
     const refreshed = await refreshRes.json();
     const accessToken = refreshed.access_token;
@@ -801,8 +803,11 @@ async function connectOura(userId, code, redirectUri, { native = false } = {}) {
   // the athlete turned Personal info off, so say that instead of a bare
   // connection_failed.
   if (native && identity.denied) return { error: "oura_personal_scope_missing" };
+  // An Oura user linked to an account whose tokens Oura no longer accepts is
+  // released to this connection.
   const refused = await refuseProviderAccountLink(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     provider: PROVIDERS.OURA, providerUserId: ouraId, userId, native,
+    refreshHolder: holder => refreshOuraAccessToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, holder),
   });
   if (refused) return { error: refused };
 

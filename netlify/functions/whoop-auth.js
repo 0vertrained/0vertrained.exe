@@ -271,8 +271,11 @@ async function connectWhoop(userId, code, { native = false } = {}) {
   const memberId = member.id;
   // A member WHOOP confirms has no cycles yet can't be told apart by id, and
   // has no data or link here to protect, so the app may connect them too.
+  // A WHOOP member linked to an account whose tokens WHOOP no longer
+  // accepts is released to this connection.
   const refused = await refuseProviderAccountLink(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     provider: PROVIDERS.WHOOP, providerUserId: memberId, userId, native: native && !member.empty,
+    refreshHolder: holder => refreshWhoopCredentials(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, holder),
   });
   if (refused) return { error: refused };
 
@@ -671,7 +674,9 @@ async function refreshWhoopCredentials(supabaseUrl, serviceKey, userId) {
     });
     if (!r.ok) {
       console.error("Whoop token refresh failed:", r.status);
-      return { retryable: ![400, 401, 403].includes(r.status) };
+      // WHOOP refused the refresh token: only a reconnect recovers.
+      const rejected = [400, 401, 403].includes(r.status);
+      return { retryable: !rejected, rejected };
     }
     const data = await r.json();
     const newAccess = data.access_token;
