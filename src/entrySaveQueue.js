@@ -95,6 +95,9 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
         entries = next;
         storageRisk = !write({ ...readPendingSaves(owner), ...next });
       }
+      // The launch read still to finish would show the day as it was sent:
+      // the server copy is now the merged day, so it shows that instead.
+      if (merged && bootEdits) bootEdits[day] = entries[day] && entries[day] !== payload ? entries[day] : merged;
       if (merged) mergedHandler?.(day, payload, merged);
       if (entries[day] === payload) {
         if (result?.ok) {
@@ -166,6 +169,8 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       bootEdits = null;
       return edits;
     },
+    // Until the launch read is finished, it decides what the days show.
+    awaitsBootRead: () => bootEdits !== null,
     pending: () => entries,
     whenIdle: () => Promise.all([...flights.values()].filter(f => f.owner === owner).map(f => f.promise)),
   };

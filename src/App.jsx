@@ -36,7 +36,7 @@ import { backupSession, loadAllEntriesChecked, loadRecentEntries, loadRecentEntr
 import { readCache, writeCache, writeCacheSoon, getCacheStatus } from "./appDataCache";
 import { offlineSessionOwner } from "./offlineSession";
 import { createEntrySaveQueue } from "./entrySaveQueue";
-import { adoptServerRows, coverServerDays, forgetOtherAccounts, forgetServerDays, mergeEntryDay, omitDays, rememberServerDays, serverClock, serverCopy } from "./entrySync";
+import { adoptServerRows, coverServerDays, forgetOtherAccounts, forgetServerDays, mergeEntryDay, omitDays, rememberEmptyDay, rememberLaunchRead, rememberServerDays, serverClock, serverCopy } from "./entrySync";
 import { APP_FOREGROUND_EVENT } from "./integrations/appForeground";
 import AuthScreen from "./AuthScreen";
 import { clearSetupDraft } from "./onboardingDraft";
@@ -569,8 +569,9 @@ function AppInner({ onThemeChange }) {
     olderHistoryOwner.current = null;
     setShowTutorial(false);
     // What each shown day was built on, for saves that meet another device's
-    // changes. A day journaled by an earlier launch is this device's own edit
-    // on a copy no longer known.
+    // changes. A day journaled by an earlier launch keeps the copy stored with
+    // it (the queue restored it on open); without one, it's this device's own
+    // edit on a copy no longer known.
     forgetOtherAccounts(user.id);
     forgetServerDays(user.id, Object.keys(storedPending).filter(date => !serverCopy(user.id, date)));
 
@@ -668,10 +669,11 @@ function AppInner({ onThemeChange }) {
         const bootEdits = entryQueue.finishBootRead();
         let mergedEntries = { ...cachedHistory, ...recent, ...bootEdits };
         setData(hydrateEntryDays(mergedEntries));
-        // Days shown from this read are built on it; this device's edits keep
-        // the copy they were made on. A complete read also says which days
-        // have no row yet.
-        rememberServerDays(user.id, omitDays(recent, bootEdits), recentRead.versions);
+        // Days shown from this read are built on it, and cached days it
+        // didn't return on the cached copy shown again; this device's edits
+        // keep the copy they were made on. A complete read also says which
+        // days have no row yet.
+        rememberLaunchRead(user.id, { cached: cachedHistory, recent, versions: recentRead.versions, edits: bootEdits });
         if (recentRead.complete) coverServerDays(user.id, HISTORY_CUTOFF);
         perfMark("boot", "revalidate-done");
         setProgram(prog || DEFAULT_PROGRAM);
@@ -827,13 +829,15 @@ function AppInner({ onThemeChange }) {
     const owner = accountOwner;
     let active = true;
     let reading = false;
+    // The launch read, while it's out, is the fresher read: what it shows
+    // for each day must be what that day's copy was built on.
     const refresh = async () => {
-      if (reading || !navigator.onLine || entryQueue.isPaused()) return;
+      if (reading || !navigator.onLine || entryQueue.isPaused() || entryQueue.awaitsBootRead()) return;
       reading = true;
       const since = serverClock();
       try {
         const { rows } = await loadRecentEntryRows(owner);
-        if (!active || !rows || entryQueue.isPaused()) return;
+        if (!active || !rows || entryQueue.isPaused() || entryQueue.awaitsBootRead()) return;
         const updates = adoptServerRows(owner, currentEntries.current, rows, { pending: entryQueue.pending(), since });
         if (!Object.keys(updates).length) return;
         setData(previous => ({ ...previous, ...updates }));
@@ -855,6 +859,9 @@ function AppInner({ onThemeChange }) {
 
   const updateEntryAtDate = (dateKey, path, value, source = "manual") => {
     setData(prev => {
+      // A day not on this device yet is built on an empty one: its save keeps
+      // what another device logged there instead of replacing it.
+      if (!prev[dateKey] && localAccountReady) rememberEmptyDay(accountOwner, dateKey);
       const current = prev[dateKey] || defaultDay();
       const beforeEdit = snapshotOnTrainingWrite({ entry: current, program: trainingProgram, data: prev, dateKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, unit: liftUnit, path });
       const updated = withWorkoutReceipt(current, setPath(beforeEdit, path, value), { source });
@@ -882,6 +889,7 @@ function AppInner({ onThemeChange }) {
     if (!nextDay) return false;
     if (nextDay === current) return true;
     const updated = withWorkoutReceipt(current, nextDay);
+    if (!demoMode && !entries[dateKey] && !storedDay) rememberEmptyDay(accountOwner, dateKey);
     if (!demoMode && !entryQueue.stage(accountOwner, { [dateKey]: updated }, { requireDurable: true })) return false;
     const next = { ...entries, [dateKey]: updated };
     setData(next);
@@ -923,7 +931,13 @@ function AppInner({ onThemeChange }) {
 
   // In the iPhone app: today's lifting to the watch, and the sets logged on
   // the watch into the log. Nothing in a browser.
-  const stageWatchDays = days => integrationAccountReady && !entryQueue.isPaused() && entryQueue.stage(accountOwner, days, { requireDurable: true });
+  const stageWatchDays = days => {
+    if (!integrationAccountReady || entryQueue.isPaused()) return false;
+    for (const date of Object.keys(days)) {
+      if (!currentEntries.current[date]) rememberEmptyDay(accountOwner, date);
+    }
+    return entryQueue.stage(accountOwner, days, { requireDurable: true });
+  };
   const stageWatchLifts = days => stageWatchDays(Object.fromEntries(Object.entries(days).map(([date, day]) =>
     [date, withWorkoutReceipt(currentEntries.current[date], day, { source: "watch" })])));
   const saveRehearsalAttempt = (dateKey, raw) => {

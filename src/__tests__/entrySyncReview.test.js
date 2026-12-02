@@ -1,0 +1,444 @@
+// @vitest-environment jsdom
+// Two devices on one day, through the real save queue, saveEntry and
+// entrySync against an in-memory server that answers like migration_v42's
+// ovt_save_entry. Each case once lost or duplicated another device's work.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const db = vi.hoisted(() => ({ rows: new Map(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, rpcCalls: [], upserts: [], offline: false }));
+
+vi.mock("../supabaseClient", () => {
+  // supabase-js answers a request that never got an answer with an error.
+  const unreachable = async () => ({ data: null, error: { message: "Failed to fetch" } });
+  function query() {
+    const q = { filters: {} };
+    q.select = columns => { q.columns = columns; return q; };
+    q.eq = (key, value) => { q.filters[key] = value; return q; };
+    q.gte = (key, value) => { q.filters.gte = value; return q; };
+    q.lt = (key, value) => { q.filters.lt = value; return q; };
+    q.order = () => q;
+    q.range = () => q.then(result => result);
+    q.maybeSingle = async () => {
+      if (db.offline) return { data: null, error: { message: "Failed to fetch" } };
+      if (db.rpcMissing && q.columns.includes("saves")) return { data: null, error: { code: "42703", message: "column entries.saves does not exist" } };
+      const row = db.rows.get(q.filters.entry_date);
+      return { data: row ? { payload: row.payload, updated_at: row.updated_at, saves: row.saves || [] } : null, error: null };
+    };
+    q.upsert = async (row) => {
+      if (db.offline) return unreachable();
+      db.upserts.push(row);
+      db.rows.set(row.entry_date, { payload: row.payload, updated_at: "v" + ++db.seq });
+      return { error: null };
+    };
+    q.then = (resolve, reject) => (db.offline ? Promise.resolve({ data: null, error: { message: "Failed to fetch" } }) : Promise.resolve({
+      data: [...db.rows].filter(([date]) => (!q.filters.gte || date >= q.filters.gte) && (!q.filters.lt || date < q.filters.lt))
+        .map(([entry_date, row]) => ({ entry_date, payload: row.payload, updated_at: row.updated_at })),
+      error: null,
+    })).then(resolve, reject);
+    return q;
+  }
+  return {
+    supabase: {
+      from: () => query(),
+      auth: { getUser: async () => ({ data: { user: { id: "alice" } } }) },
+      rpc: async (name, args) => {
+        if (db.offline) return unreachable();
+        db.rpcCalls.push(args);
+        if (db.rpcMissing) return { data: null, error: { code: "PGRST202", message: "Could not find the function" } };
+        const row = db.rows.get(args.p_entry_date);
+        const current = args.p_expected_updated_at === null ? !row : row?.updated_at === args.p_expected_updated_at;
+        if (!current && db.loseConflicts > 0) { db.loseConflicts -= 1; return unreachable(); }
+        if (!current) return { data: { saved: false, conflict: true, payload: row?.payload ?? null, updated_at: row?.updated_at ?? null, saves: row?.saves || [] }, error: null };
+        const updated_at = "v" + ++db.seq;
+        db.rows.set(args.p_entry_date, { payload: args.p_payload, updated_at, saves: [...(row?.saves || []), args.p_save].slice(-16) });
+        // Saved, but the answer never reaches the device.
+        if (db.loseAnswers > 0) { db.loseAnswers -= 1; return unreachable(); }
+        return { data: { saved: true, updated_at }, error: null };
+      },
+    },
+  };
+});
+
+import { defaultDay } from "../constants";
+import { entriesWindowCutoff, loadRecentEntries, loadRecentEntryRows, saveEntry, setCachedUserId } from "../data";
+import { hydrateEntryDays } from "../entryBackup";
+import { createEntrySaveQueue } from "../entrySaveQueue";
+import {
+  adoptServerRows, forgetOtherAccounts, forgetServerDays, mergeEntryDay, omitDays, rememberEmptyDay, rememberLaunchRead,
+  rememberServerDays, serverClock, serverCopy,
+} from "../entrySync";
+import { addFoodToDay, foodsTotal, makeFoodItem, removeFoodFromDay } from "../foodLog";
+import { readPendingBases, readPendingSaves } from "../pendingSavesStore";
+
+const OWNER = "alice";
+const D = entriesWindowCutoff(0);
+const food = (id, calories) => makeFoodItem({ name: id, calories, protein: 10 }, { id, at: "2026-12-01T08:00:00Z" });
+const withFood = (day, item) => ({ ...day, nutrition: addFoodToDay(day.nutrition, item) });
+const withoutFood = (day, id) => ({ ...day, nutrition: removeFoodFromDay(day.nutrition, id) });
+const withWater = (day, ounces) => ({ ...day, nutrition: { ...day.nutrition, water: String(Number(day.nutrition.water || 0) + ounces) } });
+const withNotes = (day, notes) => ({ ...day, workout: { ...day.workout, notes } });
+const ids = day => day.nutrition.meals.map(item => item.id);
+const consistent = day => expect(Number(day.nutrition.calories || 0)).toBe(foodsTotal(day.nutrition.meals).calories);
+const serverDay = () => db.rows.get(D)?.payload;
+const settle = async (queue, ms = 800) => {
+  for (let i = 0; i < 6; i++) {
+    await vi.advanceTimersByTimeAsync(ms);
+    await queue.whenIdle();
+  }
+};
+
+// One device as App.jsx drives it: the queue, the shown days, and the
+// merged days a save hands back.
+function device() {
+  const shown = { current: {} };
+  const setShown = value => { shown.current = typeof value === "function" ? value(shown.current) : value; };
+  const queue = createEntrySaveQueue({ upload: saveEntry, notify: () => {}, online: () => !db.offline });
+  queue.onMerged((day, sent, merged) => setShown(prev => ({ ...prev, [day]: prev[day] ? mergeEntryDay(sent, prev[day], merged) : merged })));
+  return {
+    queue, shown,
+    // The boot effect up to the cache paint.
+    open(cache = {}) {
+      const pending = queue.open(OWNER);
+      forgetOtherAccounts(OWNER);
+      forgetServerDays(OWNER, Object.keys(pending).filter(date => !serverCopy(OWNER, date)));
+      setShown(hydrateEntryDays({ ...cache, ...pending }));
+      rememberServerDays(OWNER, omitDays(cache, pending));
+      return pending;
+    },
+    // updateEntryAtDate.
+    edit(date, change) {
+      if (!shown.current[date]) rememberEmptyDay(OWNER, date);
+      const next = change(shown.current[date] || defaultDay());
+      queue.stage(OWNER, { [date]: next });
+      setShown(prev => ({ ...prev, [date]: next }));
+    },
+    // The launch read finishing (recent: what it read, or nothing when it failed).
+    async bootRead(cache = {}, read = loadRecentEntries) {
+      const track = {};
+      const recent = await read(180, track);
+      const bootEdits = queue.finishBootRead();
+      setShown(hydrateEntryDays({ ...cache, ...recent, ...bootEdits }));
+      rememberLaunchRead(OWNER, { cached: cache, recent, versions: track.versions, edits: bootEdits });
+    },
+    // Back to the app.
+    async refresh() {
+      if (queue.awaitsBootRead()) return;
+      const since = serverClock();
+      const { rows } = await loadRecentEntryRows(OWNER);
+      const updates = adoptServerRows(OWNER, shown.current, rows, { pending: queue.pending(), since });
+      setShown(prev => ({ ...prev, ...updates }));
+    },
+  };
+}
+
+// A relaunch: this page's memory is gone, storage stays.
+const relaunch = () => forgetOtherAccounts(null);
+
+beforeEach(() => {
+  Object.assign(db, { rows: new Map(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, rpcCalls: [], upserts: [], offline: false });
+  localStorage.clear();
+  setCachedUserId(OWNER);
+  forgetOtherAccounts(null);
+  vi.useFakeTimers();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+describe("an upload that merges before the launch read finishes (F1)", () => {
+  it("shows the merged day, so the next edit keeps the other device's food", async () => {
+    const oats = food("oats", 300);
+    const eggs = food("eggs", 200);
+    const cached = withFood(defaultDay(), oats);
+    db.rows.set(D, { payload: withFood(cached, eggs), updated_at: "v2" });
+    const cache = { [D]: cached };
+    // Offline start: a set logged on the cached day.
+    db.offline = true;
+    const phone = device();
+    phone.open(cache);
+    phone.queue.start(OWNER);
+    phone.edit(D, day => withNotes(day, "set 1"));
+    // Back online, the boot effect runs again; the upload finishes first.
+    db.offline = false;
+    phone.open(cache);
+    phone.queue.start(OWNER);
+    await settle(phone.queue);
+    expect(ids(serverDay())).toEqual(["oats", "eggs"]);
+    await phone.bootRead(cache);
+    expect(ids(phone.shown.current[D])).toEqual(["oats", "eggs"]);
+    await phone.refresh();
+    phone.edit(D, day => withNotes(day, "set 2"));
+    await settle(phone.queue);
+    expect(serverDay().workout.notes).toBe("set 2");
+    expect(ids(serverDay())).toEqual(["oats", "eggs"]);
+    consistent(serverDay());
+  });
+});
+
+describe("a save whose answer was lost (F3)", () => {
+  const breakfast = food("oats", 300);
+  const lunch = food("rice", 600);
+
+  it("recognises its own merged day on the retry instead of adding its change again", async () => {
+    const base = defaultDay();
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    db.rows.set(D, { payload: withWater(withFood(base, breakfast), 8), updated_at: "v2" });
+    const local = withWater(withFood(base, lunch), 16);
+    db.loseAnswers = 1;
+    expect(await saveEntry(D, local, OWNER)).toEqual({ error: "Failed to fetch" });
+    expect(serverDay().nutrition).toMatchObject({ calories: "900", water: "24" });
+    const writes = db.rpcCalls.length;
+    const retried = await saveEntry(D, local, OWNER);
+    expect(retried.ok).toBe(true);
+    expect(retried.payload.nutrition).toMatchObject({ calories: "900", water: "24" });
+    expect(db.rpcCalls.length - writes).toBe(1);
+    expect(serverDay().nutrition).toMatchObject({ calories: "900", water: "24" });
+    expect(serverCopy(OWNER, D)).toMatchObject({ payload: serverDay(), version: db.rows.get(D).updated_at });
+  });
+
+  it("carries an edit made after the lost save onto the saved day", async () => {
+    const base = defaultDay();
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    const first = withWater(base, 8);
+    db.loseAnswers = 1;
+    expect((await saveEntry(D, first, OWNER)).error).toBeTruthy();
+    const second = withWater(first, 8);
+    expect(await saveEntry(D, second, OWNER)).toEqual({ ok: true });
+    expect(serverDay().nutrition.water).toBe("16");
+  });
+
+  it("still recognises it after the app closes before the answer", async () => {
+    db.rows.set(D, { payload: defaultDay(), updated_at: "v1" });
+    const phone = device();
+    phone.open();
+    await phone.bootRead();
+    phone.queue.start(OWNER);
+    db.rows.set(D, { payload: withWater(withFood(defaultDay(), breakfast), 8), updated_at: "v2" });
+    phone.edit(D, day => withWater(withFood(day, lunch), 16));
+    db.loseAnswers = 1;
+    await vi.advanceTimersByTimeAsync(800);
+    await phone.queue.whenIdle();
+    phone.queue.suspend();
+    expect(serverDay().nutrition).toMatchObject({ calories: "900", water: "24" });
+    relaunch();
+    const relaunched = device();
+    relaunched.open();
+    relaunched.queue.start(OWNER);
+    await settle(relaunched.queue);
+    expect(readPendingSaves(OWNER)).toEqual({});
+    expect(readPendingBases(OWNER)).toEqual({});
+    expect(serverDay().nutrition).toMatchObject({ calories: "900", water: "24" });
+    expect(ids(serverDay()).sort()).toEqual(["oats", "rice"]);
+  });
+
+  it("counts a food once when both devices took it off or changed it", () => {
+    const snack = food("apple", 100);
+    const base = withFood(withFood(defaultDay(), breakfast), lunch);
+    // Both took lunch off; each added something else.
+    const merged = mergeEntryDay(base, withFood(withoutFood(base, "rice"), snack), withFood(withoutFood(base, "rice"), food("tea", 50)));
+    expect(ids(merged)).toEqual(["oats", "apple", "tea"]);
+    expect(merged.nutrition.calories).toBe("450");
+    // The web doubled breakfast while the phone took it off: the change keeps it.
+    const doubled = { ...base, nutrition: { ...base.nutrition, meals: base.nutrition.meals.map(item => item.id === "oats" ? { ...item, qty: 2 } : item), calories: "1200" } };
+    const kept = mergeEntryDay(base, withoutFood(base, "oats"), doubled);
+    expect(kept.nutrition.meals.find(item => item.id === "oats").qty).toBe(2);
+    expect(kept.nutrition.calories).toBe("1200");
+    // Calories typed in by hand still add up from both devices.
+    const typed = (day, calories) => ({ ...day, nutrition: { ...day.nutrition, calories: String(Number(day.nutrition.calories) + calories) } });
+    expect(mergeEntryDay(base, typed(withFood(base, snack), 150), typed(base, 50)).nutrition.calories).toBe("1200");
+  });
+});
+
+describe("a day edited without having it (F4)", () => {
+  const breakfast = food("oats", 300);
+
+  it("keeps the other device's day when the phone logs to a day it never loaded", async () => {
+    db.rows.set(D, { payload: withFood(defaultDay(), breakfast), updated_at: "v1" });
+    const phone = device();
+    phone.open({});
+    phone.queue.start(OWNER);
+    phone.edit(D, day => withNotes(day, "set 1"));
+    await settle(phone.queue);
+    expect(ids(serverDay())).toEqual(["oats"]);
+    expect(serverDay().workout.notes).toBe("set 1");
+    expect(phone.shown.current[D].nutrition.meals.map(item => item.id)).toEqual(["oats"]);
+  });
+
+  it("keeps that through a relaunch before the upload", async () => {
+    db.offline = true;
+    const phone = device();
+    phone.open({});
+    phone.edit(D, day => withNotes(day, "set 1"));
+    expect(readPendingBases(OWNER)).toEqual({ [D]: { payload: null, version: null } });
+    db.offline = false;
+    db.rows.set(D, { payload: withFood(defaultDay(), breakfast), updated_at: "v1" });
+    relaunch();
+    const relaunched = device();
+    relaunched.open({});
+    expect(serverCopy(OWNER, D)).toMatchObject({ payload: null, version: null });
+    relaunched.queue.start(OWNER);
+    await settle(relaunched.queue);
+    expect(ids(serverDay())).toEqual(["oats"]);
+    expect(serverDay().workout.notes).toBe("set 1");
+  });
+
+  it("keeps the copy of a loaded day through a relaunch too", async () => {
+    db.rows.set(D, { payload: withFood(defaultDay(), breakfast), updated_at: "v1" });
+    const phone = device();
+    phone.open();
+    await phone.bootRead();
+    db.offline = true;
+    phone.queue.start(OWNER);
+    phone.edit(D, day => withWater(day, 8));
+    db.offline = false;
+    db.rows.set(D, { payload: withWater(withFood(serverDay(), food("eggs", 200)), 8), updated_at: "v2" });
+    relaunch();
+    const relaunched = device();
+    relaunched.open({ [D]: phone.shown.current[D] });
+    relaunched.queue.start(OWNER);
+    await settle(relaunched.queue);
+    expect(ids(serverDay())).toEqual(["oats", "eggs"]);
+    expect(serverDay().nutrition.water).toBe("16");
+    consistent(serverDay());
+  });
+
+  it("still creates a day that has no row", async () => {
+    const phone = device();
+    phone.open({});
+    phone.queue.start(OWNER);
+    phone.edit(D, day => withFood(day, breakfast));
+    await settle(phone.queue);
+    expect(db.rpcCalls[0].p_expected_updated_at).toBeNull();
+    expect(ids(serverDay())).toEqual(["oats"]);
+    expect(readPendingSaves(OWNER)).toEqual({});
+  });
+});
+
+// Each found by entrySyncSimulation (the seed in brackets, at the time).
+describe("cases the two-device simulation found", () => {
+  const oats = food("oats", 300);
+  const rice = food("rice", 600);
+
+  it("leaves a day to the launch read while it's out [1157]", async () => {
+    const cached = withFood(defaultDay(), oats);
+    db.rows.set(D, { payload: cached, updated_at: "v1" });
+    const cache = { [D]: cached };
+    const phone = device();
+    phone.open(cache);
+    phone.queue.start(OWNER);
+    phone.edit(D, day => withWater(day, 8));
+    await settle(phone.queue);
+    // The web adds eggs while the launch read is still out.
+    db.rows.set(D, { payload: withFood(serverDay(), food("eggs", 200)), updated_at: "v20" });
+    expect(phone.queue.awaitsBootRead()).toBe(true);
+    await phone.refresh();
+    expect(ids(phone.shown.current[D])).toEqual(["oats"]);
+    await phone.bootRead(cache);
+    expect(phone.queue.awaitsBootRead()).toBe(false);
+    await phone.refresh();
+    phone.edit(D, day => withWater(day, 8));
+    await settle(phone.queue);
+    expect(ids(serverDay())).toEqual(["oats", "eggs"]);
+    expect(serverDay().nutrition.water).toBe("16");
+  });
+
+  it("builds an edit on a day no longer shown on an empty day [138]", async () => {
+    db.rows.set(D, { payload: withWater(defaultDay(), 16), updated_at: "v3" });
+    const phone = device();
+    phone.open({});
+    phone.queue.start(OWNER);
+    // Shown at the first paint, gone after a repaint from a trimmed cache.
+    rememberServerDays(OWNER, { [D]: withWater(defaultDay(), 16) });
+    phone.edit(D, day => withFood(day, oats));
+    await settle(phone.queue);
+    expect(serverDay().nutrition.water).toBe("16");
+    expect(ids(serverDay())).toEqual(["oats"]);
+  });
+
+  it("still saves a day taken back to its copy after a send whose answer was lost [121]", async () => {
+    const base = defaultDay();
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    db.loseAnswers = 1;
+    expect((await saveEntry(D, withFood(base, oats), OWNER)).error).toBeTruthy();
+    expect(await saveEntry(D, base, OWNER)).toEqual({ ok: true });
+    expect(ids(serverDay())).toEqual([]);
+    consistent(serverDay());
+  });
+
+  it("keeps the send that was saved through retries whose answers were lost [124]", async () => {
+    const base = defaultDay();
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    db.loseAnswers = 1;
+    const first = withWater(base, 8);
+    await saveEntry(D, first, OWNER);
+    const second = withWater(first, 8);
+    db.loseConflicts = 4;
+    for (let i = 0; i < 4; i++) expect((await saveEntry(D, second, OWNER)).error).toBeTruthy();
+    expect((await saveEntry(D, second, OWNER)).ok).toBe(true);
+    expect(serverDay().nutrition.water).toBe("16");
+  });
+
+  it("doesn't take the same change from another device for its own lost send [6]", async () => {
+    rememberEmptyDay(OWNER, D);
+    const glass = withWater(defaultDay(), 8);
+    db.offline = true;
+    expect((await saveEntry(D, glass, OWNER)).error).toBeTruthy();
+    db.offline = false;
+    // The web logged a glass too, before this device's send went out again.
+    db.rows.set(D, { payload: withWater(defaultDay(), 8), updated_at: "v5", saves: ["web-1"] });
+    expect((await saveEntry(D, glass, OWNER)).ok).toBe(true);
+    expect(serverDay().nutrition.water).toBe("16");
+  });
+
+  it("keeps a food taken off after a lost send off, though another device saved over that send [73]", async () => {
+    const base = withFood(defaultDay(), oats);
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    db.loseAnswers = 1;
+    expect((await saveEntry(D, withFood(base, rice), OWNER)).error).toBeTruthy();
+    // The web read the phone's rice and added a glass.
+    const saved = db.rows.get(D);
+    db.rows.set(D, { payload: withWater(saved.payload, 8), updated_at: "v30", saves: [...saved.saves, "web-1"] });
+    // The phone takes the rice off again.
+    const result = await saveEntry(D, base, OWNER);
+    expect(result.ok).toBe(true);
+    expect(ids(serverDay())).toEqual(["oats"]);
+    expect(serverDay().nutrition.water).toBe("8");
+    consistent(serverDay());
+  });
+});
+
+// Last: once the server says ovt_save_entry is missing, data.js stays on the
+// whole-day upsert for the rest of the session.
+describe("saves before migration_v42 is installed (F2)", () => {
+  it("replaces the day when the version read finds no saves column", async () => {
+    db.rpcMissing = true;
+    db.rows.set(D, { payload: defaultDay(), updated_at: "v1" });
+    rememberServerDays(OWNER, { [D]: defaultDay() });
+    expect(await saveEntry(D, withWater(defaultDay(), 8), OWNER)).toEqual({ ok: true });
+    expect(db.rpcCalls).toEqual([]);
+    expect(db.upserts).toHaveLength(1);
+    expect(serverCopy(OWNER, D)).toMatchObject({ payload: withWater(defaultDay(), 8), version: undefined });
+  });
+
+  it("re-reads against the day this device saved, not the one it loaded", async () => {
+    db.rpcMissing = true;
+    const oats = food("oats", 300);
+    const loaded = withFood(defaultDay(), oats);
+    db.rows.set(D, { payload: loaded, updated_at: "v1" });
+    const phone = device();
+    phone.open();
+    await phone.bootRead();
+    phone.queue.start(OWNER);
+    phone.edit(D, day => withWater(withFood(day, food("eggs", 200)), 8));
+    await settle(phone.queue);
+    expect(db.upserts).toHaveLength(1);
+    // The web reads the phone's day, takes the eggs back off and adds a glass.
+    db.rows.set(D, { payload: withWater(withoutFood(serverDay(), "eggs"), 8), updated_at: "v9" });
+    await phone.refresh();
+    const day = phone.shown.current[D];
+    expect(ids(day)).toEqual(["oats"]);
+    expect(day.nutrition.water).toBe("16");
+    consistent(day);
+  });
+});
