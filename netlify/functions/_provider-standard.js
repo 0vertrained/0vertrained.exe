@@ -175,6 +175,16 @@ export async function mirrorConnectedAccount(supabaseUrl, serviceKey, params) {
 export async function refuseProviderAccountLink(supabaseUrl, serviceKey, { provider, providerUserId, userId, native = false } = {}) {
   if (!providerUserId) return native ? "connection_failed" : null;
   if (!supabaseUrl || !serviceKey || !provider || !userId) return "connection_failed";
+  const found = await findProviderAccountHolder(supabaseUrl, serviceKey, { provider, providerUserId, userId });
+  // Refuse rather than guess when the lookup can't answer.
+  if (!found) return "connection_failed";
+  return found.holder ? "state_token_mismatch" : null;
+}
+
+// The link, on an account here other than userId, that holds this provider
+// account. Resolves { holder } with that row (user_id) or null when no other
+// account holds it, or null when the lookup can't answer.
+async function findProviderAccountHolder(supabaseUrl, serviceKey, { provider, providerUserId, userId }) {
   const query = new URLSearchParams({
     provider: "eq." + provider,
     provider_user_id: "eq." + String(providerUserId),
@@ -185,11 +195,41 @@ export async function refuseProviderAccountLink(supabaseUrl, serviceKey, { provi
   try {
     const r = await fetch(`${supabaseUrl}/rest/v1/connected_accounts?${query}`, { headers: serviceHeaders(serviceKey) });
     const rows = r.ok ? await r.json() : null;
-    // Refuse rather than guess when the lookup can't answer.
-    if (!Array.isArray(rows)) return "connection_failed";
-    return rows.some(row => row?.user_id && row.user_id !== userId) ? "state_token_mismatch" : null;
+    if (!Array.isArray(rows)) return null;
+    return { holder: rows.find(row => row?.user_id && row.user_id !== userId) || null };
   } catch {
-    return "connection_failed";
+    return null;
+  }
+}
+
+// A link saved without its provider account (a WHOOP member with no cycles
+// yet, a web connection whose identity read failed, a link migrated from the
+// legacy token tables) isn't covered by the one-account rule until it names
+// one. A sync that reads the account's records names it: WHOOP on every
+// record, Oura in personal_info. This records that id on userId's link while
+// the link still names none (`recorded` is what it names now), after the same
+// check refuseProviderAccountLink makes. When another account here holds the
+// id, or the check can't answer, nothing is written and the link stays
+// unnamed. Resolves true when it recorded the id. Never throws.
+export async function recordProviderAccount(supabaseUrl, serviceKey, { provider, userId, providerUserId, recorded = null } = {}) {
+  if (recorded || !providerUserId || !supabaseUrl || !serviceKey || !provider || !userId) return false;
+  const found = await findProviderAccountHolder(supabaseUrl, serviceKey, { provider, providerUserId, userId });
+  if (!found || found.holder) {
+    console.warn(found
+      ? `Not recording the ${provider} account on a link: another account here holds it`
+      : `Not recording the ${provider} account on a link: the linked accounts couldn't be checked`);
+    return false;
+  }
+  const filters = new URLSearchParams({ user_id: "eq." + userId, provider: "eq." + provider, provider_user_id: "is.null" });
+  try {
+    const r = await fetch(`${supabaseUrl}/rest/v1/connected_accounts?${filters}`, {
+      method: "PATCH",
+      headers: serviceHeaders(serviceKey, { "content-type": "application/json", "Prefer": "return=minimal" }),
+      body: JSON.stringify({ provider_user_id: String(providerUserId), updated_at: new Date().toISOString() }),
+    });
+    return r.ok;
+  } catch {
+    return false;
   }
 }
 
@@ -501,6 +541,8 @@ export async function resolveProviderTokens(supabaseUrl, serviceKey, { userId, p
         refreshToken: tokens.refreshToken || null,
         expiresAt: account.expires_at || null,
         scopes: account.scopes_granted || [],
+        // The provider account the link names, or null (recordProviderAccount).
+        providerUserId: account.provider_user_id || null,
       };
     }
     // Ciphertexts exist but don't decrypt (rotated key). Fall through: a
@@ -525,6 +567,7 @@ export async function resolveProviderTokens(supabaseUrl, serviceKey, { userId, p
       refreshToken: legacy.refresh_token || null,
       expiresAt: legacy.expires_at || null,
       scopes,
+      providerUserId: account?.provider_user_id || null,
     };
   }
 
@@ -609,6 +652,7 @@ export default {
   upsertConnectedAccount,
   mirrorConnectedAccount,
   refuseProviderAccountLink,
+  recordProviderAccount,
   serviceHeaders,
   json,
   redirect,

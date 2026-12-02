@@ -4,7 +4,7 @@ import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withC
 import { WHOOP_SCOPES, providerAuthorizeUrl } from "./_provider-authorize.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/whoop-auth.js
-import { PROVIDERS, consumeProviderOAuthState, refuseProviderAccountLink, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
+import { PROVIDERS, consumeProviderOAuthState, recordProviderAccount, refuseProviderAccountLink, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 
 // Whoop OAuth flow + manual sync handler
 //
@@ -299,8 +299,12 @@ async function connectWhoop(userId, code, { native = false } = {}) {
   // Best-effort immediate 14-day sync so the UI is not empty right after OAuth.
   let immediateSyncOk = false;
   try {
-    await syncUserData(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId, accessToken);
+    const summary = await syncUserData(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId, accessToken);
     immediateSyncOk = true;
+    // A link saved without its member records it once the records name it.
+    await recordProviderAccount(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      provider: PROVIDERS.WHOOP, userId, providerUserId: summary.memberId, recorded: memberId,
+    });
   } catch (e) {
     console.warn("Immediate Whoop sync failed:", e?.message || "error");
   }
@@ -526,6 +530,9 @@ async function handleSync(req) {
     });
     return json({ error: "Sync failed" }, 502);
   }
+  await recordProviderAccount(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    provider: PROVIDERS.WHOOP, userId, providerUserId: summary.memberId, recorded: resolved.providerUserId,
+  });
 
   // Determine sync status for the event log: success, partial (some failures
   // or cycle-only), or failed. This drives the debug timeline in Settings.
@@ -965,7 +972,20 @@ export async function syncUserData(supabaseUrl, serviceKey, userId, accessToken,
     counts,
     failures: [...fetchFailures, ...storeFailures],
     lastSynced: syncedAt,
+    memberId: whoopMemberOf(recordsByType),
   };
+}
+
+// The WHOOP member the fetched records belong to (every v2 record names it),
+// or null when none came back.
+function whoopMemberOf(recordsByType) {
+  for (const records of recordsByType.values()) {
+    for (const rec of records) {
+      const id = rec?.user_id;
+      if (id != null && id !== "") return String(id);
+    }
+  }
+  return null;
 }
 
 // Classify a syncUserData() summary into a wearable_sync_events status + message.

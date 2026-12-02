@@ -4,7 +4,7 @@ import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withC
 import { OURA_SCOPES, providerAuthorizeUrl, resolveOuraRedirectUri } from "./_provider-authorize.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/oura-auth.js
-import { PROVIDERS, storeProviderOAuthState, consumeProviderOAuthState, randomState, refuseProviderAccountLink, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
+import { PROVIDERS, storeProviderOAuthState, consumeProviderOAuthState, randomState, recordProviderAccount, refuseProviderAccountLink, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 import { shapeBedtime, shapeMornings, shapeResilience, shapeStress, shapeTags } from "./_oura-extras.js";
 
 // Oura OAuth flow handler (PHASE 2)
@@ -560,14 +560,25 @@ async function getUsableOuraAccessToken(supabaseUrl, serviceKey, userId) {
     return { error: "Oura not connected", status: 404 };
   }
   if (!resolved.accessToken || !resolved.refreshToken) return { error: "Oura not connected", status: 404 };
+  // The Oura user the link names, or null (recordProviderAccount).
+  const providerUserId = resolved.providerUserId || null;
 
   const expiresAt = resolved.expiresAt ? new Date(resolved.expiresAt).getTime() : 0;
-  if (expiresAt > Date.now() + 60000) return { accessToken: resolved.accessToken };
+  if (expiresAt > Date.now() + 60000) return { accessToken: resolved.accessToken, providerUserId };
   if (!OURA_CLIENT_ID || !OURA_CLIENT_SECRET) return { error: "Oura not configured", status: 500 };
 
   const refreshed = await refreshOuraAccessToken(supabaseUrl, serviceKey, userId);
   if (!refreshed.accessToken) return { error: "Token refresh failed", status: 502 };
-  return { accessToken: refreshed.accessToken };
+  return { accessToken: refreshed.accessToken, providerUserId };
+}
+
+// A link saved without its Oura user (a web connection whose personal_info
+// read failed, or one from before the one-account rule) records it once
+// personal_info answers. Never throws.
+export async function recordOuraUser(supabaseUrl, serviceKey, userId, accessToken, recorded) {
+  if (recorded) return false;
+  const { id } = await ouraUserId(accessToken);
+  return recordProviderAccount(supabaseUrl, serviceKey, { provider: PROVIDERS.OURA, userId, providerUserId: id });
 }
 
 function countRowsByType(rows) {
@@ -609,6 +620,7 @@ async function runOuraSyncForUser(supabaseUrl, serviceKey, userId, requestedDays
   const result = upserts.length > 0
     ? await storeOuraDataBatches(supabaseUrl, serviceKey, upserts, logLabel)
     : { stored: 0, failures: [] };
+  await recordOuraUser(supabaseUrl, serviceKey, userId, token.accessToken, token.providerUserId);
   const counts = countRowsByType(upserts);
   const failures = [...fetchFailures, ...result.failures];
   const status = failures.length === 0 ? "success" : result.stored > 0 ? "partial" : "failed";

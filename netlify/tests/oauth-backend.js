@@ -12,6 +12,8 @@
 // WHOOP member who has no cycles yet: WHOOP answers with an empty list.
 // `identityStatuses[code]` lists statuses the identity read answers first, one
 // per read (a 429 or 503 that passes), and `identityReads` logs each read's code.
+// WHOOP's recovery, sleep and workout lists name `whoopRecords[code]` on one
+// record each, and are empty when the test doesn't say.
 import { vi } from "vitest";
 
 export const WHOOP_NO_CYCLES = "whoop:no-cycles";
@@ -25,6 +27,11 @@ const IDENTITY_URLS = {
   "https://api.prod.whoop.com/developer/v2/cycle": "whoop",
   "https://api.ouraring.com/v2/usercollection/personal_info": "oura",
 };
+const WHOOP_RECORD_URLS = new Set([
+  "https://api.prod.whoop.com/developer/v2/recovery",
+  "https://api.prod.whoop.com/developer/v2/activity/sleep",
+  "https://api.prod.whoop.com/developer/v2/activity/workout",
+]);
 const REVOKE_URLS = {
   "https://www.strava.com/oauth/deauthorize": "strava",
   "https://api.ouraring.com/oauth/revoke": "oura",
@@ -57,7 +64,7 @@ function violatesChecks(row) {
   return holds && !(row.client === "native" && row.code_ciphertext != null && row.confirm_hash != null);
 }
 
-export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = {} } = {}) {
+export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = {}, whoopRecords = {} } = {}) {
   const tables = Object.fromEntries(STATE_TABLES.map(name => [name, new Map()]));
   // connected_accounts, one row per athlete and provider (its unique key).
   const connected = new Map();
@@ -98,6 +105,10 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
         return account == null ? Response.json({}, { status: 403 }) : Response.json({ records: [{ id: 1, user_id: account }] });
       }
       return account == null ? Response.json({}, { status: 401 }) : Response.json({ id: account });
+    }
+    if (WHOOP_RECORD_URLS.has(endpoint)) {
+      const member = whoopRecords[codeOf(headers)];
+      return Response.json({ records: member == null ? [] : [{ id: 2, user_id: member }] });
     }
     if (REVOKE_URLS[endpoint]) {
       revocations.push(REVOKE_URLS[endpoint]);

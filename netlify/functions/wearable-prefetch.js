@@ -22,7 +22,7 @@ import {
   SYNC_DAYS as WHOOP_SYNC_DAYS,
   TOKEN_NEAR_EXPIRY_MS as WHOOP_TOKEN_NEAR_EXPIRY_MS,
 } from "./whoop-auth.js";
-import { PROVIDERS, resolveProviderTokens, listProviderConnectedUserIds, purgeExpiredRawPayloads } from "./_provider-standard.js";
+import { PROVIDERS, recordProviderAccount, resolveProviderTokens, listProviderConnectedUserIds, purgeExpiredRawPayloads } from "./_provider-standard.js";
 
 const SECURITY_HEADERS = { "content-type": "application/json", "x-content-type-options": "nosniff" };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: SECURITY_HEADERS });
@@ -417,6 +417,10 @@ async function syncWhoopUser(userId) {
 
   // 14-day window (WHOOP_SYNC_DAYS) — the same conservative default as manual sync.
   const result = await syncUserData(url, key, userId, accessToken, WHOOP_SYNC_DAYS);
+  // A link saved without its member records it once the records name it.
+  await recordProviderAccount(url, key, {
+    provider: PROVIDERS.WHOOP, userId, providerUserId: result.memberId, recorded: resolved.providerUserId,
+  });
   return classifyWhoopSync(result, WHOOP_SYNC_DAYS);
 }
 

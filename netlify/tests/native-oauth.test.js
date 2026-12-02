@@ -8,6 +8,8 @@ import whoop from "../functions/whoop-auth.js";
 import oura from "../functions/oura-auth.js";
 import strava from "../functions/strava-auth.js";
 import iosProvider from "../functions/ios-provider.js";
+import prefetch from "../functions/wearable-prefetch.js";
+import ouraSync from "../functions/oura-sync.js";
 import { finishNativeProvider } from "../functions/_ios-provider.js";
 import { decryptSecret } from "../functions/_provider-standard.js";
 import { WHOOP_NO_CYCLES, oauthBackend } from "./oauth-backend.js";
@@ -449,5 +451,89 @@ describe("Oura's Personal info in an app connection", () => {
     useBackend({ sessions, identityStatuses: { "no-personal": [403] } });
     expect(await connectOnWeb("oura", "athlete-token", "no-personal")).not.toMatch(/_error=/);
     expect(backend.account("athlete-1", "oura")).toHaveProperty("provider_user_id", null);
+  });
+});
+
+const sync = (provider, token) => handlers[provider](new Request(`${origin}/api/${provider}/sync`, {
+  method: "POST", headers: { authorization: `Bearer ${token}` },
+}));
+
+// A link saved without its provider account isn't covered by the one-account
+// rule. A later sync that reads the account's records names it.
+describe("a link saved without its provider account", () => {
+  const sessions = { "athlete-token": "athlete-1", "other-token": "other-1" };
+
+  it("records the WHOOP member once a sync reads their first cycle, and then refuses them to anyone else", async () => {
+    const accounts = { "new-strap": WHOOP_NO_CYCLES };
+    useBackend({ sessions, accounts });
+    expect((await connectInApp("whoop", "athlete-token", "new-strap")).status).toBe(200);
+    expect(backend.account("athlete-1", "whoop").provider_user_id).toBeNull();
+    accounts["new-strap"] = "member-7";
+    expect((await sync("whoop", "athlete-token")).status).toBe(200);
+    expect(backend.account("athlete-1", "whoop").provider_user_id).toBe("member-7");
+
+    accounts["their-code"] = "member-7";
+    const intercepted = await connectInApp("whoop", "other-token", "their-code");
+    expect(await intercepted.json()).toEqual({ error: "state_token_mismatch" });
+    expect(backend.account("other-1", "whoop")).toBeNull();
+  });
+
+  it("records the WHOOP member from recovery and sleep when WHOOP refuses the cycle read", async () => {
+    useBackend({ sessions, accounts: { "no-cycles": null }, whoopRecords: { "no-cycles": "member-9" } });
+    expect(await connectOnWeb("whoop", "athlete-token", "no-cycles")).not.toMatch(/_error=/);
+    expect(backend.account("athlete-1", "whoop").provider_user_id).toBe("member-9");
+  });
+
+  it("records the WHOOP member from the hourly prefetch", async () => {
+    // WHOOP doesn't answer the connection's identity read or its first sync.
+    useBackend({ sessions, identityStatuses: { flaky: [503, 503] } });
+    expect(await connectOnWeb("whoop", "athlete-token", "flaky")).not.toMatch(/_error=/);
+    expect(backend.account("athlete-1", "whoop").provider_user_id).toBeNull();
+    const response = await prefetch(new Request(origin + "/.netlify/functions/wearable-prefetch"));
+    expect((await response.json()).whoop).toMatchObject({ attempted: 1 });
+    expect(backend.account("athlete-1", "whoop").provider_user_id).toBe("account-flaky");
+  });
+
+  it.each([
+    ["a sync", () => sync("oura", "athlete-token")],
+    ["the scheduled sync", () => oura(new Request(origin + "/api/oura/sync", {
+      method: "POST", headers: { authorization: "Bearer sync-secret" }, body: JSON.stringify({ user_id: "athlete-1", days: 3 }),
+    }))],
+    ["oura-sync", () => ouraSync(new Request(origin + "/.netlify/functions/oura-sync", {
+      method: "POST", headers: { authorization: "Bearer sync-secret" }, body: JSON.stringify({ user_id: "athlete-1" }),
+    }))],
+  ])("records the Oura user from personal_info on %s", async (_name, run) => {
+    vi.stubEnv("OURA_SYNC_SECRET", "sync-secret");
+    // Oura doesn't answer either of the connection's identity reads.
+    useBackend({ sessions, identityStatuses: { flaky: [503, 503] } });
+    expect(await connectOnWeb("oura", "athlete-token", "flaky")).not.toMatch(/_error=/);
+    expect(backend.account("athlete-1", "oura").provider_user_id).toBeNull();
+    expect((await run()).status).toBe(200);
+    expect(backend.account("athlete-1", "oura").provider_user_id).toBe("account-flaky");
+  });
+
+  it.each(["whoop", "oura"])("leaves a %s link unnamed when another account holds the account, and logs it", async provider => {
+    useBackend({ sessions, accounts: { first: "one-account", flaky: "one-account" }, identityStatuses: { flaky: [503, 503] } });
+    expect((await connectInApp(provider, "other-token", "first")).status).toBe(200);
+    const holder = structuredClone(backend.account("other-1", provider));
+    expect(await connectOnWeb(provider, "athlete-token", "flaky")).not.toMatch(/_error=/);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await sync(provider, "athlete-token")).status).toBe(200);
+    expect(warn).toHaveBeenCalledWith(`Not recording the ${provider} account on a link: another account here holds it`);
+    warn.mockRestore();
+    expect(backend.account("athlete-1", provider).provider_user_id).toBeNull();
+    expect(backend.account("other-1", provider)).toEqual(holder);
+  });
+
+  it.each(["whoop", "oura"])("leaves a %s link that names its account alone", async provider => {
+    useBackend({ sessions });
+    expect((await connectInApp(provider, "athlete-token", "named")).status).toBe(200);
+    const reads = backend.identityReads.length;
+    backend.fetch.mockClear();
+    expect((await sync(provider, "athlete-token")).status).toBe(200);
+    const writes = backend.fetch.mock.calls.filter(([input, init]) => String(input).includes("/connected_accounts") && init?.method === "PATCH");
+    expect(writes).toEqual([]);
+    if (provider === "oura") expect(backend.identityReads).toHaveLength(reads);
+    expect(backend.account("athlete-1", provider).provider_user_id).toBe("account-named");
   });
 });

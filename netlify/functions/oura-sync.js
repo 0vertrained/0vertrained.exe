@@ -12,6 +12,7 @@
 // • SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY — server-to-server Supabase access
 
 import { resolveProviderTokens, persistProviderTokens, PROVIDERS, secretsMatch } from "./_provider-standard.js";
+import { recordOuraUser } from "./oura-auth.js";
 
 const OURA_API_BASE = "https://api.ouraring.com/v2/usercollection";
 
@@ -278,6 +279,8 @@ export default async (req) => {
     storeStored = result.stored;
     storeFailures = result.failures;
   }
+  // A link saved without its Oura user records it once personal_info answers.
+  await recordOuraUser(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId, accessToken, resolved.providerUserId);
 
   // `synced` keeps its original meaning (rows attempted). `stored`/`failed_types`
   // are additive diagnostics; `ok` now reflects whether every batch persisted.
