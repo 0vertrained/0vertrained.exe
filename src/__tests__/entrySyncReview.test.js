@@ -286,7 +286,7 @@ describe("a day edited without having it (F4)", () => {
     const phone = device();
     phone.open({});
     phone.edit(D, day => withNotes(day, "set 1"));
-    expect(readPendingBases(OWNER)).toEqual({ [D]: { payload: null, version: null } });
+    expect(readPendingBases(OWNER)).toEqual({ [D]: { payload: null, version: null, pair: expect.any(String) } });
     db.offline = false;
     db.rows.set(D, { payload: withFood(defaultDay(), breakfast), updated_at: "v1" });
     relaunch();
@@ -578,6 +578,30 @@ describe("a lost send through failed retries, other windows and other devices", 
       expect(ids(serverDay())).toEqual(["eggs"]);
       expect(readPendingSaves(OWNER)).toEqual({});
       expect(second.queue.pending()).toEqual({});
+    });
+
+    it("keeps another window's waiting edit of a day this window edits too, though each was built on another copy", async () => {
+      db.rows.set(D, { payload: withFood(defaultDay(), eggs), updated_at: "v1" });
+      const first = await openWindow();
+      first.queue.open(OWNER);
+      first.sync.rememberServerDays(OWNER, { [D]: withFood(defaultDay(), eggs) }, { [D]: "v1" });
+      // The second window never had the day: offline, it logs a glass on an
+      // empty one and is closed before sending it.
+      db.offline = true;
+      const second = await openWindow();
+      second.queue.open(OWNER);
+      second.sync.rememberEmptyDay(OWNER, D);
+      second.queue.stage(OWNER, { [D]: waterDay("8") });
+      second.queue.suspend();
+      db.offline = false;
+      // The first window adds a banana to the day it showed.
+      first.queue.start(OWNER);
+      first.queue.stage(OWNER, { [D]: withFood(withFood(defaultDay(), eggs), banana) });
+      await both([first]);
+      expect(ids(serverDay()).sort()).toEqual(["banana", "eggs"]);
+      expect(serverDay().nutrition.water).toBe("8");
+      consistent(serverDay());
+      expect(readPendingSaves(OWNER)).toEqual({});
     });
 
     it("doesn't send another window's day again after that window saved it", async () => {

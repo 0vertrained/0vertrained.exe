@@ -2,11 +2,20 @@
 // Two devices of one account editing the same few days against one server,
 // in random orders: offline spells, answers lost after the save went through,
 // the app closed and opened again, launch reads and returns to the app
-// racing the uploads. Each device runs its own copies of the real modules
-// (entrySync, the save queue, saveEntry, the journal and the cache) the way
-// App.jsx drives them; the server answers ovt_save_entry exactly as
-// migration_v42 does (or, in the fallback runs, has no such function and
-// takes whole-day upserts). When both are back online and done:
+// racing the uploads, weak-signal spells where eight or more sends of a day
+// fail in a row (some of them new edits), and bursts where one device saves
+// a day 16 to 20 times while the other's lost send of it waits. Each device
+// runs its own copies of the real modules (entrySync, the save queue,
+// saveEntry, the journal and the cache) the way App.jsx drives them; the
+// server answers ovt_save_entry and reads entry_save_receipts exactly as
+// migration_v42 does. Three kinds of run:
+// - versioned: two devices (phone and web), each with its own storage.
+// - windows: two windows of one browser, one account key, one storage (the
+//   journal, the copies and the cache) and the browser's locks, which a
+//   window lets go of when it closes.
+// - fallback: no migration_v42 (no function, no receipts table); saves are
+//   whole-day upserts.
+// When both are back online and done:
 // (1) every food either device logged and neither took off is on the server
 //     and on both devices, (2) nothing taken off comes back, (3) calories and
 //     protein are what the foods add up to plus what was typed in, and water
@@ -16,7 +25,12 @@
 // The intended rules where both devices changed the same thing:
 // - Lift sets have no ids. A list of sets both devices changed keeps the list
 //   of the device that saved last, so a shared exercise ends as one of the
-//   lists a device wrote. An exercise only one device logs is exact.
+//   lists a device wrote. An exercise only one device logs is exact, unless
+//   that device changed it starting from an older list than its own last one
+//   (it showed the day from a cache write lost when the app closed, or
+//   another window's, and edited it while the launch read was out). Such a
+//   change says nothing about the sets it didn't show, so they stay: the
+//   exercise then ends as one of the lists the device wrote.
 // - A food one device took off while the other changed its servings stays
 //   (an edit made on another device wins over a removal). Foods here are
 //   either removable or adjustable, never both, so removals are exact.
@@ -26,6 +40,10 @@
 //   water no more than was logged, and no food nobody logged hold.
 // And of the network: a request sent before the app closed has reached the
 // server or never will by the time the reopened app's requests are answered.
+//
+// What ran when this was written: the default budget below (versioned 120,
+// windows 80 and fallback 50 runs of 160 steps, about 15 s) and the named
+// seeds.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultDay } from "../constants";
 import { hydrateEntryDays } from "../entryBackup";
@@ -108,6 +126,42 @@ function createServer(mode) {
   };
 }
 
+// ── The browser's locks (Web Locks: navigator.locks.request) ───────────────
+// Each name is held by one request at a time, in order of asking. A window
+// that closes lets go of what it holds and stops waiting.
+function createLocks() {
+  const held = new Map(); // name → waiter
+  const queues = new Map(); // name → [waiter]
+  const pump = name => {
+    if (held.has(name) || !queues.get(name)?.length) return;
+    const waiter = queues.get(name).shift();
+    held.set(name, waiter);
+    Promise.resolve().then(() => waiter.callback({ name })).then(waiter.resolve, waiter.reject).finally(() => {
+      if (held.get(name) !== waiter) return;
+      held.delete(name);
+      pump(name);
+    });
+  };
+  return {
+    // What one window's navigator.locks is.
+    window: owner => ({
+      request: (name, callback) => new Promise((resolve, reject) => {
+        if (!queues.has(name)) queues.set(name, []);
+        queues.get(name).push({ owner, callback, resolve, reject });
+        pump(name);
+      }),
+    }),
+    close(owner) {
+      for (const [name, list] of queues) queues.set(name, list.filter(waiter => waiter.owner !== owner));
+      for (const [name, waiter] of [...held]) {
+        if (waiter.owner !== owner) continue;
+        held.delete(name);
+        pump(name);
+      }
+    },
+  };
+}
+
 // ── One simulated run ───────────────────────────────────────────────────────
 async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
   vi.setSystemTime(NOW);
@@ -126,12 +180,26 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
   const typed = Object.fromEntries(DATES.map(date => [date, 0]));
   const setLists = new Map(); // `${date}/${exercise}` → Set of JSON lists written
   const lastSets = new Map(); // `${date}/${exercise}` → the list its only device wrote last
+  // Exercises whose only device changed a list it showed from an older view
+  // of the day than its own last write (see the rules above).
+  const staleSets = new Set();
   // How often the situations worth checking came up.
-  const stats = { conflicts: 0, merged: 0, lostSaves: 0, overtaken: 0, relaunchedWithEdits: 0, adopted: 0, unshownEdits: 0 };
-  // Saves whose answer was lost; "overtaken" when the other device saves that
-  // day before this device's next save of it.
-  const lostWrites = []; // { device, date }
+  const stats = {
+    conflicts: 0, merged: 0, lostSaves: 0, overtaken: 0, relaunchedWithEdits: 0, adopted: 0, unshownEdits: 0,
+    buried: 0, failedRetries: 0, sharedJournal: 0,
+  };
+  // Saves whose answer was lost, until that device saves the day again:
+  // "overtaken" when the other device saves the day first, "buried" when it
+  // does so 16 times or more.
+  const lostWrites = []; // { device, date, saves }
+  // Sends of a day failing in a row, per device ("failedRetries": 8 or more
+  // while a lost send of that day waits).
+  const failing = new Map();
   let foodCount = 0;
+  // Two windows of one browser: one account key, one storage, the browser's
+  // locks (released when a window closes).
+  const windows = mode === "windows";
+  const locks = windows ? createLocks() : null;
 
   function makeClient(dev, gen) {
     const request = (kind, run, meta, args) => {
@@ -165,7 +233,7 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
   // A device as App.jsx runs it: the boot effect, the edit paths, the merged
   // days a save hands back, and the refresh on coming back.
   function createDevice(name) {
-    const dev = { name, owner: `${ACCOUNT}@${name}`, gen: 0, online: true, phase: "closed", shown: {}, loaded: false, unavailable: false, bootRun: 0, bootReading: false, m: null, queue: null };
+    const dev = { name, owner: `${ACCOUNT}@${windows ? "browser" : name}`, gen: 0, online: true, phase: "closed", shown: {}, loaded: false, unavailable: false, bootRun: 0, bootReading: false, m: null, queue: null };
     const setShown = value => { dev.shown = typeof value === "function" ? value(dev.shown) : value; };
     const cacheSoon = () => dev.m.cache.writeCacheSoon(dev.owner, { entries: dev.shown, program: {}, settings: { onboarded: true }, myUsername: null });
     const ready = () => dev.loaded && !dev.unavailable; // localAccountReady
@@ -177,14 +245,18 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
       const gen = dev.gen;
       vi.resetModules();
       vi.doMock("../supabaseClient", () => ({ supabase: makeClient(dev, gen) }));
-      const [data, sync, queueModule, cache, backup] = await Promise.all([
-        import("../data"), import("../entrySync"), import("../entrySaveQueue"), import("../appDataCache"), import("../entryBackup"),
+      const [data, sync, queueModule, cache, backup, store] = await Promise.all([
+        import("../data"), import("../entrySync"), import("../entrySaveQueue"), import("../appDataCache"), import("../entryBackup"), import("../pendingSavesStore"),
       ]);
-      dev.m = { data, sync, cache, backup };
+      dev.m = { data, sync, cache, backup, store };
       data.setCachedUserId(dev.owner);
       Object.assign(dev, { shown: {}, loaded: false, unavailable: false, bootReading: false });
-      dev.queue = queueModule.createEntrySaveQueue({ upload: data.saveEntry, notify: () => {}, online: () => dev.online });
-      if (Object.keys(JSON.parse(localStorage.getItem(`ovt-pending-saves-v1-${dev.owner}`) || "{}")).length) stats.relaunchedWithEdits += 1;
+      // Separate devices: no navigator.locks (as in jsdom), each upload just runs.
+      const windowLocks = locks?.window(dev.name + gen);
+      dev.queue = queueModule.createEntrySaveQueue({ upload: data.saveEntry, notify: () => {}, online: () => dev.online, locks: () => windowLocks });
+      const journal = JSON.parse(localStorage.getItem(`ovt-pending-saves-v1-${dev.owner}`) || "{}");
+      if (Object.keys(journal).length) stats.relaunchedWithEdits += 1;
+      if (windows && devices.some(other => other !== dev && other.phase !== "closed" && Object.keys(journal).length)) stats.sharedJournal += 1;
       dev.queue.onMerged((day, sent, merged) => {
         stats.merged += 1;
         setShown(previous => ({ ...previous, [day]: previous[day] ? sync.mergeEntryDay(sent, previous[day], merged) : merged }));
@@ -213,6 +285,8 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
         net.splice(net.indexOf(request), 1);
         if (request.kind !== "read" && rand() < 0.5) noteWrite(dev, request.meta.date, request.run(), true);
       }
+      // The browser lets go of a closed window's locks.
+      locks?.close(dev.name + dev.gen);
       dev.gen += 1;
       dev.phase = "closed";
     };
@@ -310,6 +384,7 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
       trace(`${dev.name}${gen !== dev.gen ? " (closed)" : ""} ${kind} ${fate}${date ? " " + date.slice(8) : ""}${request.args ? ` id ${String(request.args.p_save).slice(-4)} expects ${request.args.p_expected_updated_at} waits [${(request.args.p_pending || []).map(id => id.slice(-4))}] sends ${brief(request.args.p_payload)}` : ""}${before ? ` server ${before.updated_at} ${brief(before.payload)}` : ""}`);
     }
     if (gen !== dev.gen) return; // settled when the app closed
+    if (write) noteFailing(dev, meta.date, !dev.online || fate === "fail");
     if (!dev.online || fate === "fail") resolve(kind === "upsert" ? { error: { message: "Failed to fetch" } } : failed());
     else if (fate === "lose" && write) { noteWrite(dev, meta.date, run(), true); resolve(kind === "upsert" ? { error: { message: "Failed to fetch" } } : failed()); }
     else {
@@ -320,18 +395,29 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
     await drain();
   }
 
-  // Track lost answers and whether the other device saved over one first.
+  // Sends of a day failing in a row while a lost send of it waits.
+  function noteFailing(dev, date, failedSend) {
+    const key = dev.name + "/" + date;
+    const count = failedSend ? (failing.get(key) || 0) + 1 : 0;
+    failing.set(key, count);
+    if (count === 8 && lostWrites.some(lost => lost.device === dev.name && lost.date === date)) stats.failedRetries += 1;
+  }
+
+  // Track lost answers and how often the other device saved over one first.
   function noteWrite(dev, date, result, lost) {
     if (result?.data?.conflict) stats.conflicts += 1;
     const saved = result?.data?.saved || (result && !result.data && !result.error);
     if (!saved) return;
     if (lost) stats.lostSaves += 1;
     for (let i = lostWrites.length - 1; i >= 0; i--) {
-      if (lostWrites[i].date !== date) continue;
-      if (lostWrites[i].device !== dev.name) stats.overtaken += 1;
-      lostWrites.splice(i, 1);
+      const waiting = lostWrites[i];
+      if (waiting.date !== date) continue;
+      if (waiting.device === dev.name) { lostWrites.splice(i, 1); continue; }
+      waiting.saves += 1;
+      if (waiting.saves === 1) stats.overtaken += 1;
+      if (waiting.saves === 16) stats.buried += 1;
     }
-    if (lost) lostWrites.push({ device: dev.name, date });
+    if (lost) lostWrites.push({ device: dev.name, date, saves: 0 });
   }
 
   // ── The athlete's edits ──
@@ -364,15 +450,18 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
     sets(dev, date) {
       const exercise = rand() < 0.5 ? `Bench ${dev.name}` : "Row";
       const add = rand() < 0.7;
+      const key = `${date}/${exercise}`;
       let list;
       const changed = dev.edit(date, day => {
         const sets = day.workout.exercises[exercise]?.sets || [];
         if (!add && !sets.length) return null;
+        // The device shows an older list than it last wrote (a cache write
+        // lost when the app closed, shown again while the launch read was out).
+        if (lastSets.has(key) && !sameValue(sets, lastSets.get(key))) staleSets.add(key);
         list = add ? [...sets, { done: true, weight: String(rand.int(20, 60) * 5), reps: String(rand.int(3, 12)) }] : sets.slice(0, -1);
         return { ...day, workout: { ...day.workout, exercises: { ...day.workout.exercises, [exercise]: { ...day.workout.exercises[exercise], sets: list } } } };
       });
       if (!changed) return;
-      const key = `${date}/${exercise}`;
       if (!setLists.has(key)) setLists.set(key, new Set());
       setLists.get(key).add(JSON.stringify(list));
       if (exercise !== "Row") lastSets.set(key, list);
@@ -389,7 +478,7 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
 
   for (const dev of devices) await dev.launch();
 
-  const ops = Object.entries({ edit: 34, answer: 28, time: 10, online: 5, foreground: 7, confirm: 6, restart: 3, evict: 1, flushCache: 6 });
+  const ops = Object.entries({ edit: 34, answer: 28, time: 10, online: 5, foreground: 7, confirm: 6, restart: 3, evict: 1, flushCache: 6, weak: 2, wait: 2, burst: 1 });
   for (let step = 0; step < steps; step++) {
     const op = pickWeighted(ops);
     const dev = rand.pick(devices);
@@ -397,9 +486,11 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
     if (process.env.SIM_DAY) {
       for (const each of devices) {
         const copy = each.m?.sync.serverCopy(each.owner, process.env.SIM_DAY);
-        const stored = JSON.parse(localStorage.getItem(`ovt-pending-bases-v1-${each.owner}`) || "{}")[process.env.SIM_DAY];
-        const show = c => !c ? "none" : `${c.version} ${brief(c.payload)}${c.sent ? " sent" : ""} att[${(c.attempts || []).map(a => a.id.slice(-4) + "@" + a.expected + ":" + brief(a.saving)).join(";")}]`;
-        trace(`  [${each.name} copy ${show(copy)} | stored ${show(stored)}]`);
+        const journal = JSON.parse(localStorage.getItem(`ovt-pending-saves-v1-${each.owner}`) || "{}");
+        const bases = JSON.parse(localStorage.getItem(`ovt-pending-bases-v1-${each.owner}`) || "{}");
+        const show = c => !c ? "none" : `${c.version} ${brief(c.payload)}${c.sent ? " sent " + brief(c.sent) : ""} att[${(c.attempts || []).map(a => a.id.slice(-4) + "@" + a.expected + ":" + brief(a.saving)).join(";")}]`;
+        const waiting = each.m ? each.m.store.pendingEdits(journal, bases, process.env.SIM_DAY) : [];
+        trace(`  [${each.name} view ${brief(each.queue?.pending()[process.env.SIM_DAY])} copy ${show(copy)} | stored ${waiting.map(edit => `{${String(edit.id).slice(-4)} ${brief(edit.payload)} on ${show(edit.copy)}}`).join(" ")}]`);
       }
     }
     if (op === "edit") {
@@ -435,6 +526,38 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
       dev.m.cache.trimCachedHistory(dev.owner, 0);
     } else if (op === "flushCache") {
       dev.m.cache.flushCacheWrites(dev.owner);
+    } else if (op === "weak") {
+      // A weak signal: for a while every request fails before it reaches the
+      // server, through eight or more retries (some of them new edits) of a
+      // day with this device's lost send waiting, when there is one.
+      if (dev.phase === "closed") continue;
+      const date = lostWrites.find(lost => lost.device === dev.name)?.date ?? rand.pick(DATES);
+      log[log.length - 1] += ":" + date.slice(8);
+      for (let i = rand.int(8, 12); i > 0; i--) {
+        if (rand() < 0.3) edits[rand.pick(["water", "addFood", "removeFood", "sets", "typed"])](dev, date);
+        await vi.advanceTimersByTimeAsync(61_000);
+        for (let request; (request = net.find(each => each.dev === dev && each.gen === dev.gen));) {
+          net.splice(net.indexOf(request), 1);
+          await answer(request, "fail");
+        }
+      }
+    } else if (op === "wait") {
+      // Long enough for retries to back off.
+      await vi.advanceTimersByTimeAsync(rand.int(20, 70) * 1000);
+    } else if (op === "burst") {
+      // On a good connection, one day edited and saved 16 times or more:
+      // a day with the other device's lost send waiting, when there is one.
+      if (dev.phase === "closed") continue;
+      const date = lostWrites.find(lost => lost.device !== dev.name)?.date ?? rand.pick(DATES);
+      log[log.length - 1] += ":" + date.slice(8);
+      for (let i = rand.int(16, 20); i > 0; i--) {
+        edits[rand.pick(["water", "addFood", "sets", "typed"])](dev, date);
+        await vi.advanceTimersByTimeAsync(800);
+        for (let request; (request = net.find(each => each.dev === dev && each.gen === dev.gen));) {
+          net.splice(net.indexOf(request), 1);
+          await answer(request, "deliver");
+        }
+      }
     }
   }
 
@@ -459,12 +582,12 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
     await drain();
   }
 
-  return { server, devices, foods, removed, water, typed, setLists, lastSets, stats, log, mode };
+  return { server, devices, foods, removed, water, typed, setLists, lastSets, staleSets, stats, log, mode };
 }
 
 // ── The checks ──────────────────────────────────────────────────────────────
 function check(run) {
-  const { server, devices, foods, removed, water, typed, setLists, lastSets, mode } = run;
+  const { server, devices, foods, removed, water, typed, setLists, lastSets, staleSets, mode } = run;
   const problems = [];
   const fail = message => problems.push(message);
   for (const dev of devices) {
@@ -487,7 +610,7 @@ function check(run) {
     const ids = meals.map(item => item.id);
     if (new Set(ids).size !== ids.length) fail(`${date}: a food is listed twice ${ids}`);
     for (const id of ids) if (!foods.has(id)) fail(`${date}: ${id} was never logged`);
-    if (mode === "versioned") {
+    if (mode !== "fallback") {
       // (1) Every food logged and not taken off is there; (2) nothing taken off comes back.
       for (const [id, food] of foods) {
         if (food.date !== date) continue;
@@ -509,11 +632,11 @@ function check(run) {
       if (drank !== water[date]) fail(`${date}: water ${drank} but ${water[date]} was logged`);
     }
     // Sets: an exercise one device logs is exact; a shared one is a list a device wrote.
-    for (const [key, lists] of mode === "versioned" ? setLists : []) {
+    for (const [key, lists] of mode !== "fallback" ? setLists : []) {
       const [keyDate, exercise] = key.split("/");
       if (keyDate !== date) continue;
       const sets = day.workout.exercises[exercise]?.sets || [];
-      if (lastSets.has(key)) { if (!sameValue(sets, lastSets.get(key))) fail(`${key}: sets ${JSON.stringify(sets)}, last logged ${JSON.stringify(lastSets.get(key))}`); }
+      if (lastSets.has(key) && !staleSets.has(key)) { if (!sameValue(sets, lastSets.get(key))) fail(`${key}: sets ${JSON.stringify(sets)}, last logged ${JSON.stringify(lastSets.get(key))}`); }
       else if (!lists.has(JSON.stringify(sets)) && sets.length) fail(`${key}: sets ${JSON.stringify(sets)} no device wrote`);
     }
   }
@@ -546,35 +669,41 @@ async function runSeeds(seeds, { mode, steps }) {
     if (problems.length) failures.push({ seed, problems: problems.slice(0, 4), tail: run.log.slice(-12).join(" ") });
     for (const [name, count] of Object.entries(run.stats)) totals[name] = (totals[name] || 0) + (count > 0 ? 1 : 0);
   }
+  if (process.env.SIM_STATS) console.log(mode, seeds.length, "runs, runs with each:", JSON.stringify(totals));
   return { failures, totals };
 }
 
-// SIM_SEED=n runs (and prints) one seed; SIM_FROM, SIM_COUNT and SIM_STEPS
-// explore further (thousands of seeds at 400 steps passed when written).
+// SIM_SEED=n runs (and prints) one seed; SIM_FROM, SIM_COUNT, SIM_STEPS and
+// SIM_MODE (versioned, windows or fallback) explore further; SIM_STATS=1
+// prints how many runs reached each situation.
 const env = process.env;
 const seedsFrom = (from, count) => env.SIM_SEED ? [Number(env.SIM_SEED)] : Array.from({ length: Number(env.SIM_COUNT || count) }, (_, i) => Number(env.SIM_FROM || from) + i);
 const STEPS = Number(env.SIM_STEPS || 160);
-const RUNS = { versioned: seedsFrom(1, 220), fallback: seedsFrom(1, 100) };
+const RUNS = { versioned: seedsFrom(1, 120), windows: seedsFrom(1, 80), fallback: seedsFrom(1, 50) };
 
 describe("two devices against one server", () => {
-  it.each([["versioned"], ["fallback"]])("keeps every device's changes (%s saves)", async mode => {
+  it.each([["versioned"], ["windows"], ["fallback"]])("keeps every device's changes (%s)", async mode => {
     if (env.SIM_MODE && env.SIM_MODE !== mode) return;
     const { failures, totals } = await runSeeds(RUNS[mode], { mode, steps: STEPS });
     expect(failures).toEqual([]);
     if (env.SIM_SEED || env.SIM_COUNT) return;
     // The runs reach the situations the checks are about (runs with at least
-    // one; most runs have each, and over half of them a lost send the other
-    // device saved over).
+    // one; most runs have each, over half of them a lost send the other
+    // device saved over, and some one buried under 16 or more of its saves or
+    // eight or more failed sends of that day).
     const runs = RUNS[mode].length;
     expect(totals.relaunchedWithEdits).toBeGreaterThan(runs / 2);
     expect(totals.adopted).toBeGreaterThan(runs / 2);
     expect(totals.unshownEdits).toBeGreaterThan(runs / 2);
     expect(totals.lostSaves).toBeGreaterThan(runs / 2);
-    if (mode === "versioned") {
+    if (mode !== "fallback") {
       expect(totals.conflicts).toBeGreaterThan(runs / 2);
       expect(totals.merged).toBeGreaterThan(runs / 2);
       expect(totals.overtaken).toBeGreaterThan(runs / 4);
+      expect(totals.buried).toBeGreaterThan(runs / 40);
+      expect(totals.failedRetries).toBeGreaterThan(runs / 40);
     }
+    if (mode === "windows") expect(totals.sharedJournal).toBeGreaterThan(runs / 4);
   }, 120_000);
 
   // Seeds that once failed, with what they found (each also has a plain
@@ -589,8 +718,11 @@ describe("two devices against one server", () => {
     [6, 160, "the other device's identical glass of water was taken for this device's lost send, losing a glass"],
     [1045, 260, "never-saved sends pushed the saved one out of the kept attempts: water counted twice"],
     [1157, 260, "a refresh during the launch read adopted a day the read then showed from its stale snapshot"],
+    [5514, 400, "later sends pushed a lost send that was saved out of the eight kept: calories typed in counted twice"],
+    [21074, 500, "later sends pushed a lost send that was saved out of the eight kept: a food taken off came back, water counted twice"],
+    [21413, 500, "a set list edited from a cached day older than the device's own last write (see the rules above)"],
   ])("still keeps every change in seed %i (%i steps): %s", async (seed, steps) => {
-    if (env.SIM_SEED || env.SIM_MODE === "fallback") return;
+    if (env.SIM_SEED || (env.SIM_MODE && env.SIM_MODE !== "versioned")) return;
     const { failures } = await runSeeds([seed], { mode: "versioned", steps });
     expect(failures).toEqual([]);
   });

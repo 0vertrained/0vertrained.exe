@@ -112,14 +112,76 @@ export function writePendingBases(userId, map) {
   return false;
 }
 
+// A queued day usually waits as one edit: the journaled day, with the copy
+// it was built on beside it. Windows of one browser share the queue; an edit
+// a window makes on its own view of a day another window's edit already
+// waits for is built on another copy, so it waits as an edit of its own,
+// saved after the earlier ones (entrySaveQueue). A day's edits:
+// [{ id, payload, copy }], oldest first. The newest is the journaled day;
+// its copy record also holds its id (`pair`) and the earlier ones (`queue`).
+// copy is null when unknown.
+const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** The copy part of a stored record (null when unknown). */
+export function pendingCopy(record) {
+  if (!isRecord(record) || !Object.hasOwn(record, "payload")) return null;
+  const { pair: _pair, queue: _queue, ...copy } = record;
+  void _pair; void _queue;
+  return copy;
+}
+
 /**
- * Update the stored copy of one queued day (a save about to go out). Days
- * with no stored copy are left without one.
+ * A day's waiting edits in `journal` and `bases` (as read from storage).
+ * @returns {{ id: string, payload: object, copy: object|null }[]} oldest first (an edit stored
+ *   before edits had ids is "journaled")
+ */
+export function pendingEdits(journal, bases, date) {
+  if (!isRecord(journal?.[date])) return [];
+  const record = isRecord(bases?.[date]) ? bases[date] : {};
+  const queue = Array.isArray(record.queue)
+    ? record.queue.filter(edit => isRecord(edit) && isRecord(edit.payload) && (edit.copy === null || isRecord(edit.copy)))
+    : [];
+  return [...queue, { id: record.pair ?? "journaled", payload: journal[date], copy: pendingCopy(record) }];
+}
+
+/** Put a day's waiting edits into `journal` and `bases` (none: the day leaves both). */
+export function setPendingEdits(journal, bases, date, edits) {
+  if (!edits.length) {
+    delete journal[date];
+    delete bases[date];
+    return;
+  }
+  const newest = edits[edits.length - 1];
+  journal[date] = newest.payload;
+  const record = { ...(newest.copy || {}), pair: newest.id };
+  if (edits.length > 1) record.queue = edits.slice(0, -1);
+  bases[date] = record;
+}
+
+// The waiting edit of each day a save is sending now (the queue's), by
+// account and day: its copy is the one a save notes its sends with.
+const sending = new Map();
+export function noteSendingEdit(userId, date, id) {
+  if (id == null) sending.delete(userId + "/" + date);
+  else sending.set(userId + "/" + date, id);
+}
+
+/**
+ * Update the stored copy of one queued day (a save about to go out): the copy
+ * of the edit being sent, or else of the journaled day. Edits with no stored
+ * copy are left without one.
  */
 export function notePendingBase(userId, date, copy) {
+  if (!copy) return false;
+  const journal = readPendingSaves(userId);
   const bases = readPendingBases(userId);
-  if (!Object.hasOwn(bases, date) || !copy) return false;
-  return writePendingBases(userId, { ...bases, [date]: copy });
+  const edits = pendingEdits(journal, bases, date);
+  const key = userId + "/" + date;
+  const edit = sending.has(key) ? edits.find(each => each.id === sending.get(key)) : edits[edits.length - 1];
+  if (!edit?.copy) return false;
+  edit.copy = copy;
+  setPendingEdits(journal, bases, date, edits);
+  return writePendingBases(userId, bases);
 }
 
 /**
