@@ -26,12 +26,17 @@ function roundToIncrement(value, increment) {
 }
 
 // Loads are stored in pounds, but a kilogram lifter loads kilogram plates.
-// A load step (5 lb, or 2.5 kg) and any rounding happen in the athlete's own
-// unit, and the result goes back to stored pounds so it reads as an exact
-// kilogram load. In pounds this is the plain arithmetic it always was.
-function changeLoad(pounds, unit, change) {
+// A load step (5 lb, or 2.5 kg) happens in the athlete's own unit. In
+// kilograms a changed load is then rounded to the step, since a load logged
+// in pounds (225 lb is 102.06 kg) plus 2.5 kg is no plate load, and goes back
+// to stored pounds so it reads as an exact kilogram load; a load the change
+// leaves alone keeps its stored pounds. In pounds this is the plain
+// arithmetic it always was.
+function changeLoad(pounds, unit, step, change) {
   if (unit !== "kg") return change(pounds);
-  return toStoredWeight(change(toDisplayWeight(pounds, "kg")), "kg");
+  const shown = toDisplayWeight(pounds, "kg");
+  const changed = change(shown);
+  return changed === shown ? pounds : toStoredWeight(roundToIncrement(changed, step), "kg");
 }
 
 // A set loaded within half a step of the target is the target. That absorbs
@@ -244,8 +249,8 @@ function mixedLoadPrescription({ exercise, mode, sessions, range, targetSets, st
     const previousWeight = set?.weight ?? lowest;
     const advancing = index < split ? raiseTop : raiseBackoff;
     let weight = previousWeight;
-    if (adverse) weight = changeLoad(previousWeight, unit, w => Math.max(mode === TRACKING_MODES.BODYWEIGHT_REPS ? 0 : Math.min(w, step), w - step));
-    else if (advancing) weight = changeLoad(previousWeight, unit, w => w + step);
+    if (adverse) weight = changeLoad(previousWeight, unit, step, w => Math.max(mode === TRACKING_MODES.BODYWEIGHT_REPS ? 0 : Math.min(w, step), w - step));
+    else if (advancing) weight = changeLoad(previousWeight, unit, step, w => w + step);
     targetWeights.push(weight);
     targetReps.push(advancing || adverse || !set ? range.min : Math.min(range.max, set.reps));
   }
@@ -352,7 +357,7 @@ export function buildExercisePrescription({ data, exercise, todayKey, currentSes
       const set = last.sets.find(item => item.slot === i);
       const value = set ? resistance(set) : fallback;
       if (!adverseTechnique) return value;
-      return changeLoad(value, unit, v => assisted ? v + step : Math.max(Math.min(step, v), v - step));
+      return changeLoad(value, unit, step, v => assisted ? v + step : Math.max(Math.min(step, v), v - step));
     });
     return { ...prescriptionBase({
       kind: assisted ? "assistance_hold" : "carry_progress", exercise, sessions, range, targetSets,
@@ -363,8 +368,8 @@ export function buildExercisePrescription({ data, exercise, todayKey, currentSes
     const advance = twoVisits ? cleanCeiling(last) && !repeatCeiling : hitUpper;
     const distances = last.sets.map((set) => set.distance || set.duration);
     const targetReps = twoVisits && (advance || adverseTechnique) ? Array(targetSets).fill(range.min) : nextRepTargets({ reps: distances }, range, targetSets);
-    const targetWeight = adverseTechnique ? changeLoad(last.weight, unit, w => Math.max(Math.min(w, step), w - step))
-      : advance ? changeLoad(last.weight, unit, w => w + step) : last.weight;
+    const targetWeight = adverseTechnique ? changeLoad(last.weight, unit, step, w => Math.max(Math.min(w, step), w - step))
+      : advance ? changeLoad(last.weight, unit, step, w => w + step) : last.weight;
     return { ...prescriptionBase({
       kind: "carry_progress", exercise, sessions, range, targetSets, targetWeight, targetReps,
       rationale: adverseTechnique ? "Reduce the carry load and restore posture and gait." : advance ? "Distance target is complete; add the smallest practical load increase." : "Hold load and add distance to one set.",
@@ -376,13 +381,13 @@ export function buildExercisePrescription({ data, exercise, todayKey, currentSes
     const assistance = last.sets[0]?.assistance || 0;
     if (adverseTechnique) {
       return { ...prescriptionBase({
-        kind: "assistance_hold", exercise, sessions, range, targetSets, targetWeight: changeLoad(assistance, unit, a => a + step),
+        kind: "assistance_hold", exercise, sessions, range, targetSets, targetWeight: changeLoad(assistance, unit, step, a => a + step),
         targetReps: Array(targetSets).fill(range.min), rationale: "Add assistance until every rep is controlled and pain-free.",
       }), mode };
     }
     return { ...prescriptionBase({
       kind: advance ? "assistance_down" : "assistance_hold", exercise, sessions, range, targetSets,
-      targetWeight: advance ? changeLoad(assistance, unit, a => Math.max(0, a - step)) : Math.max(0, assistance),
+      targetWeight: advance ? changeLoad(assistance, unit, step, a => Math.max(0, a - step)) : Math.max(0, assistance),
       targetReps: advance ? Array(targetSets).fill(range.min) : nextRepTargets(last, range, targetSets),
       rationale: advance ? "All sets reached the upper rep target; reduce assistance one step." : "Keep assistance and add one clean rep.",
     }), mode };
@@ -398,7 +403,7 @@ export function buildExercisePrescription({ data, exercise, todayKey, currentSes
   // pain flag or a stall.
   const bodyweightMode = mode === TRACKING_MODES.BODYWEIGHT_REPS;
   const atBodyweight = bodyweightMode && lastWeight <= 0;
-  const stepBackWeight = changeLoad(lastWeight, unit, w => roundToIncrement(Math.max(bodyweightMode ? 0 : step, w - step), step));
+  const stepBackWeight = changeLoad(lastWeight, unit, step, w => roundToIncrement(Math.max(bodyweightMode ? 0 : step, w - step), step));
   if (adverseTechnique) {
     const rationale = atBodyweight
       ? (last.pain ? "Discomfort was flagged. Use an easier variation and only pain-free, controlled reps." : "Form broke down. Use an easier variation and rebuild clean reps.")
@@ -434,7 +439,7 @@ export function buildExercisePrescription({ data, exercise, todayKey, currentSes
       rationale: "Choose a harder bodyweight variation or reduce support using the exercise notes. Restart at the lower rep target." }), mode };
   }
   if (hitUpper && !grinding && !missingEffort) {
-    const targetWeight = changeLoad(lastWeight, unit, w => roundToIncrement(w + step, step));
+    const targetWeight = changeLoad(lastWeight, unit, step, w => roundToIncrement(w + step, step));
     return { ...prescriptionBase({
       kind: "add_load", exercise, sessions, range, targetSets, targetWeight,
       targetReps: Array(targetSets).fill(range.min),

@@ -66,6 +66,51 @@ describe("kilogram targets", () => {
     expect(shown(strained.targetWeight)).toBe(22.5);
   });
 
+  // A history logged in pounds, read by a kilogram lifter: 225 lb is
+  // 102.06 kg and 185 lb is 83.91 kg. Every changed load lands on the 2.5 kg
+  // grid, the same way a straight set's next load does.
+  it("puts top and back-off loads logged in pounds on the kilogram grid", () => {
+    const bench = { name: "Bench Press", sets: 3, reps: 8, rir: "1–2", weightIncrement: 5 };
+    const sets = [{ weight: "225", reps: "8" }, { weight: "185", reps: "8" }, { weight: "185", reps: "8" }];
+    expect(prescribe(bench, sets, "kg").targetWeights.map(shown)).toEqual([105, 87.5, 87.5]);
+    expect(prescribe(bench, sets.map((set) => ({ ...set, pain: true })), "kg").targetWeights.map(shown)).toEqual([100, 82.5, 82.5]);
+    // Pounds are unchanged: one 5 lb step each.
+    expect(prescribe(bench, sets, "lb").targetWeights).toEqual([230, 190, 190]);
+    expect(prescribe(bench, sets.map((set) => ({ ...set, pain: true })), "lb").targetWeights).toEqual([220, 180, 180]);
+  });
+
+  it("keeps a load the targets leave alone exactly as logged", () => {
+    const bench = { name: "Bench Press", sets: 3, reps: 8, rir: "1–2", weightIncrement: 5 };
+    // Only the top set reached the ceiling; the back-off sets repeat 185 lb.
+    const sets = [{ weight: "225", reps: "8" }, { weight: "185", reps: "6" }, { weight: "185", reps: "6" }];
+    expect(prescribe(bench, sets, "kg").targetWeights).toEqual([Number(kg(105)), 185, 185]);
+  });
+
+  it("puts carries and assistance logged in pounds on the kilogram grid", () => {
+    const carry = { name: "Farmer Carry", trackingMode: "carry", sets: 2, reps: "20-40", weightIncrement: 5 };
+    const lighter = prescribe(carry, [{ weight: "90", distance: "30", pain: true }, { weight: "90", distance: "30" }], "kg");
+    expect(shown(lighter.targetWeight)).toBe(37.5); // 40.82 kg − 2.5
+    const twoVisits = { ...carry, progressionExposures: 2 };
+    const carried = [{ weight: "90", distance: "40" }, { weight: "90", distance: "40" }];
+    const heavier = (unit) => buildExercisePrescription({
+      data: { "2026-07-06": liftEntry(carry.name, carried), "2026-07-13": liftEntry(carry.name, carried) },
+      exercise: twoVisits, todayKey: "2026-07-20", unit,
+    });
+    expect(shown(heavier("kg").targetWeight)).toBe(42.5); // 40.82 kg + 2.5
+    expect(heavier("lb").targetWeight).toBe(95);
+    const bySet = prescribe(twoVisits, [{ weight: "90", distance: "30", pain: true }, { weight: "70", distance: "30" }], "kg");
+    expect(bySet.targetWeights.map(shown)).toEqual([37.5, 30]); // 40.82 and 31.75 kg, one step down
+
+    const pullUp = { name: "Assisted Pull-Up", trackingMode: "assisted_reps", sets: 2, reps: "6-8", weightIncrement: 5 };
+    const less = prescribe(pullUp, [{ assistance: "45", reps: "8" }, { assistance: "45", reps: "8" }], "kg");
+    expect(less.kind).toBe("assistance_down");
+    expect(shown(less.targetWeight)).toBe(17.5); // 20.41 kg − 2.5
+    const more = prescribe(pullUp, [{ assistance: "45", reps: "6", pain: true }, { assistance: "45", reps: "6" }], "kg");
+    expect(shown(more.targetWeight)).toBe(22.5); // 20.41 kg + 2.5
+    // Pounds keep their plain 5 lb steps.
+    expect(prescribe(pullUp, [{ assistance: "45", reps: "8" }, { assistance: "45", reps: "8" }], "lb").targetWeight).toBe(40);
+  });
+
   it("fills the exact kilogram target into the set", () => {
     const out = prescribe(squat, [8, 8, 8].map((reps) => ({ weight: kg(100), reps: String(reps) })), "kg");
     const { set } = proposeSet({ exercise: squat, prescription: out, unit: "kg" });
