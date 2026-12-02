@@ -156,6 +156,8 @@ describe("App Review and TestFlight purchases on the live backend", () => {
   it.each([
     ["Apple's 5xx", () => new APIException(503)],
     ["Apple's 429", () => new APIException(429)],
+    ["Apple refusing our App Store key (401)", () => new APIException(401)],
+    ["Apple refusing our App Store key (403)", () => new APIException(403)],
     ["a retryable verification failure", () => new VerificationException(VerificationStatus.RETRYABLE_VERIFICATION_FAILURE)],
     ["a network failure", () => new TypeError("fetch failed")],
     ["a database error", () => Error("Could not store subscription")],

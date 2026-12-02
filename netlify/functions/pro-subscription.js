@@ -7,13 +7,14 @@ const chain = row => row.environment + ":" + row.original_transaction_id;
 
 // Whether a failed lookup is Apple's answer that the purchase is gone for
 // good: currentAppleStatus found no such chain or a chain for another product,
-// Apple refused the query (a 4xx other than 429), or the signed data failed
-// verification for a reason a retry won't change. Anything else (a network
-// failure, a 429 or 5xx, a retryable verification failure, a database error)
-// may pass, so it says nothing about the subscription.
+// Apple refused the query (a 4xx other than 401, 403 or 429), or the signed
+// data failed verification for a reason a retry won't change. Anything else (a
+// network failure, a 429 or 5xx, a retryable verification failure, a database
+// error) may pass, and a 401 or 403 means Apple refused our own App Store key,
+// so none of those says anything about the subscription.
 const GONE = new Set(["Transaction not found in subscription group", "Purchase ownership mismatch"]);
 function goneForGood(error) {
-  if (error instanceof APIException) return error.httpStatusCode >= 400 && error.httpStatusCode < 500 && error.httpStatusCode !== 429;
+  if (error instanceof APIException) return error.httpStatusCode >= 400 && error.httpStatusCode < 500 && ![401, 403, 429].includes(error.httpStatusCode);
   if (error instanceof VerificationException) return error.status !== VerificationStatus.RETRYABLE_VERIFICATION_FAILURE;
   return GONE.has(error?.message);
 }
