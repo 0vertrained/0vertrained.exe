@@ -17,8 +17,12 @@ create table if not exists public.entries (
   entry_date   date not null,
   payload      jsonb not null default '{}'::jsonb,
   updated_at   timestamptz not null default now(),
+  -- The ids of each day's last saves (migration_v42_entry_versions.sql), so a
+  -- save whose answer was lost isn't merged in twice.
+  saves        text[] not null default '{}',
   unique (user_id, entry_date)
 );
+alter table public.entries add column if not exists saves text[] not null default '{}';
 
 -- Enable Row Level Security
 alter table public.entries enable row level security;

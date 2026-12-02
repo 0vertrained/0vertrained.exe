@@ -83,7 +83,8 @@ the functions that use them:
    account that made it, and each row keeps its App Store environment.
 2. `migration_v41_profile_required_writes.sql`: inserting or updating entries needs the athlete's profile.
 3. `migration_v42_entry_versions.sql`: every entry update gets a new version, and `ovt_save_entry` saves a day
-   only over the version it was built on. Until it is installed, the app replaces the whole day as before.
+   only over the version it was built on and keeps the ids of the day's last saves, so a save whose answer was
+   lost isn't merged in twice. Until it is installed, the app replaces the whole day as before.
 4. `migration_v43_native_oauth_confirm.sql`: the server side of confirming a provider connection started in
    the iPhone app.
 
