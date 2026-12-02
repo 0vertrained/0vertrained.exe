@@ -1,0 +1,585 @@
+// @vitest-environment jsdom
+// Two devices of one account editing the same few days against one server,
+// in random orders: offline spells, answers lost after the save went through,
+// the app closed and opened again, launch reads and returns to the app
+// racing the uploads. Each device runs its own copies of the real modules
+// (entrySync, the save queue, saveEntry, the journal and the cache) the way
+// App.jsx drives them; the server answers ovt_save_entry exactly as
+// migration_v42 does (or, in the fallback runs, has no such function and
+// takes whole-day upserts). When both are back online and done:
+// (1) every food either device logged and neither took off is on the server
+//     and on both devices, (2) nothing taken off comes back, (3) calories and
+//     protein are what the foods add up to plus what was typed in, and water
+//     is every glass either device logged, and (4) both devices show the
+//     server's day.
+//
+// The intended rules where both devices changed the same thing:
+// - Lift sets have no ids. A list of sets both devices changed keeps the list
+//   of the device that saved last, so a shared exercise ends as one of the
+//   lists a device wrote. An exercise only one device logs is exact.
+// - A food one device took off while the other changed its servings stays
+//   (an edit made on another device wins over a removal). Foods here are
+//   either removable or adjustable, never both, so removals are exact.
+// - The same amount added on both devices (a glass of water each) counts twice.
+// - Without ovt_save_entry (fallback) a save replaces the whole day: the
+//   last device to save wins, so only (4), totals that match the foods shown,
+//   water no more than was logged, and no food nobody logged hold.
+// And of the network: a request sent before the app closed has reached the
+// server or never will by the time the reopened app's requests are answered.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultDay } from "../constants";
+import { hydrateEntryDays } from "../entryBackup";
+import { sameValue } from "../entrySync";
+import { addFoodToDay, itemTotals, makeFoodItem, removeFoodFromDay, setFoodServings } from "../foodLog";
+
+const NOW = new Date("2026-12-01T12:00:00");
+const DATES = ["2026-12-01", "2026-11-30", "2026-11-29"];
+const ACCOUNT = "alice";
+const failed = () => ({ data: null, error: { message: "Failed to fetch" } });
+const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
+const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const filled = payload => hydrateEntryDays({ day: payload ?? defaultDay() }).day;
+
+function prng(seed) {
+  let a = seed >>> 0;
+  const next = () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  next.int = (lo, hi) => lo + Math.floor(next() * (hi - lo + 1));
+  next.pick = list => list[Math.floor(next() * list.length)];
+  return next;
+}
+
+// ── The server ──────────────────────────────────────────────────────────────
+// entries rows for one athlete; both devices sign in as that athlete.
+function createServer(mode) {
+  const rows = new Map();
+  let seq = 0;
+  const account = owner => String(owner).split("@")[0];
+  // touch_entry_version: every write gets a new version.
+  // touch_entry_version gives every write a new version; ovt_save_entry also
+  // keeps the last 16 save ids (a plain upsert leaves them).
+  const write = (date, payload, save) => {
+    const updated_at = "t" + String(++seq).padStart(6, "0");
+    const saves = rows.get(date)?.saves || [];
+    rows.set(date, { payload: clone(payload), updated_at, saves: save == null ? saves : [...saves, save].slice(-16) });
+    return updated_at;
+  };
+  return {
+    mode, rows,
+    list: ({ gte, lt, entry_date }) => [...rows].filter(([date]) => (!gte || date >= gte) && (!lt || date < lt) && (!entry_date || date === entry_date))
+      .sort(([a], [b]) => a.localeCompare(b)).map(([entry_date, row]) => ({ entry_date, payload: clone(row.payload), updated_at: row.updated_at })),
+    one: date => {
+      const row = rows.get(date);
+      return row ? { payload: clone(row.payload), updated_at: row.updated_at, ...(mode === "versioned" && { saves: [...row.saves] }) } : null;
+    },
+    upsert: ({ user_id, entry_date, payload }) => {
+      if (account(user_id) !== ACCOUNT) return { error: { message: "RLS" } };
+      write(entry_date, payload);
+      return { error: null };
+    },
+    // public.ovt_save_entry, migration_v42.
+    rpc: (args, uid) => {
+      if (mode === "fallback") return { data: null, error: { code: "PGRST202", message: "Could not find the function public.ovt_save_entry" } };
+      if (account(uid) !== account(args.p_owner)) return { data: null, error: { code: "42501", message: "Sign in to the same account before saving." } };
+      if (!args.p_entry_date || !isRecord(args.p_payload)) return { data: null, error: { code: "22023", message: "Invalid entry." } };
+      const row = rows.get(args.p_entry_date);
+      let saved = null;
+      if (args.p_expected_updated_at === null) { if (!row) saved = write(args.p_entry_date, args.p_payload, args.p_save); }
+      else if (row && row.updated_at === args.p_expected_updated_at) saved = write(args.p_entry_date, args.p_payload, args.p_save);
+      if (saved) return { data: { saved: true, updated_at: saved }, error: null };
+      return { data: { saved: false, conflict: true, payload: clone(row?.payload ?? null), updated_at: row?.updated_at ?? null, saves: [...(row?.saves || [])] }, error: null };
+    },
+  };
+}
+
+// ── One simulated run ───────────────────────────────────────────────────────
+async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
+  vi.setSystemTime(NOW);
+  const rand = prng(seed);
+  const server = createServer(mode);
+  const net = [];
+  const log = [];
+  // SIM_SEED=n runs one seed and prints what happened.
+  const tracing = Boolean(process.env.SIM_SEED);
+  const brief = day => !day ? "-" : `ex{${Object.entries(day.workout?.exercises || {}).map(([name, ex]) => `${name}:${ex.sets?.length}`)}} m[${(day.nutrition?.meals || []).map(item => item.id + (item.qty === 2 ? "x2" : ""))}] w${day.nutrition?.water || 0} c${day.nutrition?.calories || 0}`;
+  const trace = text => { if (tracing) log.push("    " + text); };
+  // What the athlete did, for the checks at the end.
+  const foods = new Map(); // id → { date, removable }
+  const removed = new Set();
+  const water = Object.fromEntries(DATES.map(date => [date, 0]));
+  const typed = Object.fromEntries(DATES.map(date => [date, 0]));
+  const setLists = new Map(); // `${date}/${exercise}` → Set of JSON lists written
+  const lastSets = new Map(); // `${date}/${exercise}` → the list its only device wrote last
+  // How often the situations worth checking came up.
+  const stats = { conflicts: 0, merged: 0, lostSaves: 0, overtaken: 0, relaunchedWithEdits: 0, adopted: 0, unshownEdits: 0 };
+  // Saves whose answer was lost; "overtaken" when the other device saves that
+  // day before this device's next save of it.
+  const lostWrites = []; // { device, date }
+  let foodCount = 0;
+
+  function makeClient(dev, gen) {
+    const request = (kind, run, meta, args) => {
+      if (!dev.online || dev.gen !== gen) return Promise.resolve(kind === "upsert" ? { error: { message: "Failed to fetch" } } : failed());
+      return new Promise(resolve => net.push({ dev, gen, kind, run, resolve, meta, args }));
+    };
+    const query = () => {
+      const q = { filters: {} };
+      q.select = columns => { q.columns = columns; return q; };
+      q.eq = (key, value) => { if (key === "entry_date") q.filters.entry_date = value; return q; };
+      q.gte = (key, value) => { q.filters.gte = value; return q; };
+      q.lt = (key, value) => { q.filters.lt = value; return q; };
+      q.order = () => q;
+      q.range = () => request("read", () => ({ data: server.list(q.filters), error: null }));
+      // Before migration_v42 there's no saves column either.
+      q.maybeSingle = () => request("read", () => server.mode === "fallback" && /\bsaves\b/.test(q.columns)
+        ? { data: null, error: { code: "42703", message: "column entries.saves does not exist" } }
+        : { data: server.one(q.filters.entry_date), error: null });
+      q.upsert = row => request("upsert", () => server.upsert(row), { date: row.entry_date });
+      q.then = (resolve, reject) => request("read", () => ({ data: server.list(q.filters), error: null })).then(resolve, reject);
+      return q;
+    };
+    return {
+      from: () => query(),
+      auth: { getUser: async () => ({ data: { user: { id: dev.owner } } }) },
+      rpc: (name, args) => request("rpc", () => server.rpc(args, dev.owner), { date: args.p_entry_date }, args),
+    };
+  }
+
+  // A device as App.jsx runs it: the boot effect, the edit paths, the merged
+  // days a save hands back, and the refresh on coming back.
+  function createDevice(name) {
+    const dev = { name, owner: `${ACCOUNT}@${name}`, gen: 0, online: true, phase: "closed", shown: {}, loaded: false, unavailable: false, bootRun: 0, bootReading: false, m: null, queue: null };
+    const setShown = value => { dev.shown = typeof value === "function" ? value(dev.shown) : value; };
+    const cacheSoon = () => dev.m.cache.writeCacheSoon(dev.owner, { entries: dev.shown, program: {}, settings: { onboarded: true }, myUsername: null });
+    const ready = () => dev.loaded && !dev.unavailable; // localAccountReady
+    const live = () => ready() && dev.phase === "live"; // integrationAccountReady
+    const startQueue = () => { if (live()) dev.queue.start(dev.owner); else dev.queue.suspend(); };
+
+    dev.launch = async () => {
+      dev.gen += 1;
+      const gen = dev.gen;
+      vi.resetModules();
+      vi.doMock("../supabaseClient", () => ({ supabase: makeClient(dev, gen) }));
+      const [data, sync, queueModule, cache, backup] = await Promise.all([
+        import("../data"), import("../entrySync"), import("../entrySaveQueue"), import("../appDataCache"), import("../entryBackup"),
+      ]);
+      dev.m = { data, sync, cache, backup };
+      data.setCachedUserId(dev.owner);
+      Object.assign(dev, { shown: {}, loaded: false, unavailable: false, bootReading: false });
+      dev.queue = queueModule.createEntrySaveQueue({ upload: data.saveEntry, notify: () => {}, online: () => dev.online });
+      if (Object.keys(JSON.parse(localStorage.getItem(`ovt-pending-saves-v1-${dev.owner}`) || "{}")).length) stats.relaunchedWithEdits += 1;
+      dev.queue.onMerged((day, sent, merged) => {
+        stats.merged += 1;
+        setShown(previous => ({ ...previous, [day]: previous[day] ? sync.mergeEntryDay(sent, previous[day], merged) : merged }));
+        trace(`${dev.name} merged ${day.slice(8)} sent ${brief(sent)} got ${brief(merged)} shows ${brief(dev.shown[day])}`);
+        cacheSoon();
+      });
+      // A cached account opens at once, before its session is confirmed.
+      if (cache.readCache(dev.owner)?.settings) {
+        dev.phase = "painted";
+        dev.boot();
+      } else dev.phase = "waiting";
+    };
+
+    // The app is closed: no more requests answered, maybe no pagehide.
+    dev.kill = () => {
+      const { cache } = dev.m;
+      if (rand() < 0.5) cache.flushCacheWrites(dev.owner);
+      else {
+        const stored = localStorage.getItem(`ovt-cache-${dev.owner}`);
+        if (stored) cache.writeCache(dev.owner, JSON.parse(stored));
+        else cache.clearCache(dev.owner);
+      }
+      dev.queue.suspend();
+      // What it had sent reached the server or never will; no answer comes.
+      for (const request of net.filter(each => each.dev === dev && each.gen === dev.gen)) {
+        net.splice(net.indexOf(request), 1);
+        if (request.kind !== "read" && rand() < 0.5) noteWrite(dev, request.meta.date, request.run(), true);
+      }
+      dev.gen += 1;
+      dev.phase = "closed";
+    };
+
+    // App.jsx's boot effect.
+    dev.boot = () => {
+      const { sync, cache, backup, data } = dev.m;
+      const cachedData = cache.readCache(dev.owner);
+      const storedPending = dev.queue.open(dev.owner);
+      sync.forgetOtherAccounts(dev.owner);
+      sync.forgetServerDays(dev.owner, Object.keys(storedPending).filter(date => !sync.serverCopy(dev.owner, date)));
+      dev.unavailable = false;
+      if (cachedData?.settings) {
+        setShown(backup.hydrateEntryDays({ ...(cachedData.entries || {}), ...storedPending }));
+        sync.rememberServerDays(dev.owner, sync.omitDays(cachedData.entries, storedPending));
+        dev.loaded = true;
+      } else dev.loaded = false;
+      startQueue();
+      if (dev.phase !== "live") return;
+      const run = ++dev.bootRun;
+      const gen = dev.gen;
+      const recentRead = {};
+      dev.bootReading = true;
+      data.loadRecentEntries(180, recentRead).then(recent => {
+        if (gen !== dev.gen || run !== dev.bootRun) return;
+        dev.bootReading = false;
+        // The profile reads failed with it: without a cache, the retry panel.
+        if (!recentRead.complete && !cachedData?.settings) { dev.loaded = true; dev.unavailable = true; startQueue(); return; }
+        const bootEdits = dev.queue.finishBootRead();
+        const mergedEntries = { ...(cachedData?.entries || {}), ...recent, ...bootEdits };
+        setShown(backup.hydrateEntryDays(mergedEntries));
+        trace(`${dev.name} boot read ${DATES.map(date => date.slice(8) + " " + brief(dev.shown[date]) + (bootEdits[date] ? "*" : "")).join(" | ")}`);
+        sync.rememberLaunchRead(dev.owner, { cached: cachedData?.entries || {}, recent, versions: recentRead.versions, edits: bootEdits });
+        if (recentRead.complete) sync.coverServerDays(dev.owner, data.entriesWindowCutoff(180));
+        cache.writeCache(dev.owner, { entries: mergedEntries, program: {}, settings: { onboarded: true }, myUsername: null });
+        dev.loaded = true;
+        startQueue();
+      });
+    };
+
+    // The session is confirmed (online): the boot effect runs again with a read.
+    dev.confirm = () => {
+      if (!dev.online || (dev.phase !== "painted" && dev.phase !== "waiting" && !dev.unavailable)) return;
+      dev.phase = "live";
+      dev.boot();
+    };
+
+    // updateEntryAtDate / commitWorkoutDay / stageWatchDays.
+    dev.edit = (date, change) => {
+      if (!ready()) return false;
+      if (!dev.shown[date]) {
+        dev.m.sync.rememberEmptyDay(dev.owner, date);
+        stats.unshownEdits += 1;
+      }
+      const updated = change(dev.shown[date] || defaultDay());
+      if (!updated) return false;
+      dev.queue.stage(dev.owner, { [date]: updated });
+      setShown(previous => ({ ...previous, [date]: updated }));
+      trace(`${dev.name} edits ${date.slice(8)} ${brief(updated)}`);
+      cacheSoon();
+      return true;
+    };
+
+    // The online / foreground listeners.
+    dev.foreground = () => {
+      dev.queue.retry();
+      if (!live() || !dev.online || dev.queue.isPaused() || dev.queue.awaitsBootRead()) return;
+      const { data, sync } = dev.m;
+      const gen = dev.gen;
+      const since = sync.serverClock();
+      data.loadRecentEntryRows(dev.owner).then(({ rows }) => {
+        if (gen !== dev.gen || !rows || dev.queue.isPaused() || dev.queue.awaitsBootRead()) return;
+        const updates = sync.adoptServerRows(dev.owner, dev.shown, rows, { pending: dev.queue.pending(), since });
+        for (const [date, day] of Object.entries(updates)) trace(`${dev.name} adopts ${date.slice(8)} ${brief(day)}`);
+        if (!Object.keys(updates).length) return;
+        stats.adopted += 1;
+        setShown(previous => ({ ...previous, ...updates }));
+        cacheSoon();
+      });
+    };
+
+    dev.idle = () => dev.phase === "live" && ready() && !dev.bootReading && !Object.keys(dev.queue.pending()).length;
+    return dev;
+  }
+
+  const devices = [createDevice("A"), createDevice("B")];
+  const drain = () => vi.advanceTimersByTimeAsync(0);
+
+  async function answer(request, fate) {
+    const { dev, gen, kind, run, resolve, meta } = request;
+    const write = kind === "rpc" || kind === "upsert";
+    if (tracing) {
+      const date = meta?.date;
+      const before = date && server.rows.get(date);
+      trace(`${dev.name}${gen !== dev.gen ? " (closed)" : ""} ${kind} ${fate}${date ? " " + date.slice(8) : ""}${request.args ? ` id ${String(request.args.p_save).slice(-4)} expects ${request.args.p_expected_updated_at} sends ${brief(request.args.p_payload)}` : ""}${before ? ` server ${before.updated_at} ${brief(before.payload)} saves ${(before.saves || []).map(id => id.slice(-4))}` : ""}`);
+    }
+    if (gen !== dev.gen) return; // settled when the app closed
+    if (!dev.online || fate === "fail") resolve(kind === "upsert" ? { error: { message: "Failed to fetch" } } : failed());
+    else if (fate === "lose" && write) { noteWrite(dev, meta.date, run(), true); resolve(kind === "upsert" ? { error: { message: "Failed to fetch" } } : failed()); }
+    else {
+      const result = run();
+      if (write) noteWrite(dev, meta.date, result, false);
+      resolve(result);
+    }
+    await drain();
+  }
+
+  // Track lost answers and whether the other device saved over one first.
+  function noteWrite(dev, date, result, lost) {
+    if (result?.data?.conflict) stats.conflicts += 1;
+    const saved = result?.data?.saved || (result && !result.data && !result.error);
+    if (!saved) return;
+    if (lost) stats.lostSaves += 1;
+    for (let i = lostWrites.length - 1; i >= 0; i--) {
+      if (lostWrites[i].date !== date) continue;
+      if (lostWrites[i].device !== dev.name) stats.overtaken += 1;
+      lostWrites.splice(i, 1);
+    }
+    if (lost) lostWrites.push({ device: dev.name, date });
+  }
+
+  // ── The athlete's edits ──
+  const edits = {
+    addFood(dev, date) {
+      const id = `${dev.name}${++foodCount}`;
+      const removable = rand() < 0.5;
+      const item = makeFoodItem({ name: id, calories: rand.int(5, 80) * 10, protein: rand.int(0, 30) * 2 }, { id, at: NOW.toISOString() });
+      if (dev.edit(date, day => ({ ...day, nutrition: addFoodToDay(day.nutrition, item) }))) foods.set(id, { date, removable });
+    },
+    removeFood(dev, date) {
+      const item = (dev.shown[date]?.nutrition.meals || []).filter(food => foods.get(food.id)?.removable);
+      if (!item.length) return;
+      const { id } = rand.pick(item);
+      if (dev.edit(date, day => ({ ...day, nutrition: removeFoodFromDay(day.nutrition, id) }))) removed.add(id);
+    },
+    servings(dev, date) {
+      const item = (dev.shown[date]?.nutrition.meals || []).filter(food => foods.has(food.id) && !foods.get(food.id).removable);
+      if (!item.length) return;
+      const { id, qty } = rand.pick(item);
+      dev.edit(date, day => ({ ...day, nutrition: setFoodServings(day.nutrition, id, qty === 1 ? 2 : 1) }));
+    },
+    water(dev, date) {
+      if (dev.edit(date, day => ({ ...day, nutrition: { ...day.nutrition, water: String(Number(day.nutrition.water || 0) + 8) } }))) water[date] += 8;
+    },
+    typed(dev, date) {
+      if (mode === "fallback") return;
+      if (dev.edit(date, day => ({ ...day, nutrition: { ...day.nutrition, calories: String(Number(day.nutrition.calories || 0) + 100) } }))) typed[date] += 100;
+    },
+    sets(dev, date) {
+      const exercise = rand() < 0.5 ? `Bench ${dev.name}` : "Row";
+      const add = rand() < 0.7;
+      let list;
+      const changed = dev.edit(date, day => {
+        const sets = day.workout.exercises[exercise]?.sets || [];
+        if (!add && !sets.length) return null;
+        list = add ? [...sets, { done: true, weight: String(rand.int(20, 60) * 5), reps: String(rand.int(3, 12)) }] : sets.slice(0, -1);
+        return { ...day, workout: { ...day.workout, exercises: { ...day.workout.exercises, [exercise]: { ...day.workout.exercises[exercise], sets: list } } } };
+      });
+      if (!changed) return;
+      const key = `${date}/${exercise}`;
+      if (!setLists.has(key)) setLists.set(key, new Set());
+      setLists.get(key).add(JSON.stringify(list));
+      if (exercise !== "Row") lastSets.set(key, list);
+    },
+  };
+  const editKinds = Object.entries({ addFood: 30, removeFood: 12, servings: 10, water: 14, typed: 8, sets: 26 });
+
+  function pickWeighted(table) {
+    const total = table.reduce((sum, [, weight]) => sum + weight, 0);
+    let roll = rand() * total;
+    for (const [name, weight] of table) { roll -= weight; if (roll < 0) return name; }
+    return table[table.length - 1][0];
+  }
+
+  for (const dev of devices) await dev.launch();
+
+  const ops = Object.entries({ edit: 34, answer: 28, time: 10, online: 5, foreground: 7, confirm: 6, restart: 3, evict: 1, flushCache: 6 });
+  for (let step = 0; step < steps; step++) {
+    const op = pickWeighted(ops);
+    const dev = rand.pick(devices);
+    log.push(`${op}:${dev.name}`);
+    if (process.env.SIM_DAY) {
+      for (const each of devices) {
+        const copy = each.m?.sync.serverCopy(each.owner, process.env.SIM_DAY);
+        const stored = JSON.parse(localStorage.getItem(`ovt-pending-bases-v1-${each.owner}`) || "{}")[process.env.SIM_DAY];
+        const show = c => !c ? "none" : `${c.version} ${brief(c.payload)}${c.sent ? " sent" : ""} att[${(c.attempts || []).map(a => a.ids.map(id => id.slice(-4)).join(",") + ":" + brief(a.saving)).join(";")}]`;
+        trace(`  [${each.name} copy ${show(copy)} | stored ${show(stored)}]`);
+      }
+    }
+    if (op === "edit") {
+      if (dev.phase === "closed") continue;
+      const kind = pickWeighted(editKinds);
+      edits[kind](dev, rand.pick(DATES));
+      log[log.length - 1] += ":" + kind;
+    } else if (op === "answer") {
+      if (!net.length) continue;
+      const request = net.splice(Math.floor(rand() * net.length), 1)[0];
+      const roll = rand();
+      await answer(request, roll < 0.75 ? "deliver" : roll < 0.88 ? "lose" : "fail");
+    } else if (op === "time") {
+      await vi.advanceTimersByTimeAsync(rand.int(1, 40) * 100);
+    } else if (op === "online") {
+      dev.online = !dev.online;
+      if (dev.online && dev.phase !== "closed") {
+        dev.confirm();
+        dev.foreground();
+      }
+      await drain();
+    } else if (op === "foreground") {
+      if (dev.phase !== "closed") { dev.confirm(); dev.foreground(); }
+      await drain();
+    } else if (op === "confirm") {
+      if (dev.phase !== "closed") dev.confirm();
+      await drain();
+    } else if (op === "restart") {
+      if (dev.phase !== "closed") dev.kill();
+      await dev.launch();
+      await drain();
+    } else if (op === "evict") {
+      dev.m.cache.trimCachedHistory(dev.owner, 0);
+    } else if (op === "flushCache") {
+      dev.m.cache.flushCacheWrites(dev.owner);
+    }
+  }
+
+  // ── Both back online until everything is saved ──
+  for (const dev of devices) {
+    dev.online = true;
+    if (dev.phase === "closed") await dev.launch();
+  }
+  for (let round = 0; round < 200; round++) {
+    for (const dev of devices) {
+      if (dev.phase !== "live" || dev.unavailable) dev.confirm();
+      dev.queue.retry();
+    }
+    while (net.length) await answer(net.shift(), "deliver");
+    await vi.advanceTimersByTimeAsync(5000);
+    if (!net.length && devices.every(dev => dev.idle())) break;
+  }
+  for (const dev of devices) {
+    await dev.queue.whenIdle();
+    dev.foreground();
+    while (net.length) await answer(net.shift(), "deliver");
+    await drain();
+  }
+
+  return { server, devices, foods, removed, water, typed, setLists, lastSets, stats, log, mode };
+}
+
+// ── The checks ──────────────────────────────────────────────────────────────
+function check(run) {
+  const { server, devices, foods, removed, water, typed, setLists, lastSets, mode } = run;
+  const problems = [];
+  const fail = message => problems.push(message);
+  for (const dev of devices) {
+    if (!dev.idle()) fail(`${dev.name} still has unsent days ${Object.keys(dev.queue.pending())}`);
+  }
+  for (const date of DATES) {
+    const row = server.rows.get(date);
+    const day = row ? filled(row.payload) : null;
+    // (4) Both devices show the server's day.
+    for (const dev of devices) {
+      const shown = dev.shown[date];
+      if (!day) { if (shown) fail(`${date}: ${dev.name} shows a day the server doesn't have`); continue; }
+      if (!sameValue(shown, day)) fail(`${date}: ${dev.name} shows a different day than the server`);
+    }
+    if (!day) {
+      for (const [id, food] of foods) if (food.date === date && !removed.has(id)) fail(`${date}: ${id} missing, no row`);
+      continue;
+    }
+    const meals = day.nutrition.meals;
+    const ids = meals.map(item => item.id);
+    if (new Set(ids).size !== ids.length) fail(`${date}: a food is listed twice ${ids}`);
+    for (const id of ids) if (!foods.has(id)) fail(`${date}: ${id} was never logged`);
+    if (mode === "versioned") {
+      // (1) Every food logged and not taken off is there; (2) nothing taken off comes back.
+      for (const [id, food] of foods) {
+        if (food.date !== date) continue;
+        if (removed.has(id) && ids.includes(id)) fail(`${date}: ${id} came back after it was taken off`);
+        if (!removed.has(id) && !ids.includes(id)) fail(`${date}: ${id} was lost`);
+      }
+    }
+    // (3) Totals add up from the foods (and what was typed in).
+    const shares = meals.reduce((sum, item) => sum + itemTotals(item).calories, 0);
+    const protein = meals.reduce((sum, item) => sum + itemTotals(item).protein, 0);
+    const calories = Number(day.nutrition.calories || 0);
+    const drank = Number(day.nutrition.water || 0);
+    if (Number(day.nutrition.protein || 0) !== protein) fail(`${date}: protein ${day.nutrition.protein} but foods add to ${protein}`);
+    if (mode === "fallback") {
+      if (calories !== shares) fail(`${date}: calories ${calories} but foods add to ${shares}`);
+      if (drank % 8 || drank > water[date]) fail(`${date}: water ${drank}, logged ${water[date]}`);
+    } else {
+      if (calories !== shares + typed[date]) fail(`${date}: calories ${calories} but foods ${shares} + typed ${typed[date]}`);
+      if (drank !== water[date]) fail(`${date}: water ${drank} but ${water[date]} was logged`);
+    }
+    // Sets: an exercise one device logs is exact; a shared one is a list a device wrote.
+    for (const [key, lists] of mode === "versioned" ? setLists : []) {
+      const [keyDate, exercise] = key.split("/");
+      if (keyDate !== date) continue;
+      const sets = day.workout.exercises[exercise]?.sets || [];
+      if (lastSets.has(key)) { if (!sameValue(sets, lastSets.get(key))) fail(`${key}: sets ${JSON.stringify(sets)}, last logged ${JSON.stringify(lastSets.get(key))}`); }
+      else if (!lists.has(JSON.stringify(sets)) && sets.length) fail(`${key}: sets ${JSON.stringify(sets)} no device wrote`);
+    }
+  }
+  return problems;
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.setSystemTime(NOW);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.doUnmock("../supabaseClient");
+  vi.resetModules();
+});
+
+async function runSeeds(seeds, { mode, steps }) {
+  const failures = [];
+  const totals = {};
+  for (const seed of seeds) {
+    // Nothing from the last run's devices may still fire.
+    vi.clearAllTimers();
+    localStorage.clear();
+    const run = await simulate(seed, { mode, steps });
+    const problems = check(run);
+    if (process.env.SIM_SEED) console.log([...run.log, ...problems].join("\n"));
+    if (problems.length) failures.push({ seed, problems: problems.slice(0, 4), tail: run.log.slice(-12).join(" ") });
+    for (const [name, count] of Object.entries(run.stats)) totals[name] = (totals[name] || 0) + (count > 0 ? 1 : 0);
+  }
+  return { failures, totals };
+}
+
+// SIM_SEED=n runs (and prints) one seed; SIM_FROM, SIM_COUNT and SIM_STEPS
+// explore further (thousands of seeds at 400 steps passed when written).
+const env = process.env;
+const seedsFrom = (from, count) => env.SIM_SEED ? [Number(env.SIM_SEED)] : Array.from({ length: Number(env.SIM_COUNT || count) }, (_, i) => Number(env.SIM_FROM || from) + i);
+const STEPS = Number(env.SIM_STEPS || 160);
+const RUNS = { versioned: seedsFrom(1, 220), fallback: seedsFrom(1, 100) };
+
+describe("two devices against one server", () => {
+  it.each([["versioned"], ["fallback"]])("keeps every device's changes (%s saves)", async mode => {
+    if (env.SIM_MODE && env.SIM_MODE !== mode) return;
+    const { failures, totals } = await runSeeds(RUNS[mode], { mode, steps: STEPS });
+    expect(failures).toEqual([]);
+    if (env.SIM_SEED || env.SIM_COUNT) return;
+    // The runs reach the situations the checks are about (runs with at least
+    // one; most runs have each, and over half of them a lost send the other
+    // device saved over).
+    const runs = RUNS[mode].length;
+    expect(totals.relaunchedWithEdits).toBeGreaterThan(runs / 2);
+    expect(totals.adopted).toBeGreaterThan(runs / 2);
+    expect(totals.unshownEdits).toBeGreaterThan(runs / 2);
+    expect(totals.lostSaves).toBeGreaterThan(runs / 2);
+    if (mode === "versioned") {
+      expect(totals.conflicts).toBeGreaterThan(runs / 2);
+      expect(totals.merged).toBeGreaterThan(runs / 2);
+      expect(totals.overtaken).toBeGreaterThan(runs / 4);
+    }
+  }, 120_000);
+
+  // Seeds that once failed, with what they found (each also has a plain
+  // case in entrySyncReview.test.js). Later changes to the modules or to
+  // this file can steer a seed elsewhere; the cases there stay put.
+  it.each([
+    [8, 160, "a launch read that failed showed a cached day again over a copy adopted meanwhile, and the next edit reverted it"],
+    [138, 160, "an edit on a day dropped by a repaint from a trimmed cache was saved over a stale copy, taking the water off"],
+    [121, 160, "a day edited back to its copy after a lost send skipped the save, leaving the sent food on the server"],
+    [124, 160, "retries whose answers were lost pushed the send that was saved out of the kept attempts: water counted twice"],
+    [73, 160, "the other device saved over a lost send; the food taken off after it came back"],
+    [6, 160, "the other device's identical glass of water was taken for this device's lost send, losing a glass"],
+    [1045, 260, "never-saved sends pushed the saved one out of the kept attempts: water counted twice"],
+    [1157, 260, "a refresh during the launch read adopted a day the read then showed from its stale snapshot"],
+  ])("still keeps every change in seed %i (%i steps): %s", async (seed, steps) => {
+    if (env.SIM_SEED || env.SIM_MODE === "fallback") return;
+    const { failures } = await runSeeds([seed], { mode: "versioned", steps });
+    expect(failures).toEqual([]);
+  });
+});
