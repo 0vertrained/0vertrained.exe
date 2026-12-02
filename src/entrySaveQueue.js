@@ -1,4 +1,6 @@
-import { mergeEntryDay, restoreServerDays, serverDayRecords, settleServerDay } from "./entrySync";
+import {
+  forgetServerDays, mergeEntryDay, rememberServerDays, restoreServerDays, sameValue, serverCopy, serverDayRecords, settleServerDay,
+} from "./entrySync";
 import { readPendingBases, readPendingSaves, writePendingBases, writePendingSaves } from "./pendingSavesStore";
 
 const DEBOUNCE_MS = 700;
@@ -7,15 +9,27 @@ const RETRY_MAX_MS = 60_000;
 // The entries of `map` for these days (a list, or the keys of a map).
 const pickDays = (map, days) => Object.fromEntries((Array.isArray(days) ? days : Object.keys(days || {}))
   .filter(day => Object.hasOwn(map, day)).map(day => [day, map[day]]));
+const omitDay = (map, day) => Object.fromEntries(Object.entries(map).filter(([key]) => key !== day));
 
 // Journal first, throttle the network second. Keep each day's request in order;
 // an acknowledgement belongs to the exact payload and account that sent it.
 // An upload may answer { ok, payload } when the server merged another device's
 // changes into the day: queue.onMerged(handler) hears (day, sent, merged) so
-// the caller can show them.
-// Each journaled day is kept with the server copy it was built on
-// (entrySync), so a save after a relaunch still merges.
-export function createEntrySaveQueue({ upload, notify, online = () => navigator.onLine }) {
+// the caller can show them (sent: the day as this window showed it).
+// Each journaled day is kept with the server copy it was built on and its
+// sends still waiting for an answer (entrySync), so a save after a relaunch
+// still merges and still recognises a send that was saved.
+//
+// Windows of one browser share the journal and those copies. Each window
+// keeps the days it has waiting as it shows them (`entries`); the journal
+// holds each day with every window's changes: a window that stages a day
+// another window changed since carries its own change onto the journaled
+// day. A day uploads under the browser's lock for that account and day,
+// reading the journaled day, its copy and its waiting sends inside it and
+// storing them again before letting go, so two windows never send a day at
+// once and each knows what the other sent. A day another window has saved
+// meanwhile isn't sent again. Without Web Locks a day just uploads.
+export function createEntrySaveQueue({ upload, notify, online = () => navigator.onLine, locks = () => globalThis.navigator?.locks }) {
   let mergedHandler = null;
   let owner = null;
   let enabled = false;
@@ -56,13 +70,11 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     return entries;
   }
 
-  function write(next) {
-    const written = writePendingSaves(owner, next);
-    const days = Object.keys(next).filter(day => next[day] != null);
-    // A day this page has no copy of keeps the one another window stored.
-    const copies = { ...pickDays(readPendingBases(owner), days), ...serverDayRecords(owner, days) };
-    // A journal that couldn't be written may hold older edits than the copies.
-    writePendingBases(owner, written ? copies : {});
+  // Store the journal with the copies its days were built on. A journal that
+  // couldn't be written may hold older edits than the copies: keep none.
+  function store(journal, copies) {
+    const written = writePendingSaves(owner, journal);
+    writePendingBases(owner, written ? pickDays(copies, Object.keys(journal).filter(day => journal[day] != null)) : {});
     return written;
   }
 
@@ -76,54 +88,111 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     }, delay));
   }
 
+  function backOff(day) {
+    const count = (attempts.get(day) || 0) + 1;
+    attempts.set(day, count);
+    failed = true;
+    schedule(day, Math.min(RETRY_MAX_MS, 1000 * 2 ** Math.min(count - 1, 6)));
+  }
+
   function send(day) {
-    const payload = entries[day];
     const sendingOwner = owner;
     const key = owner + "/" + day;
-    if (!enabled || pauses.size || !online() || !payload || flights.has(key)) return;
-    const promise = Promise.resolve().then(() => upload(day, payload, sendingOwner)).catch(() => ({ error: "Save failed" })).then(result => {
-      flights.delete(key);
-      if (owner !== sendingOwner) return;
-      // The saved copy is now what the journaled day is built on: below, a
-      // newer edit is carried onto it, or the acknowledged one leaves.
-      if (result?.ok) settleServerDay(owner, day);
-      const merged = result?.ok && result.payload && result.payload !== payload ? result.payload : null;
-      if (merged && entries[day] && entries[day] !== payload) {
-        // A newer edit was built on the day as sent. Carry the other device's
-        // changes into it, or its upload would undo them.
-        const next = { ...entries, [day]: mergeEntryDay(payload, entries[day], merged) };
-        entries = next;
-        storageRisk = !write({ ...readPendingSaves(owner), ...next });
-      }
-      // The launch read still to finish would show the day as it was sent:
-      // the server copy is now the merged day, so it shows that instead.
-      if (merged && bootEdits) bootEdits[day] = entries[day] && entries[day] !== payload ? entries[day] : merged;
-      if (merged) mergedHandler?.(day, payload, merged);
-      if (entries[day] === payload) {
-        if (result?.ok) {
-          // Preserve changes made by another open window while this one uploaded.
-          const disk = readPendingSaves(owner);
-          const newer = disk[day] && JSON.stringify(disk[day]) !== JSON.stringify(payload) && !storageRisk;
-          const next = { ...entries };
-          if (newer) next[day] = disk[day];
-          else { delete next[day]; delete disk[day]; }
-          entries = next;
-          storageRisk = !write({ ...disk, ...next });
-          attempts.delete(day);
-          failed = attempts.size > 0;
-        } else {
-          const count = (attempts.get(day) || 0) + 1;
-          attempts.set(day, count);
-          failed = true;
-          schedule(day, Math.min(RETRY_MAX_MS, 1000 * 2 ** Math.min(count - 1, 6)));
-        }
-      }
-      // The debounce may already have expired while its predecessor was in flight.
-      if (entries[day] && !timers.has(day)) schedule(day, 0);
-      status();
-    });
+    if (!enabled || pauses.size || !online() || !entries[day] || flights.has(key)) return;
+    const manager = locks();
+    const run = () => owner === sendingOwner && enabled && !pauses.size ? uploadDay(day) : undefined;
+    const promise = Promise.resolve()
+      .then(() => manager?.request ? manager.request(`ovt-entry-upload-${sendingOwner}/${day}`, run) : run())
+      .catch(() => {})
+      .then(() => {
+        flights.delete(key);
+        if (owner !== sendingOwner) return;
+        // The debounce may already have expired while its predecessor was in flight.
+        if (entries[day] && !timers.has(day)) schedule(day, 0);
+        status();
+      });
     flights.set(key, { owner, promise });
     status();
+  }
+
+  // Runs under the day's lock.
+  async function uploadDay(day) {
+    const view = entries[day];
+    if (!view) return;
+    const sendingOwner = owner;
+    // What is stored is current: another window may have sent or changed the
+    // day while this one waited. (When this window's journal writes fail, its
+    // own days are all there is.)
+    let payload = view;
+    if (!storageRisk) {
+      const waiting = readPendingSaves(owner)[day];
+      if (!waiting) {
+        // Another window saved the day, this window's changes with it. Its
+        // next edit is built on the day the server took them in from.
+        entries = omitDay(entries, day);
+        rememberServerDays(owner, { [day]: view });
+        attempts.delete(day);
+        failed = attempts.size > 0;
+        return;
+      }
+      const stored = readPendingBases(owner)[day];
+      if (stored) restoreServerDays(owner, { [day]: stored }, { replace: true });
+      else if (!sameValue(waiting, view)) forgetServerDays(owner, [day]);
+      payload = waiting;
+    }
+    const result = await Promise.resolve().then(() => upload(day, payload, sendingOwner)).catch(() => ({ error: "Save failed" }));
+    if (owner !== sendingOwner) return;
+    if (result?.ok) saved(day, view, payload, result);
+    else {
+      // Keep this send's record with the day, for whichever window sends it next.
+      const journal = readPendingSaves(owner);
+      if (!storageRisk && journal[day] && sameValue(journal[day], payload)) {
+        const record = serverDayRecords(owner, [day])[day];
+        if (record) writePendingBases(owner, pickDays({ ...readPendingBases(owner), [day]: record }, Object.keys(journal)));
+      }
+      if (entries[day] === view) backOff(day);
+    }
+  }
+
+  // The server saved `payload` (the journaled day) for this window's `view`.
+  function saved(day, view, payload, result) {
+    const savedDay = result.payload ?? payload;
+    // The copy as saved: a day staged meanwhile was built on `payload`.
+    const record = serverDayRecords(owner, [day])[day];
+    // This window's day is now built on the saved copy.
+    settleServerDay(owner, day);
+    const current = entries[day];
+    const changed = savedDay !== view && !sameValue(savedDay, view);
+    // A newer edit was built on the day as this window showed it. Carry the
+    // server's day into it, or its upload would undo the other changes.
+    const carried = current === view ? null : changed ? mergeEntryDay(view, current, savedDay) : current;
+    const journal = readPendingSaves(owner);
+    const copies = readPendingBases(owner);
+    if (storageRisk || !journal[day] || sameValue(journal[day], payload) || sameValue(journal[day], current)) {
+      // Nothing another window staged is waiting: the journal holds this
+      // window's newer edit, on the saved copy, or nothing.
+      if (carried) {
+        journal[day] = carried;
+        copies[day] = serverDayRecords(owner, [day])[day];
+      } else {
+        delete journal[day];
+        delete copies[day];
+      }
+    } else if (record) {
+      // Changes staged meanwhile (another window's, or this one's carried onto
+      // them) were built on the day as sent: carry them onto the saved copy.
+      copies[day] = record;
+    }
+    entries = carried ? { ...entries, [day]: carried } : omitDay(entries, day);
+    storageRisk = !store(journal, copies);
+    attempts.delete(day);
+    failed = attempts.size > 0;
+    if (changed) {
+      // The launch read still to finish would show the day as it was: the
+      // server copy is now the saved day, so it shows that instead.
+      if (bootEdits) bootEdits[day] = carried ?? savedDay;
+      mergedHandler?.(day, view, savedDay);
+    }
   }
 
   function retry() {
@@ -132,10 +201,35 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
 
   function stage(expectedOwner, days, { requireDurable = false } = {}) {
     if (!owner || owner !== expectedOwner) return false;
-    const next = { ...readPendingSaves(owner), ...entries, ...days };
-    const written = write(next);
+    // Other windows' days stay as stored; they aren't this window's to send.
+    const journal = readPendingSaves(owner);
+    const copies = readPendingBases(owner);
+    for (const [day, edit] of Object.entries(days)) {
+      const view = entries[day];
+      const waiting = journal[day];
+      if (waiting && !storageRisk && !(view && sameValue(waiting, view))) {
+        // Another window changed this day and its edit waits: carry this
+        // window's change onto it. The journaled day stays built on its copy.
+        // (While this window's writes fail, what is stored may be its own
+        // older edit: its days are all there is.)
+        journal[day] = mergeEntryDay(view ?? serverCopy(owner, day)?.payload ?? null, edit, waiting);
+        continue;
+      }
+      if (!waiting && view && !storageRisk) {
+        // Another window saved this window's waiting day: the server took it
+        // in, so this edit is built on that day.
+        rememberServerDays(owner, { [day]: view });
+      }
+      journal[day] = edit;
+      if (!waiting) {
+        const record = serverDayRecords(owner, [day])[day];
+        if (record) copies[day] = record;
+        else delete copies[day];
+      }
+    }
+    const written = store(journal, copies);
     if (!written && requireDurable) return false;
-    entries = next;
+    entries = { ...entries, ...days };
     storageRisk = !written;
     if (bootEdits) Object.assign(bootEdits, days);
     for (const day of Object.keys(days)) schedule(day, DEBOUNCE_MS);

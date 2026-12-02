@@ -525,6 +525,83 @@ describe("a lost send through failed retries, other windows and other devices", 
     consistent(serverDay());
     expect(readPendingSaves(OWNER)).toEqual({});
   });
+
+  describe("two windows of one browser (F2)", () => {
+    // Each window has its own copy of the modules; they share storage and
+    // the browser's locks.
+    const openWindow = async () => {
+      vi.resetModules();
+      const [data, sync, queueModule] = await Promise.all([import("../data"), import("../entrySync"), import("../entrySaveQueue")]);
+      data.setCachedUserId(OWNER);
+      const queue = queueModule.createEntrySaveQueue({ upload: data.saveEntry, notify: () => {}, online: () => !db.offline });
+      return { sync, queue };
+    };
+    beforeEach(() => {
+      const tails = new Map();
+      Object.defineProperty(navigator, "locks", { configurable: true, value: { request(name, callback) {
+        const run = (tails.get(name) || Promise.resolve()).then(() => callback({ name }));
+        tails.set(name, run.catch(() => {}));
+        return run;
+      } } });
+    });
+    afterEach(() => { delete navigator.locks; });
+    const waterDay = water => ({ ...defaultDay(), nutrition: { ...defaultDay().nutrition, water } });
+    const both = async windows => {
+      for (let i = 0; i < 6; i++) {
+        await vi.advanceTimersByTimeAsync(2000);
+        await Promise.all(windows.map(({ queue }) => queue.whenIdle()));
+      }
+    };
+
+    it("counts a glass journaled in one window once when both windows send it", async () => {
+      db.rows.set(D, { payload: waterDay("16"), updated_at: "v1" });
+      const first = await openWindow();
+      first.queue.open(OWNER);
+      first.sync.rememberServerDays(OWNER, { [D]: waterDay("16") }, { [D]: "v1" });
+      first.queue.start(OWNER);
+      db.offline = true;
+      first.queue.stage(OWNER, { [D]: waterDay("24") });
+      await vi.advanceTimersByTimeAsync(1000);
+      // The second window opens offline with the glass waiting in the journal.
+      const second = await openWindow();
+      expect(second.queue.open(OWNER)[D].nutrition.water).toBe("24");
+      second.queue.start(OWNER);
+      db.offline = false;
+      // The first window sends it, the web adds eggs, then the second window
+      // comes back to the front.
+      first.queue.retry();
+      await both([first]);
+      await webSave(day => withFood(day, eggs));
+      second.queue.retry();
+      await both([first, second]);
+      expect(serverDay().nutrition.water).toBe("24");
+      expect(ids(serverDay())).toEqual(["eggs"]);
+      expect(readPendingSaves(OWNER)).toEqual({});
+      expect(second.queue.pending()).toEqual({});
+    });
+
+    it("doesn't send another window's day again after that window saved it", async () => {
+      const E = entriesWindowCutoff(1);
+      db.rows.set(D, { payload: waterDay("16"), updated_at: "v1" });
+      db.rows.set(E, { payload: defaultDay(), updated_at: "v2" });
+      const windows = [await openWindow(), await openWindow()];
+      for (const { queue, sync } of windows) {
+        queue.open(OWNER);
+        sync.rememberServerDays(OWNER, { [D]: waterDay("16"), [E]: defaultDay() }, { [D]: "v1", [E]: "v2" });
+        queue.start(OWNER);
+      }
+      const [first, second] = windows;
+      first.queue.stage(OWNER, { [D]: waterDay("24") });
+      await vi.advanceTimersByTimeAsync(300);
+      second.queue.stage(OWNER, { [E]: withNotes(defaultDay(), "x") });
+      expect(Object.keys(second.queue.pending())).toEqual([E]);
+      await both(windows);
+      second.queue.retry();
+      await both(windows);
+      expect(serverDay().nutrition.water).toBe("24");
+      expect(db.rows.get(E).payload.workout.notes).toBe("x");
+    });
+  });
 });
 
 // Last: once the server says ovt_save_entry is missing, data.js stays on the
