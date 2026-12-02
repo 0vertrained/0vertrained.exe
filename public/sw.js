@@ -10,6 +10,9 @@ const BUILD_REVISION = "";
 const SHELL_CACHE = CACHE_NAME + BUILD_REVISION;
 const NAV_TIMEOUT_MS = 3000;
 const TRAINING_GUIDE = "/training-guide.html";
+// Netlify also serves the guide at its extensionless pretty URL, with or
+// without a trailing slash.
+const GUIDE_PATH = /^\/training-guide(?:\.html|\/)?$/;
 const CORE_URLS = [
   "/",
   TRAINING_GUIDE,
@@ -83,8 +86,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/.netlify/")) return;
 
   if (request.mode === "navigate") {
-    // Netlify also serves the guide at its extensionless pretty URL.
-    const pageKey = /^\/training-guide(?:\.html|\/)?$/.test(url.pathname) ? TRAINING_GUIDE : "/";
+    const pageKey = GUIDE_PATH.test(url.pathname) ? TRAINING_GUIDE : "/";
     event.respondWith((async () => {
       const cache = await caches.open(SHELL_CACHE);
       try {
@@ -185,12 +187,12 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-// The static pages served beside the app (/legal/*.html,
-// /training-guide.html) don't load it, so they can't act on ovt:open.
+// The static pages served beside the app (/legal/*.html, and the training
+// guide at any of its addresses) don't load it, so they can't act on ovt:open.
 function runsApp(client) {
   try {
     const { pathname } = new URL(client.url);
-    return !pathname.startsWith("/legal/") && !pathname.endsWith(".html");
+    return !pathname.startsWith("/legal/") && !pathname.endsWith(".html") && !GUIDE_PATH.test(pathname);
   } catch {
     return false;
   }

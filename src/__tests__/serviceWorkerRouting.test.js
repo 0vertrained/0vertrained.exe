@@ -122,3 +122,41 @@ it("opens a window at the link when none is open, and never leaves the origin", 
   await tap(handlers, "https://elsewhere.test/?tab=Recovery");
   expect(clients.openWindow.mock.calls.map(([url]) => url)).toEqual(["/?tab=Recovery", "/"]);
 });
+
+// Netlify serves the guide at /training-guide and /training-guide/ too, as
+// the navigate handler knows. A window there shows the guide, not the app.
+it.each(["/training-guide", "/training-guide/"])("prefers the app's window over the guide at %s", async (path) => {
+  const guide = staticPage(path, vi.fn());
+  const app = staticPage("/", vi.fn());
+  const clients = { matchAll: vi.fn(async () => [guide, app]), openWindow: vi.fn() };
+  const { handlers } = loadWorker({ fetch: async () => new Response(""), clients });
+  await tap(handlers, "/?tab=Recovery");
+  expect(guide.postMessage).not.toHaveBeenCalled();
+  expect(guide.navigate).not.toHaveBeenCalled();
+  expect(app.postMessage).toHaveBeenCalledWith({ type: "ovt:open", url: "/?tab=Recovery" });
+  expect(app.focus).toHaveBeenCalled();
+});
+
+it.each(["/training-guide", "/training-guide/"])("takes a window only on the guide at %s to the link", async (path) => {
+  const navigated = { focus: vi.fn(async () => navigated) };
+  const guide = staticPage(path, vi.fn(async () => navigated));
+  const clients = { matchAll: vi.fn(async () => [guide]), openWindow: vi.fn() };
+  const { handlers } = loadWorker({ fetch: async () => new Response(""), clients });
+  await tap(handlers, "/?tab=Recovery");
+  expect(guide.postMessage).not.toHaveBeenCalled();
+  expect(guide.navigate).toHaveBeenCalledWith("/?tab=Recovery");
+  expect(navigated.focus).toHaveBeenCalled();
+  expect(clients.openWindow).not.toHaveBeenCalled();
+});
+
+it("keeps every address of the guide under the guide's own cache key", async () => {
+  const { handlers, cache } = loadWorker({
+    fetch: async () => new Response("<!doctype html><h1>Guide</h1>", { status: 200, headers: { "content-type": "text/html" } }),
+  });
+  for (const path of ["/training-guide", "/training-guide/", "/training-guide.html"]) {
+    let task;
+    handlers.fetch({ request: { method: "GET", mode: "navigate", url: origin + path }, respondWith: p => { task = p; } });
+    await task;
+  }
+  expect(cache.put.mock.calls.map(([key]) => key)).toEqual(["/training-guide.html", "/training-guide.html", "/training-guide.html"]);
+});
