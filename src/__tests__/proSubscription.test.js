@@ -153,6 +153,49 @@ describe("Pro access before the server answers", () => {
   });
 });
 
+describe("while a subscription check runs", () => {
+  it("says it is checking only while a refresh or restore is under way", async () => {
+    const { ctl, lookup, store } = setup();
+    expect(ctl.snapshot()).toMatchObject({ checking: false, checked: false });
+    let answer;
+    lookup.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+    const refresh = ctl.refresh();
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalled());
+    expect(ctl.snapshot()).toMatchObject({ checking: true, checked: false, busy: true });
+    answer(inactive);
+    await refresh;
+    expect(ctl.snapshot()).toMatchObject({ checking: false, checked: true, ready: true });
+    let restored;
+    store.restore.mockImplementationOnce(() => new Promise(resolve => { restored = resolve; }));
+    const restore = ctl.restore();
+    await vi.waitFor(() => expect(store.restore).toHaveBeenCalled());
+    expect(ctl.snapshot().checking).toBe(true);
+    restored({ transactions: [] });
+    await restore;
+    expect(ctl.snapshot().checking).toBe(false);
+    // Loading prices or opening Apple's settings isn't a check.
+    const prices = ctl.loadProducts();
+    const manage = ctl.manage();
+    expect(ctl.snapshot().checking).toBe(false);
+    await prices; await manage;
+    expect(ctl.snapshot().checking).toBe(false);
+  });
+
+  it("keeps a failed check's message through loading prices and opening Apple's settings", async () => {
+    const { ctl, lookup } = setup();
+    lookup.mockRejectedValueOnce(Object.assign(new Error("Couldn’t verify your subscription. Check your connection."), { status: 502 }));
+    await ctl.refresh();
+    expect(ctl.snapshot()).toMatchObject({ ready: false, checking: false, checked: true, message: "Couldn’t verify your subscription. Check your connection." });
+    await ctl.loadProducts();
+    await ctl.manage();
+    expect(ctl.snapshot()).toMatchObject({ ready: false, checking: false, message: "Couldn’t verify your subscription. Check your connection." });
+    expect(ctl.snapshot().products).toHaveLength(1);
+    // A new check replaces it.
+    await ctl.refresh();
+    expect(ctl.snapshot()).toMatchObject({ ready: true, message: "" });
+  });
+});
+
 describe("Pro programs", () => {
   it("downgrade retains the planned day and previous logged prescriptions", () => {
     const program = { Friday: { type: "Lift", adaptivePlan: { version: 1 }, lifting: [{ name: "Bench Press" }] } };

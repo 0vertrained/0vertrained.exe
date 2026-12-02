@@ -44,11 +44,16 @@ export function trainingProgramForAccess(program, allowed) {
 // ready: the server has answered for this athlete in this session. Until then
 // (and offline) activeUntil comes from the device: the cached server answer or
 // a verified, previously confirmed App Store transaction.
+// checking: a subscription check (refresh or restore) is under way.
+// checked: one has finished in this session, whatever it found.
 export function createSubscription({ owner, online, store, lookup, now = Date.now, cache = entitlementCache }) {
   let alive = true;
   let queue = Promise.resolve();
   const listeners = new Set();
-  const state = { owner, products: [], activeUntil: owner ? cache.read(owner) : null, ready: false, busy: false, message: "" };
+  const state = {
+    owner, products: [], activeUntil: owner ? cache.read(owner) : null,
+    ready: false, busy: false, checking: false, checked: false, message: "",
+  };
   let snapshot = { ...state, active: Date.parse(state.activeUntil) > now() };
   function update(values) {
     if (!alive) return;
@@ -56,13 +61,16 @@ export function createSubscription({ owner, online, store, lookup, now = Date.no
     snapshot = { ...state, active: Date.parse(state.activeUntil) > now() };
     for (const listener of listeners) listener();
   }
-  function serialize(action) {
+  // A check replaces the last answer, so it starts with a clean message, and
+  // so does a purchase. Loading prices or opening Apple's subscription
+  // settings keeps the last answer (a failed check, for one) on screen.
+  function serialize(action, { checks = false, clears = checks } = {}) {
     const promise = queue.then(async () => {
       if (!alive || !owner) return;
-      update({ busy: true, message: "" });
+      update({ busy: true, ...(checks && { checking: true }), ...(clears && { message: "" }) });
       try { await action(); }
       catch (error) { update({ message: error.message || "Subscription unavailable. Try again." }); }
-      finally { update({ busy: false }); }
+      finally { update({ busy: false, ...(checks && { checking: false, checked: true }) }); }
     });
     queue = promise.catch(() => {});
     return promise;
@@ -128,7 +136,7 @@ export function createSubscription({ owner, online, store, lookup, now = Date.no
     snapshot: () => snapshot,
     activate() { alive = true; },
     close() { alive = false; },
-    refresh: () => serialize(() => check()),
+    refresh: () => serialize(() => check(), { checks: true }),
     loadProducts: () => serialize(async () => {
       if (store) update({ products: (await store.products()).products.filter(p => PRO_PRODUCTS.includes(p.id) && p.price) });
     }),
@@ -149,8 +157,8 @@ export function createSubscription({ owner, online, store, lookup, now = Date.no
         throw new Error("Apple returned your purchase. Use Restore Purchases to finish verification when connected.", { cause: error });
       }
       update({ message: elsewhere && !(Date.parse(state.activeUntil) > now()) ? OWNED_ELSEWHERE : "Your purchase was verified." });
-    }),
-    restore: () => serialize(() => check(true)),
+    }, { clears: true }),
+    restore: () => serialize(() => check(true), { checks: true }),
     manage: () => serialize(() => store.manage()),
     invalidate() { update({}); },
   };

@@ -73,8 +73,9 @@ export function ProgramBuilderPanel({ settings, onApply, initialGoal, hasRacePla
   const pro = usePro();
   // Until the server answers, a locked account and one still being checked
   // look alike. Say it is checking instead of offering Pro to a subscriber.
-  // A failed check shows the offer, which can retry it.
-  const checkingPro = pro.required && !pro.allowed && !pro.ready && !pro.message;
+  // A failed check, or one that couldn't run offline, shows the offer, which
+  // can retry it.
+  const checkingPro = pro.required && !pro.allowed && !pro.ready && pro.checking;
   const [draft, setDraft] = useState(() => initialDraft(settings, initialGoal));
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(0);

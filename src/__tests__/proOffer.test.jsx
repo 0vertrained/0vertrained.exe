@@ -77,7 +77,7 @@ it("locks only new race rehearsals while an existing climb stays resumable after
 });
 
 describe("while the subscription is being checked", () => {
-  const checking = { required: true, allowed: false, ready: false, native: true, products: [], controller: controller() };
+  const checking = { required: true, allowed: false, ready: false, checking: true, native: true, products: [], controller: controller() };
 
   it("says Race the Climb is checking instead of offering Pro, and offers it once the check fails", async () => {
     const { default: RaceTheClimb } = await import("../climb/RaceTheClimb");
@@ -86,9 +86,13 @@ describe("while the subscription is being checked", () => {
     expect(screen.getByRole("status").textContent).toBe("Checking your subscription…");
     expect(screen.queryByRole("region", { name: /Pro subscription/i })).toBeNull();
     expect(screen.queryByRole("button", { name: "Start indoor climb" })).toBeNull();
-    view.rerender(climb({ ...checking, message: "Couldn’t verify your subscription. Check your connection." }));
+    view.rerender(climb({ ...checking, checking: false, message: "Couldn’t verify your subscription. Check your connection." }));
     expect(screen.getByRole("region", { name: /Pro subscription/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry subscription check" })).toBeTruthy();
+    // Once the check has ended, the offer stays whatever the message says.
+    view.rerender(climb({ ...checking, checking: false, products: [{ id: PRO_MONTHLY, price: "€8,99" }] }));
+    expect(screen.getByRole("region", { name: /Pro subscription/i })).toBeTruthy();
+    expect(screen.queryByText("Checking your subscription…")).toBeNull();
     view.rerender(climb({ ...checking, allowed: true }));
     expect(screen.queryByText("Checking your subscription…")).toBeNull();
     expect(screen.getByRole("button", { name: "Start indoor climb" })).toBeTruthy();

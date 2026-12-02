@@ -38,7 +38,15 @@ describe("web Pro access", () => {
   it("reports an unknown state, not a locked one, before the first answer when nothing is saved", async () => {
     appApiFetch.mockReturnValue(new Promise(() => {}));
     const { result } = renderHook(() => useProSubscription(owner, true, false));
-    expect(result.current).toMatchObject({ required: true, allowed: false, ready: false });
+    // Checking from the first render, before the check itself has started.
+    expect(result.current).toMatchObject({ required: true, allowed: false, ready: false, checking: true });
+  });
+
+  it("stops checking when the check fails, and says why", async () => {
+    appApiFetch.mockImplementation(() => answer(503, { error: "Couldn’t verify your subscription. Check your connection." }));
+    const { result } = renderHook(() => useProSubscription(owner, true, false));
+    await waitFor(() => expect(result.current.checking).toBe(false));
+    expect(result.current).toMatchObject({ allowed: false, ready: false, message: "Couldn’t verify your subscription. Check your connection." });
   });
 
   it.each([

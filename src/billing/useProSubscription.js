@@ -57,6 +57,10 @@ export function useProSubscription(owner, canVerify, demo) {
   }, [until, controller, state.activeUntil, state]);
   // allowed can rest on the device's last verified entitlement before the
   // server answers. ready says whether it has: with billing required,
-  // !allowed && !ready means not known yet, and !allowed && ready means locked.
-  return { ...state, ready: state.ready, required, allowed: !required || state.active, native: Boolean(store), controller };
+  // !allowed && ready means locked. checking says an answer is on its way: a
+  // check is under way, or the first one hasn't finished. So !allowed &&
+  // !ready && checking means not known yet, and !allowed && !ready &&
+  // !checking means the check failed or couldn't run (message says why).
+  const checking = state.checking || !state.checked;
+  return { ...state, ready: state.ready, checking, required, allowed: !required || state.active, native: Boolean(store), controller };
 }

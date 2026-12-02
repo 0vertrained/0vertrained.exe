@@ -178,8 +178,9 @@ function AthleteClimb({ owner, courses = empty, results = empty, checks = empty,
   const pro = usePro();
   // Until the server answers, a locked account and one still being checked
   // look alike. Say it is checking instead of offering Pro to a subscriber.
-  // A failed check shows the offer, which can retry it.
-  const checkingPro = pro.required && !pro.allowed && !pro.ready && !pro.message;
+  // A failed check, or one that couldn't run offline, shows the offer, which
+  // can retry it.
+  const checkingPro = pro.required && !pro.allowed && !pro.ready && pro.checking;
   const [selected, setSelected] = useState(validCourse(initialCourse) ? initialCourse : SAMPLE_COURSE);
   // An athlete's own choice here wins. Otherwise distances follow the rest of
   // the app: miles, or kilometres for an athlete who weighs in kilograms.
