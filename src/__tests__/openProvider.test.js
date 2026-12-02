@@ -10,7 +10,7 @@ vi.mock("../supabaseClient", () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: auth.session } }) } },
 }));
 
-import { connectsInApp, openProvider } from "../integrations/openProvider.js";
+import { START_FAILED, connectsInApp, openProvider } from "../integrations/openProvider.js";
 
 const authorizeUrl = "https://api.prod.whoop.com/oauth/oauth2/auth?state=native01";
 const webUrl = "https://api.prod.whoop.com/oauth/oauth2/auth?state=web00001";
@@ -95,6 +95,25 @@ describe("in the iPhone app", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["the server can't start it", () => { fetch.mockResolvedValueOnce(Response.json({ error: "Could not start" }, { status: 502 })); }],
+    ["the start request fails", () => { fetch.mockRejectedValueOnce(new TypeError("offline")); }],
+    ["the start answers without an address", () => { fetch.mockResolvedValueOnce(Response.json({})); }],
+    ["nobody is signed in", () => { auth.session = null; }],
+  ])("says the connection didn't start when %s", async (_case, arrange) => {
+    arrange();
+    await expect(openProvider(webUrl, "whoop")).rejects.toMatchObject({ code: START_FAILED });
+    expect(START_FAILED).toBe("start_failed");
+    expect(authorizeProvider).not.toHaveBeenCalled();
+  });
+
+  it("doesn't call a closed sign-in a failed start", async () => {
+    authorizeProvider.mockRejectedValueOnce(new Error("Provider authorization closed."));
+    const error = await openProvider(webUrl, "whoop").catch(failure => failure);
+    expect(error.message).toBe("Provider authorization closed.");
+    expect(error.code).toBeUndefined();
+  });
+
   it("uses Oura's own return marker", async () => {
     fetch.mockImplementation(async path => path.startsWith("/api/oura/auth")
       ? Response.json({ url: "https://cloud.ouraring.com/oauth/authorize?state=native-oura-state" })
@@ -127,5 +146,14 @@ describe("connectsInApp", () => {
   it("is false in a browser without the native plugin", () => {
     vi.stubGlobal("Capacitor", undefined);
     expect(connectsInApp("whoop")).toBe(false);
+  });
+
+  it("is false in the demo, which never connects", () => {
+    vi.stubEnv("VITE_DEMO_MODE", "true");
+    try {
+      expect(connectsInApp("whoop")).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

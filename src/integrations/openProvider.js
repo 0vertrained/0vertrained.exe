@@ -1,4 +1,5 @@
 import { appApiFetch } from "../appApi";
+import { isDemoMode } from "../demoData";
 import { nativePlugin } from "../native";
 import { currentCloudSession } from "./cloudProvider";
 
@@ -19,6 +20,14 @@ const RESULT_CODE = /^[a-zA-Z0-9_]{1,48}$/;
 
 const connected = provider => (provider === "oura" ? ["oura_connected", "true"] : [provider, "connected"]);
 
+// openProvider rejects with this code when the connection never started (no
+// session, or no authorize address from the server), so a caller can say so
+// rather than that the sign-in was closed.
+export const START_FAILED = "start_failed";
+function startFailure(message, cause) {
+  return Object.assign(new Error(message, cause ? { cause } : undefined), { code: START_FAILED });
+}
+
 function appRequest(path, session, options = {}) {
   return appApiFetch(path, {
     ...options,
@@ -29,9 +38,14 @@ function appRequest(path, session, options = {}) {
 // The authorize address of a connection the app will confirm. The address
 // the caller passes comes from a web start, which only a browser can finish.
 async function startNative(provider, session) {
-  const response = await appRequest(ROUTES[provider].start + "?client=native", session);
+  let response;
+  try {
+    response = await appRequest(ROUTES[provider].start + "?client=native", session);
+  } catch (error) {
+    throw startFailure("Could not start the connection.", error);
+  }
   const body = response.ok ? await response.json().catch(() => null) : null;
-  if (typeof body?.url !== "string") throw new Error("Could not start the connection.");
+  if (typeof body?.url !== "string") throw startFailure("Could not start the connection.");
   return body.url;
 }
 
@@ -53,9 +67,10 @@ async function confirmNative(provider, returned) {
 }
 
 // True when the app starts and confirms this provider's connection itself, so
-// a caller needn't fetch a web authorize address first.
+// a caller needn't fetch a web authorize address first. Never in the demo,
+// whose web start answers that nothing can connect.
 export function connectsInApp(provider) {
-  return typeof nativePlugin("OTDevice")?.authorizeProvider === "function" && Object.hasOwn(ROUTES, provider);
+  return !isDemoMode() && typeof nativePlugin("OTDevice")?.authorizeProvider === "function" && Object.hasOwn(ROUTES, provider);
 }
 
 export async function openProvider(url, provider) {
@@ -64,8 +79,8 @@ export async function openProvider(url, provider) {
     window.location.href = url;
     return;
   }
-  const session = await currentCloudSession();
-  if (!session) throw new Error("Sign in to connect a provider.");
+  const session = await currentCloudSession().catch(error => { throw startFailure("Sign in to connect a provider.", error); });
+  if (!session) throw startFailure("Sign in to connect a provider.");
   const { search } = await device.authorizeProvider({ url: await startNative(provider, session), provider });
   let params = new URLSearchParams(search);
   if (params.get("status") === "confirm") {
