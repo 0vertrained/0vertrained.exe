@@ -1158,16 +1158,16 @@ function AppInner({ onThemeChange }) {
     if (demoMode) return;
     const owner = user?.id;
     const session = localBackupSession.current;
-    const current = () => Boolean(owner) && session === localBackupSession.current && accountReadyRef.current;
+    const sameAccount = () => Boolean(owner) && session === localBackupSession.current;
     // A choice still waiting when another account signs in is never sent.
-    const save = themeSaves.current.then(() => current() ? patchSettings({ theme: newThemeId }) : { error: "Account changed" });
+    const save = themeSaves.current.then(() => sameAccount() ? patchSettings({ theme: newThemeId }) : { error: "Account changed" });
     themeSaves.current = save.catch(() => {});
     const res = await save.catch(error => ({ error }));
     // Another account owns the theme now.
-    if (!current()) return;
+    if (!sameAccount()) return;
     if (!res?.error) confirmedTheme.current = newThemeId;
     // A later choice owns what shows.
-    if (choice !== latestThemeChoice.current) return;
+    if (choice !== latestThemeChoice.current || !accountReadyRef.current) return;
     if (res?.error) {
       const stored = confirmedTheme.current || SYSTEM_THEME;
       setSettings(prev => ({ ...prev, theme: stored }));
