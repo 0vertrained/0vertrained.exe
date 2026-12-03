@@ -42,8 +42,10 @@
 // server or never will by the time the reopened app's requests are answered.
 //
 // What ran when this was written: the default budget below (versioned 120,
-// windows 80 and fallback 50 runs of 160 steps, about 15 s) and the named
-// seeds.
+// windows 80 and fallback 50 runs of 160 steps, about 15 s), the named seeds,
+// and seeds 1 to 3000 of 500 steps in each kind of run, all passing (run in
+// parts with the knobs below: 250 seeds at a time, windows 60, so each part
+// stays under the test timeout).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultDay } from "../constants";
 import { hydrateEntryDays } from "../entryBackup";
