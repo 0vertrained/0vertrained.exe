@@ -1,4 +1,4 @@
-import { APIException, Environment, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
+import { APIError, APIException, Environment, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
 import { appleStore, belongsTo, bestEntitlement, billingMode, environmentsFor, result, storeDatabase, verifyAthlete } from "./_store-subscription.js";
 import { reconcile } from "./_store-reconcile.js";
 
@@ -7,14 +7,25 @@ const chain = row => row.environment + ":" + row.original_transaction_id;
 
 // Whether a failed lookup is Apple's answer that the purchase is gone for
 // good: currentAppleStatus found no such chain or a chain for another product,
-// Apple refused the query (a 4xx other than 401, 403 or 429), or the signed
-// data failed verification for a reason a retry won't change. Anything else (a
-// network failure, a 429 or 5xx, a retryable verification failure, a database
-// error) may pass, and a 401 or 403 means Apple refused our own App Store key,
-// so none of those says anything about the subscription.
+// Apple answered with an error code that says the transaction or its account
+// doesn't exist (GONE_CODES), or the signed data failed verification for a
+// reason a retry won't change. Every other API error is not about the
+// purchase: Apple says to retry its *_RETRYABLE 404s, APP_NOT_FOUND and
+// INVALID_APP_IDENTIFIER describe our own app setup, a 401 or 403 means Apple
+// refused our App Store key, and a 4xx without an error code (an error page
+// from Apple's edge) says nothing at all. Those, like a network failure, a 429
+// or 5xx, a retryable verification failure or a database error, leave the row
+// as it was. ACCOUNT_NOT_FOUND counts as gone: it is Apple's documented answer
+// for this lookup when it can't find the purchaser's App Store account (a
+// deleted Sandbox tester, say), Apple sends a separate retryable code when a
+// retry could help, and nothing in our setup causes it. Kept as transient, it
+// would fail every request for that athlete for good. A row recorded as
+// lapsed is asked about again 15 minutes later, so a wrong lapse corrects itself.
 const GONE = new Set(["Transaction not found in subscription group", "Purchase ownership mismatch"]);
+const GONE_CODES = new Set([APIError.TRANSACTION_ID_NOT_FOUND, APIError.ORIGINAL_TRANSACTION_ID_NOT_FOUND,
+  APIError.INVALID_TRANSACTION_ID, APIError.INVALID_ORIGINAL_TRANSACTION_ID, APIError.ACCOUNT_NOT_FOUND]);
 function goneForGood(error) {
-  if (error instanceof APIException) return error.httpStatusCode >= 400 && error.httpStatusCode < 500 && ![401, 403, 429].includes(error.httpStatusCode);
+  if (error instanceof APIException) return GONE_CODES.has(error.apiError);
   if (error instanceof VerificationException) return error.status !== VerificationStatus.RETRYABLE_VERIFICATION_FAILURE;
   return GONE.has(error?.message);
 }

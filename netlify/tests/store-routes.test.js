@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { APIException, Environment, Type, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
+import { generateKeyPairSync } from "node:crypto";
+import { APIError, APIException, AppStoreServerAPIClient, Environment, Type, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
 import { PRO_MONTHLY } from "../../src/billing/products";
 import subscriptionRoute from "../functions/pro-subscription";
 import notificationRoute from "../functions/pro-store-notifications";
@@ -158,6 +159,16 @@ describe("App Review and TestFlight purchases on the live backend", () => {
     ["Apple's 429", () => new APIException(429)],
     ["Apple refusing our App Store key (401)", () => new APIException(401)],
     ["Apple refusing our App Store key (403)", () => new APIException(403)],
+    // Apple says to retry these 404s.
+    ["Apple's retryable account-not-found 404", () => new APIException(404, APIError.ACCOUNT_NOT_FOUND_RETRYABLE)],
+    ["Apple's retryable app-not-found 404", () => new APIException(404, APIError.APP_NOT_FOUND_RETRYABLE)],
+    ["Apple's retryable transaction-not-found 404", () => new APIException(404, APIError.ORIGINAL_TRANSACTION_ID_NOT_FOUND_RETRYABLE)],
+    // Our own app setup, not the purchase.
+    ["Apple not finding our app (404)", () => new APIException(404, APIError.APP_NOT_FOUND)],
+    ["Apple refusing our bundle identifier (400)", () => new APIException(400, APIError.INVALID_APP_IDENTIFIER)],
+    // No error code says what went wrong, for example an error page from Apple's edge.
+    ["a 404 without an error code", () => new APIException(404)],
+    ["a 400 without an error code", () => new APIException(400)],
     ["a retryable verification failure", () => new VerificationException(VerificationStatus.RETRYABLE_VERIFICATION_FAILURE)],
     ["a network failure", () => new TypeError("fetch failed")],
     ["a database error", () => Error("Could not store subscription")],
@@ -165,6 +176,18 @@ describe("App Review and TestFlight purchases on the live backend", () => {
     db.rows.mockResolvedValue([activeSandbox()]);
     currentAppleStatus.mockRejectedValue(failure());
     expect((await subscription(request("pro-subscription"))).status).toBe(503);
+    expect(lapses()).toEqual([]);
+  });
+
+  it("keeps it through a retryable 404 as Apple's own API client reports one", async () => {
+    const { currentAppleStatus: askApple } = await vi.importActual("../functions/_store-subscription.js");
+    const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" });
+    sandbox.api = new AppStoreServerAPIClient(key, "KEY1234567", "issuer", tx.bundleId, Environment.SANDBOX);
+    sandbox.api.makeFetchRequest = vi.fn(async () => Response.json({ errorCode: 4040002, errorMessage: "Account not found. Please try again." }, { status: 404 }));
+    currentAppleStatus.mockImplementation(askApple);
+    db.rows.mockResolvedValue([activeSandbox()]);
+    expect((await subscription(request("pro-subscription"))).status).toBe(503);
+    expect(sandbox.api.makeFetchRequest).toHaveBeenCalledOnce();
     expect(lapses()).toEqual([]);
   });
 
@@ -183,9 +206,13 @@ describe("App Review and TestFlight purchases on the live backend", () => {
   });
 
   it.each([
+    ["Apple answering without this chain", () => Error("Transaction not found in subscription group")],
     ["Purchase ownership mismatch", () => Error("Purchase ownership mismatch")],
-    ["Apple's 404", () => new APIException(404, 4040010)],
-    ["Apple's 400", () => new APIException(400)],
+    ["Apple's transaction-not-found 404", () => new APIException(404, APIError.TRANSACTION_ID_NOT_FOUND)],
+    ["Apple's original-transaction-not-found 404", () => new APIException(404, APIError.ORIGINAL_TRANSACTION_ID_NOT_FOUND)],
+    ["Apple's account-not-found 404", () => new APIException(404, APIError.ACCOUNT_NOT_FOUND)],
+    ["Apple's invalid-transaction 400", () => new APIException(400, APIError.INVALID_TRANSACTION_ID)],
+    ["Apple's invalid-original-transaction 400", () => new APIException(400, APIError.INVALID_ORIGINAL_TRANSACTION_ID)],
     ["a failed verification", () => new VerificationException(VerificationStatus.VERIFICATION_FAILURE)],
   ])("records a Sandbox row as lapsed after %s", async (_name, failure) => {
     db.rows.mockResolvedValue([activeSandbox()]);
