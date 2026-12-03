@@ -257,6 +257,38 @@ describe("sends whose answers never came", () => {
     expect(serverCopy("alice", D)).toMatchObject({ payload: base, version: "v1" });
     expect(serverCopy("alice", D).attempts).toBeUndefined();
   });
+
+  it("keeps the sends over the version the answer reports, which may still be saved", () => {
+    rememberServerDays("alice", { [D]: base }, { [D]: undefined });
+    noteSaveAttempt("alice", D, { expected: "v1", local: first, saving: first }, () => "s1");
+    noteSaveAttempt("alice", D, { expected: "v2", local: first, saving: first }, () => "s2");
+    noteSaveAttempt("alice", D, { expected: "v2", local: second, saving: second }, () => "s3");
+    noteSaveAttempt("alice", D, { expected: null, local: second, saving: second }, () => "s4");
+    // At v2, s1 can never be saved; s2 and s3 can, until the version moves.
+    expect(settleSaveAttempts("alice", D, [], base, "v2")).toBeNull();
+    expect(waitingSends(serverCopy("alice", D))).toEqual(["s2", "s3"]);
+    expect(serverCopy("alice", D)).toMatchObject({ payload: base, version: undefined });
+    // With no row yet, a send that creates it still can be saved.
+    noteSaveAttempt("alice", D, { expected: null, local: second, saving: second }, () => "s4");
+    expect(settleSaveAttempts("alice", D, [], null, null)).toBeNull();
+    expect(waitingSends(serverCopy("alice", D))).toEqual(["s4"]);
+    // A receipt settles a send whatever its version.
+    noteSaveAttempt("alice", D, { expected: "v3", local: first, saving: first }, () => "s5");
+    expect(settleSaveAttempts("alice", D, ["s4"], second, "v3")).toEqual({ local: second, saving: second, exact: true });
+    expect(waitingSends(serverCopy("alice", D))).toEqual(["s5"]);
+    // A saved copy keeps the ones handed to it.
+    const kept = serverCopy("alice", D).attempts;
+    expect(rememberSavedDay("alice", D, second, undefined, second, kept).attempts).toEqual(kept);
+    expect(rememberSavedDay("alice", D, second, "v4", second).attempts).toBeUndefined();
+  });
+
+  it("keeps the newest 64 of the sends that may still be saved", () => {
+    rememberServerDays("alice", { [D]: base }, { [D]: "v1" });
+    let made = 0;
+    for (let i = 0; i < 70; i++) noteSaveAttempt("alice", D, { expected: "v1", local: first, saving: day({ notes: String(i) }) }, () => "s" + ++made);
+    settleSaveAttempts("alice", D, [], base, "v1");
+    expect(waitingSends(serverCopy("alice", D))).toEqual(Array.from({ length: MAX_WAITING_SENDS }, (_, i) => "s" + (i + 7)));
+  });
   it("carries a day built on a send onto the copy that took it in, until the queue settles it", () => {
     const merged = day({ nutrition: { water: "8", meals: [breakfast], calories: "400" } });
     const copy = rememberSavedDay("alice", D, merged, "v3", first);

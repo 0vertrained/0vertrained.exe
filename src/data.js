@@ -211,9 +211,11 @@ const sendId = () => `${Date.now().toString(36)}-${(++sends).toString(36)}-${Mat
 // (pendingSavesStore) until an answer about the day comes; retries of it keep
 // its id. Each request names the sends still waiting, and the answer says
 // which of them were saved (a read of the receipts does the same). A saved one
-// is what this device's day is now built on; the others never will be saved.
-// So a change is never merged in a second time: water would count twice and a
-// food taken off after the send would come back.
+// is what this device's day is now built on. Of the others, one sent over an
+// earlier version than the answer's never will be saved; one sent over that
+// version may still be on its way to the server, so it keeps waiting and the
+// next send names it. So a change is never merged in a second time: water
+// would count twice and a food taken off after the send would come back.
 //
 // The save queue is the only caller. It calls settleServerDay once it has
 // carried the day's waiting edit onto the saved copy.
@@ -253,10 +255,14 @@ export async function saveEntry(entryDate, payload, expectedOwner) {
   // merge with.
   const meet = (server, version, savedIds) => {
     expected = version;
-    const sent = settleSaveAttempts(userId, entryDate, savedIds, server);
+    const sent = settleSaveAttempts(userId, entryDate, savedIds, server, version);
     // That send was saved: this day is built on it. The server's day is
-    // still that send's, or another device saved over it since.
-    if (sent) rememberSavedDay(userId, entryDate, sent.saving, sent.exact ? version : undefined, sent.local);
+    // still that send's, or another device saved over it since. Sends that
+    // may still be saved stay with the copy.
+    if (sent) {
+      const waiting = serverCopy(userId, entryDate)?.attempts;
+      rememberSavedDay(userId, entryDate, sent.saving, sent.exact ? version : undefined, sent.local, waiting);
+    }
     copy = serverCopy(userId, entryDate);
     keep();
     local = onServerCopy(copy, payload);
@@ -264,6 +270,9 @@ export async function saveEntry(entryDate, payload, expectedOwner) {
     return copy && server ? mergeEntryDay(copy.payload, local, server) : local;
   };
   let saving = local;
+  // The server already has the day to save, and no earlier send of it can
+  // still be saved over it (else this one goes out, so that one can't be).
+  const alreadySaved = day => Boolean(day) && sameValue(saving, day) && !waitingSends(serverCopy(userId, entryDate)).length;
   const waiting = waitingSends(copy);
   if (expected === undefined || waiting.length >= MAX_WAITING_SENDS) {
     // Only the content this day was built on is known, or nothing, or too
@@ -282,7 +291,7 @@ export async function saveEntry(entryDate, payload, expectedOwner) {
     if (error) { console.error("Save failed:", error); return { error: error.message }; }
     const { data } = row;
     saving = meet(data?.payload ?? null, data?.updated_at ?? null, (receipted.data || []).map(receipt => receipt.save_id));
-    if (data?.payload && sameValue(saving, data.payload)) return done(data.payload, data.updated_at);
+    if (alreadySaved(data?.payload)) return done(data.payload, data.updated_at);
   } else if (!copy.attempts && sameValue(local, copy.payload)) {
     // The copy already holds this day: nothing to write. (After a send whose
     // answer never came, the server may hold that send instead.)
@@ -308,7 +317,7 @@ export async function saveEntry(entryDate, payload, expectedOwner) {
     // this one did (or this very send, when it was a retry). Keep both and try
     // against its version.
     saving = meet(data.payload ?? null, data.updated_at ?? null, data.saved_ids);
-    if (data.payload && sameValue(saving, data.payload)) return done(data.payload, data.updated_at);
+    if (alreadySaved(data.payload)) return done(data.payload, data.updated_at);
   }
   return { error: "This day changed on another device. Trying again." };
 }

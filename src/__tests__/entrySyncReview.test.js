@@ -4,7 +4,7 @@
 // ovt_save_entry. Each case once lost or duplicated another device's work.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, receiptReads: [], rpcCalls: [], upserts: [], offline: false }));
+const db = vi.hoisted(() => ({ rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, holdSends: 0, held: [], beforeRpc: null, afterRpc: null, receiptReads: [], rpcCalls: [], upserts: [], offline: false }));
 
 // The server as migration_v42 answers: ovt_save_entry and its save receipts.
 vi.mock("../supabaseClient", () => {
@@ -48,6 +48,21 @@ vi.mock("../supabaseClient", () => {
     };
     return q;
   }
+  // ovt_save_entry as migration_v42 runs it.
+  function serve(args) {
+    const date = args.p_entry_date;
+    const row = db.rows.get(date);
+    const retry = args.p_save != null && receipted(date, args.p_save);
+    const current = !retry && (args.p_expected_updated_at === null ? !row : row?.updated_at === args.p_expected_updated_at);
+    if (!current) {
+      const asked = [...(args.p_pending || []).slice(0, 64), ...(args.p_save == null ? [] : [args.p_save])];
+      return { data: { saved: false, conflict: true, payload: row?.payload ?? null, updated_at: row?.updated_at ?? null, saved_ids: [...new Set(asked.filter(id => receipted(date, id)))] }, error: null };
+    }
+    const updated_at = "v" + ++db.seq;
+    db.rows.set(date, { payload: args.p_payload, updated_at });
+    if (args.p_save != null) db.receipts.add(date + "/" + args.p_save);
+    return { data: { saved: true, updated_at }, error: null };
+  }
   return {
     supabase: {
       from: table => query(table),
@@ -56,23 +71,22 @@ vi.mock("../supabaseClient", () => {
         if (db.offline) return unreachable();
         // The send never reaches the server.
         if (db.failSends > 0) { db.failSends -= 1; return unreachable(); }
+        if (db.beforeRpc) { const hook = db.beforeRpc; db.beforeRpc = null; hook(); }
         db.rpcCalls.push(args);
         if (db.rpcMissing) return { data: null, error: { code: "PGRST202", message: "Could not find the function" } };
-        const date = args.p_entry_date;
-        const row = db.rows.get(date);
-        const retry = args.p_save != null && receipted(date, args.p_save);
-        const current = !retry && (args.p_expected_updated_at === null ? !row : row?.updated_at === args.p_expected_updated_at);
-        if (!current && db.loseConflicts > 0) { db.loseConflicts -= 1; return unreachable(); }
-        if (!current) {
-          const asked = [...(args.p_pending || []).slice(0, 64), ...(args.p_save == null ? [] : [args.p_save])];
-          return { data: { saved: false, conflict: true, payload: row?.payload ?? null, updated_at: row?.updated_at ?? null, saved_ids: [...new Set(asked.filter(id => receipted(date, id)))] }, error: null };
+        // The send reaches the server and waits there (behind the row's lock,
+        // say) until the test lets it run; the device never hears back.
+        if (db.holdSends > 0) {
+          db.holdSends -= 1;
+          db.held.push(() => serve(args));
+          return unreachable();
         }
-        const updated_at = "v" + ++db.seq;
-        db.rows.set(date, { payload: args.p_payload, updated_at });
-        if (args.p_save != null) db.receipts.add(date + "/" + args.p_save);
+        const answer = serve(args);
+        if (db.afterRpc) { const hook = db.afterRpc; db.afterRpc = null; hook(); }
+        if (answer.data.conflict && db.loseConflicts > 0) { db.loseConflicts -= 1; return unreachable(); }
         // Saved, but the answer never reaches the device.
-        if (db.loseAnswers > 0) { db.loseAnswers -= 1; return unreachable(); }
-        return { data: { saved: true, updated_at }, error: null };
+        if (answer.data.saved && db.loseAnswers > 0) { db.loseAnswers -= 1; return unreachable(); }
+        return answer;
       },
     },
   };
@@ -84,7 +98,7 @@ import { hydrateEntryDays } from "../entryBackup";
 import { createEntrySaveQueue } from "../entrySaveQueue";
 import {
   adoptServerRows, forgetOtherAccounts, forgetServerDays, mergeEntryDay, omitDays, rememberEmptyDay, rememberLaunchRead,
-  rememberServerDays, serverClock, serverCopy,
+  rememberServerDays, serverClock, serverCopy, waitingSends,
 } from "../entrySync";
 import { addFoodToDay, foodsTotal, makeFoodItem, removeFoodFromDay } from "../foodLog";
 import { readPendingBases, readPendingSaves } from "../pendingSavesStore";
@@ -99,6 +113,8 @@ const withNotes = (day, notes) => ({ ...day, workout: { ...day.workout, notes } 
 const ids = day => day.nutrition.meals.map(item => item.id);
 const consistent = day => expect(Number(day.nutrition.calories || 0)).toBe(foodsTotal(day.nutrition.meals).calories);
 const serverDay = () => db.rows.get(D)?.payload;
+// The sends held at the server go through, in the order they came.
+const commitHeld = () => { while (db.held.length) db.held.shift()(); };
 const settle = async (queue, ms = 800) => {
   for (let i = 0; i < 6; i++) {
     await vi.advanceTimersByTimeAsync(ms);
@@ -154,7 +170,7 @@ function device() {
 const relaunch = () => forgetOtherAccounts(null);
 
 beforeEach(() => {
-  Object.assign(db, { rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, receiptReads: [], rpcCalls: [], upserts: [], offline: false });
+  Object.assign(db, { rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, holdSends: 0, held: [], beforeRpc: null, afterRpc: null, receiptReads: [], rpcCalls: [], upserts: [], offline: false });
   localStorage.clear();
   setCachedUserId(OWNER);
   forgetOtherAccounts(null);
@@ -428,6 +444,88 @@ describe("cases the two-device simulation found", () => {
   });
 });
 
+// A send can reach the server and wait there (behind the row's lock) while a
+// later answer about the day comes back. That answer can't say it was never
+// saved: it was sent over the version the answer reports, so it still can be.
+// Each of these once merged the change in a second time.
+describe("a send still on its way when the next answer comes", () => {
+  const eggs = food("eggs", 200);
+  const withTyped = (day, kcal) => ({ ...day, nutrition: { ...day.nutrition, calories: String(Number(day.nutrition.calories || 0) + kcal) } });
+
+  it("counts a glass and typed calories once when the send is saved after the retry read the day", async () => {
+    const base = withWater(defaultDay(), 16);
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    // A cached day: only its content is known, so each save reads the day first.
+    rememberServerDays(OWNER, { [D]: base });
+    const local = withTyped(withWater(base, 8), 500);
+    db.holdSends = 1;
+    expect(await saveEntry(D, local, OWNER)).toEqual({ error: "Failed to fetch" });
+    const [first] = serverCopy(OWNER, D).attempts;
+    // The retry reads the day, then the held send is saved, then the retry sends.
+    db.beforeRpc = commitHeld;
+    expect((await saveEntry(D, local, OWNER)).ok).toBe(true);
+    expect(db.receiptReads.at(-1)).toEqual([first.id]);
+    expect(serverDay().nutrition).toMatchObject({ water: "24", calories: "500" });
+    expect(serverCopy(OWNER, D)).toMatchObject({ payload: serverDay(), version: db.rows.get(D).updated_at });
+    expect(serverCopy(OWNER, D).attempts).toBeUndefined();
+  });
+
+  it("counts a glass once when its send over a conflict's version is saved after the next conflict", async () => {
+    const base = defaultDay();
+    db.rows.set(D, { payload: withFood(base, eggs), updated_at: "v2" });
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    const local = withWater(base, 8);
+    // The first send meets the web's eggs; the second, over their version,
+    // reaches the server and waits there.
+    db.afterRpc = () => { db.holdSends = 1; };
+    expect((await saveEntry(D, local, OWNER)).error).toBeTruthy();
+    expect(db.held).toHaveLength(1);
+    expect(serverCopy(OWNER, D).attempts).toMatchObject([{ expected: "v2" }]);
+    // The retry's first send, over the copy's version, meets the eggs again;
+    // the held send is saved just after that answer.
+    db.afterRpc = commitHeld;
+    expect((await saveEntry(D, local, OWNER)).ok).toBe(true);
+    expect(serverDay().nutrition.water).toBe("8");
+    expect(ids(serverDay())).toEqual(["eggs"]);
+    consistent(serverDay());
+  });
+
+  it("still sends a day taken back to the server's while an earlier send of it may be saved", async () => {
+    const base = withWater(defaultDay(), 16);
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    rememberServerDays(OWNER, { [D]: base });
+    db.holdSends = 1;
+    expect((await saveEntry(D, withWater(base, 8), OWNER)).error).toBeTruthy();
+    // The glass is taken back off: the server's day is this day again.
+    expect(await saveEntry(D, base, OWNER)).toEqual({ ok: true });
+    // The held send comes after, over a version that is no longer current.
+    commitHeld();
+    expect(serverDay().nutrition.water).toBe("16");
+  });
+
+  it("names at most 64 earlier sends, the newest, when none of them can be ruled out", async () => {
+    const base = defaultDay();
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    // 65 sends over v1 that never reach the server: the 65th goes after a
+    // read that found the day still at v1 and none of the 64 saved.
+    db.failSends = 1000;
+    let day = base;
+    for (let i = 1; i <= 65; i++) {
+      day = withNotes(day, "set " + i);
+      expect((await saveEntry(D, day, OWNER)).error).toBeTruthy();
+    }
+    const sent = waitingSends(serverCopy(OWNER, D));
+    expect(sent).toHaveLength(65);
+    db.failSends = 0;
+    day = withNotes(day, "set 66");
+    expect(await saveEntry(D, day, OWNER)).toEqual({ ok: true });
+    expect(db.receiptReads.at(-1)).toEqual(sent);
+    expect(db.rpcCalls.at(-1).p_pending).toEqual(sent.slice(-64));
+    expect(serverDay().workout.notes).toBe("set 66");
+  });
+});
+
 // The final review's cases: a send whose answer was lost must be recognised
 // however long it takes to hear back, whichever window of the browser sends
 // the day next, and however many saves other devices make meanwhile.
@@ -603,6 +701,32 @@ describe("a lost send through failed retries, other windows and other devices", 
       expect(ids(serverDay())).toEqual(["eggs"]);
       expect(readPendingSaves(OWNER)).toEqual({});
       expect(second.queue.pending()).toEqual({});
+    });
+
+    it("counts a glass once when the closed window's send is saved after this window read the day", async () => {
+      db.rows.set(D, { payload: waterDay("16"), updated_at: "v1" });
+      // The first window shows the day from its cache (no version) and logs
+      // a glass. Its send reaches the server and waits there; the window
+      // closes, letting go of the lock.
+      const first = await openWindow();
+      first.queue.open(OWNER);
+      first.sync.rememberServerDays(OWNER, { [D]: waterDay("16") });
+      first.queue.start(OWNER);
+      db.holdSends = 1;
+      first.queue.stage(OWNER, { [D]: waterDay("24") });
+      await vi.advanceTimersByTimeAsync(800);
+      await first.queue.whenIdle();
+      expect(db.held).toHaveLength(1);
+      first.queue.suspend();
+      // The second window takes the glass up from the journal and reads the
+      // day; the held send is saved before the second window's send.
+      db.beforeRpc = commitHeld;
+      const second = await openWindow();
+      expect(second.queue.open(OWNER)[D].nutrition.water).toBe("24");
+      second.queue.start(OWNER);
+      await both([second]);
+      expect(serverDay().nutrition.water).toBe("24");
+      expect(readPendingSaves(OWNER)).toEqual({});
     });
 
     it("keeps another window's waiting edit of a day this window edits too, though each was built on another copy", async () => {

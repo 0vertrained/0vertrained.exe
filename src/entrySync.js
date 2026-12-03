@@ -140,9 +140,12 @@ export function mergeEntryDay(base, local, server) {
 // has carried its waiting edit onto the copy. That edit was built on `sent`.
 // attempts: sends whose answers never came ({ id, expected, saving, local? }:
 // the send's id, the version it was sent over, the day sent and the waiting
-// edit it was sent for, kept only when it isn't the day sent). The server keeps a receipt for each id it saved; the next
-// answer about the day says which of these were saved, and every other one
-// never will be (it reached the server before that answer, or never will).
+// edit it was sent for, kept only when it isn't the day sent). The server
+// keeps a receipt for each id it saved; the next answer about the day says
+// which of these were saved. A day's version only moves forward, so one sent
+// over an earlier version than that answer's never will be. One sent over
+// that same version still can be: its request may reach the server after the
+// answer left it.
 const accounts = new Map();
 let clock = 0;
 
@@ -244,11 +247,14 @@ export function rememberLaunchRead(owner, { cached, recent, versions, edits }) {
 /**
  * The server saved `payload` (version: its updated_at, or undefined when the
  * content is all that's known) for this device's day `sent`.
+ * @param {object[]} [attempts] sends of the day that may still be saved
+ *   (settleSaveAttempts keeps them); none when the answer is to a save
  * @returns {object} the new copy
  */
-export function rememberSavedDay(owner, date, payload, version, sent) {
+export function rememberSavedDay(owner, date, payload, version, sent, attempts) {
   const copy = { payload: payload ?? null, version, at: ++clock };
   if (sent !== undefined) copy.sent = sent;
+  if (attempts?.length) copy.attempts = attempts;
   if (owner) account(owner).days.set(date, copy);
   return copy;
 }
@@ -275,7 +281,10 @@ export function onServerCopy(copy, local) {
 
 // The most sends of a day that may wait for an answer. ovt_save_entry looks
 // up at most 64 of them; with this many waiting, the next save reads which
-// were saved before it sends anything new, so none is ever forgotten.
+// were saved before it sends anything new, so none is forgotten unread. The
+// ones that read can't rule out were all sent over the version it found, so
+// at most one of them can be saved: the newest 64 are kept, the oldest having
+// had the longest to arrive.
 export const MAX_WAITING_SENDS = 64;
 
 /**
@@ -305,24 +314,31 @@ export function waitingSends(copy) {
 }
 
 /**
- * An answer about the day came after every waiting send: of those, the ones
- * in `savedIds` were saved and the rest never will be. Forgets them all.
+ * An answer about the day came after every waiting send: the server's day is
+ * `serverPayload` at `version`, and of those sends it saved the ones in
+ * `savedIds`. Each of the rest sent over an earlier version never will be
+ * saved, and is forgotten. One sent over `version` may still reach the server
+ * and be saved there: it stays with the copy (the newest MAX_WAITING_SENDS of
+ * them), so the next send names it.
  * At most one can have been saved (each was sent over a version no longer
  * current once an earlier one saved); should more be listed, the latest wins.
  * @param {string[]} savedIds the ids the server holds receipts for
  * @param {object|null} serverPayload the server's day now
+ * @param {string|null} [version] its updated_at (null: no row); undefined
+ *   when no save can be saved any more (a whole-day replace)
  * @returns {{ local, saving, exact }|null} the saved send; exact: the
  *   server's day is still the day that send saved
  */
-export function settleSaveAttempts(owner, date, savedIds, serverPayload) {
+export function settleSaveAttempts(owner, date, savedIds, serverPayload, version) {
   const known = accounts.get(owner)?.days;
   const copy = known?.get(date);
   if (!copy?.attempts) return null;
   const ids = Array.isArray(savedIds) ? savedIds : [];
   const saved = copy.attempts.filter(sent => ids.includes(sent.id)).pop();
+  const live = copy.attempts.filter(sent => !ids.includes(sent.id) && sent.expected === version).slice(-MAX_WAITING_SENDS);
   const { attempts: _attempts, ...rest } = copy;
   void _attempts;
-  known.set(date, rest);
+  known.set(date, live.length ? { ...rest, attempts: live } : rest);
   if (!saved) return null;
   const { saving, local = saving } = saved;
   return { local, saving, exact: Boolean(serverPayload) && sameValue(serverPayload, saving) };
