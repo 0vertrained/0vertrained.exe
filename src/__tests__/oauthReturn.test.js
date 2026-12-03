@@ -44,10 +44,12 @@ describe("reading the return", () => {
       .toBe("Whoop didn't connect: the connection couldn't be finished. You can try again below.");
   });
 
-  it("asks for Personal info when Oura wouldn't say which account the app connected", () => {
+  it("names both reasons Oura refuses to say which account the app connected", () => {
+    // Oura answers 403 on personal_info when Personal info was off and when the
+    // athlete's Oura Membership isn't active, so turning it on alone may not help.
     expect(readOAuthReturn(loc("/settings?oura_error=oura_personal_scope_missing")).notice).toMatchObject({
       provider: "oura", status: "error", tone: "error",
-      text: "Oura didn't connect: it didn't share Personal info, which 0VERTRAINED uses only to check which Oura account this is. Connect again below and leave Personal info on.",
+      text: "Oura didn't connect: it didn't share Personal info (which 0VERTRAINED uses only to check which Oura account this is), or your Oura Membership isn't active. Check your membership in the Oura app, then connect again below and leave Personal info on.",
     });
   });
 

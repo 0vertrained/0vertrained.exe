@@ -384,7 +384,7 @@ describe.each(["whoop", "oura", "strava"])("a %s account links to one 0VERTRAINE
     useBackend({ sessions, accounts: { unnamed: null } });
     const app = await connectInApp(provider, "athlete-token", "unnamed");
     expect(app.status).toBe(502);
-    // Oura refuses the read when Personal info was turned off, and says so.
+    // Oura refuses the read with 403 when Personal info was turned off, and says so.
     expect(await app.json()).toEqual({ error: provider === "oura" ? "oura_personal_scope_missing" : "connection_failed" });
     expect(backend.linked).toEqual([]);
     // The web callback links only in the browser that started the connection.
@@ -431,12 +431,24 @@ describe.each(["whoop", "oura", "strava"])("a %s account links to one 0VERTRAINE
 describe("Oura's Personal info in an app connection", () => {
   const sessions = { "athlete-token": "athlete-1" };
 
-  it.each([401, 403])("says Personal info is off when Oura refuses the read with %i, and links nothing", async status => {
-    useBackend({ sessions, identityStatuses: { "no-personal": [status] } });
+  // Oura answers 403 when the token lacks the personal scope and when the
+  // athlete's Oura Membership isn't active; the app's line names both.
+  it("says Personal info was off or the membership isn't active when Oura refuses the read with 403, and links nothing", async () => {
+    useBackend({ sessions, identityStatuses: { "no-personal": [403] } });
     const app = await connectInApp("oura", "athlete-token", "no-personal");
     expect(app.status).toBe(502);
     expect(await app.json()).toEqual({ error: "oura_personal_scope_missing" });
     expect(backend.identityReads).toEqual(["no-personal"]);
+    expect(backend.linked).toEqual([]);
+  });
+
+  // A 401 is a token Oura doesn't accept, whatever the athlete granted.
+  it("says the connection failed when Oura answers 401, and links nothing", async () => {
+    useBackend({ sessions, identityStatuses: { "bad-token": [401] } });
+    const app = await connectInApp("oura", "athlete-token", "bad-token");
+    expect(app.status).toBe(502);
+    expect(await app.json()).toEqual({ error: "connection_failed" });
+    expect(backend.identityReads).toEqual(["bad-token"]);
     expect(backend.linked).toEqual([]);
   });
 

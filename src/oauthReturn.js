@@ -48,7 +48,8 @@ function reasonFor(code) {
   if (code === "not_authenticated") return "you were signed out";
   if (code === "connection_failed") return "the connection couldn't be finished";
   // The iPhone app links only an Oura account it can name (oura-auth.js).
-  if (code === "oura_personal_scope_missing") return "it didn't share Personal info, which 0VERTRAINED uses only to check which Oura account this is";
+  // Oura's 403 on personal_info means either cause, so both are named.
+  if (code === "oura_personal_scope_missing") return "it didn't share Personal info (which 0VERTRAINED uses only to check which Oura account this is), or your Oura Membership isn't active";
   if (code === "access_denied") return "access wasn't granted";
   if (code === "network_error") return "the provider couldn't be reached";
   if (code === "server_error" || code === "temporarily_unavailable") return "the provider had a temporary problem";
@@ -61,7 +62,7 @@ function reasonFor(code) {
 
 // What to do next, when trying again needs more than tapping Connect.
 function nextStepFor(code) {
-  if (code === "oura_personal_scope_missing") return "Connect again below and leave Personal info on.";
+  if (code === "oura_personal_scope_missing") return "Check your membership in the Oura app, then connect again below and leave Personal info on.";
   return "You can try again below.";
 }
 

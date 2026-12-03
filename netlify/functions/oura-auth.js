@@ -733,10 +733,13 @@ async function handleConfirm(req) {
 
 // The Oura user a token belongs to: personal_info's id, under the `personal`
 // scope the app asks for. Resolves { id } when Oura names the user,
-// { id: null, denied: true } when Oura refuses the read (401 or 403: right
-// after a token exchange, the athlete turned Personal info off), and
-// { id: null } when Oura can't answer. A 429, a 5xx or a network failure is
-// tried once more first.
+// { id: null, denied: true } when Oura answers 403, and { id: null } when
+// Oura can't answer. Oura's API gives a 403 two meanings: the token lacks the
+// scope (the athlete turned Personal info off) or the athlete's Oura
+// Membership isn't active, which its spec calls the usual one for
+// personal_info. A 401 is a token Oura doesn't accept (malformed, expired or
+// revoked), so the connection failed, whatever was granted. A 429, a 5xx or a
+// network failure is tried once more first.
 export async function ouraUserId(accessToken) {
   for (let attempt = 1; ; attempt += 1) {
     let r;
@@ -749,7 +752,7 @@ export async function ouraUserId(accessToken) {
       const id = (await r.json().catch(() => null))?.id;
       return { id: typeof id === "string" && id ? id : null };
     }
-    if (r && (r.status === 401 || r.status === 403)) return { id: null, denied: true };
+    if (r?.status === 403) return { id: null, denied: true };
     const transient = !r || r.status === 429 || r.status >= 500;
     if (!transient || attempt === 2) return { id: null };
     await new Promise(resolve => setTimeout(resolve, IDENTITY_RETRY_MS));
@@ -799,9 +802,10 @@ async function connectOura(userId, code, redirectUri, { native = false } = {}) {
 
   const identity = await ouraUserId(accessToken);
   const ouraId = identity.id;
-  // The app links only an Oura user it can name. When Oura refuses the read,
-  // the athlete turned Personal info off, so say that instead of a bare
-  // connection_failed.
+  // The app links only an Oura user it can name. When Oura refuses the read
+  // with 403, Personal info was off or the Oura Membership isn't active, so
+  // say both instead of a bare connection_failed. A 401 stays a failed
+  // connection: refuseProviderAccountLink refuses an unnamed one.
   if (native && identity.denied) return { error: "oura_personal_scope_missing" };
   // An Oura user linked to an account whose tokens Oura no longer accepts is
   // released to this connection.

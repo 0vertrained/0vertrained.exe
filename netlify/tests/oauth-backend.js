@@ -6,8 +6,8 @@
 //
 // Each provider code belongs to a provider account: `accounts[code]`, or
 // "account-<code>" when the test doesn't say. null means the provider doesn't
-// name the account (WHOOP and Oura refuse the identity read, as when the scope
-// was left out of the grant). Strava names it in the token response, WHOOP on
+// name the account (WHOOP and Oura refuse the identity read with 403, as when
+// the scope was left out of the grant). Strava names it in the token response, WHOOP on
 // every record (the latest cycle), Oura in personal_info. WHOOP_NO_CYCLES is a
 // WHOOP member who has no cycles yet: WHOOP answers with an empty list.
 // `identityStatuses[code]` lists statuses the identity read answers first, one
@@ -114,7 +114,7 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
         if (account === WHOOP_NO_CYCLES) return Response.json({ records: [] });
         return account == null ? Response.json({}, { status: 403 }) : Response.json({ records: [{ id: 1, user_id: account }] });
       }
-      return account == null ? Response.json({}, { status: 401 }) : Response.json({ id: account });
+      return account == null ? Response.json({}, { status: 403 }) : Response.json({ id: account });
     }
     if (WHOOP_RECORD_URLS.has(endpoint)) {
       const member = whoopRecords[codeOf(headers)];
