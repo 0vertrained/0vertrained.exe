@@ -169,7 +169,15 @@ describe("App Review and TestFlight purchases on the live backend", () => {
     // No error code says what went wrong, for example an error page from Apple's edge.
     ["a 404 without an error code", () => new APIException(404)],
     ["a 400 without an error code", () => new APIException(400)],
+    // What is verified here is Apple's own API answer, so a failure is about
+    // our roots, bundle or environment settings, the clock or the OCSP network.
     ["a retryable verification failure", () => new VerificationException(VerificationStatus.RETRYABLE_VERIFICATION_FAILURE)],
+    ["a failed verification", () => new VerificationException(VerificationStatus.VERIFICATION_FAILURE)],
+    ["a certificate failing its checks", () => new VerificationException(VerificationStatus.INVALID_CERTIFICATE)],
+    ["a certificate chain of the wrong length", () => new VerificationException(VerificationStatus.INVALID_CHAIN_LENGTH)],
+    ["a verifier failure", () => new VerificationException(VerificationStatus.FAILURE)],
+    ["a verifier set for the wrong environment", () => new VerificationException(VerificationStatus.INVALID_ENVIRONMENT)],
+    ["a verifier set for the wrong app", () => new VerificationException(VerificationStatus.INVALID_APP_IDENTIFIER)],
     ["a network failure", () => new TypeError("fetch failed")],
     ["a database error", () => Error("Could not store subscription")],
   ])("keeps an active Sandbox subscription through %s, failing the request instead of lapsing it", async (_name, failure) => {
@@ -213,7 +221,6 @@ describe("App Review and TestFlight purchases on the live backend", () => {
     ["Apple's account-not-found 404", () => new APIException(404, APIError.ACCOUNT_NOT_FOUND)],
     ["Apple's invalid-transaction 400", () => new APIException(400, APIError.INVALID_TRANSACTION_ID)],
     ["Apple's invalid-original-transaction 400", () => new APIException(400, APIError.INVALID_ORIGINAL_TRANSACTION_ID)],
-    ["a failed verification", () => new VerificationException(VerificationStatus.VERIFICATION_FAILURE)],
   ])("records a Sandbox row as lapsed after %s", async (_name, failure) => {
     db.rows.mockResolvedValue([activeSandbox()]);
     currentAppleStatus.mockRejectedValue(failure());

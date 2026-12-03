@@ -5,28 +5,35 @@ import { reconcile } from "./_store-reconcile.js";
 const OWNED_ELSEWHERE = "This App Store subscription belongs to another 0VERTRAINED account.";
 const chain = row => row.environment + ":" + row.original_transaction_id;
 
-// Whether a failed lookup is Apple's answer that the purchase is gone for
-// good: currentAppleStatus found no such chain or a chain for another product,
-// Apple answered with an error code that says the transaction or its account
-// doesn't exist (GONE_CODES), or the signed data failed verification for a
-// reason a retry won't change. Every other API error is not about the
-// purchase: Apple says to retry its *_RETRYABLE 404s, APP_NOT_FOUND and
-// INVALID_APP_IDENTIFIER describe our own app setup, a 401 or 403 means Apple
-// refused our App Store key, and a 4xx without an error code (an error page
-// from Apple's edge) says nothing at all. Those, like a network failure, a 429
-// or 5xx, a retryable verification failure or a database error, leave the row
-// as it was. ACCOUNT_NOT_FOUND counts as gone: it is Apple's documented answer
-// for this lookup when it can't find the purchaser's App Store account (a
-// deleted Sandbox tester, say), Apple sends a separate retryable code when a
-// retry could help, and nothing in our setup causes it. Kept as transient, it
-// would fail every request for that athlete for good. A row recorded as
-// lapsed is asked about again 15 minutes later, so a wrong lapse corrects itself.
+// Whether a failed lookup of a stale Sandbox row is Apple's explicit answer
+// that its purchase chain is gone, so the row may be recorded as lapsed. Only
+// these answers say so: Apple lists this athlete's subscriptions without the
+// chain ("Transaction not found in subscription group"), the chain Apple
+// returns isn't this app's Pro subscription ("Purchase ownership mismatch"),
+// or Apple's API answers with an error code saying the transaction or its
+// account doesn't exist (GONE_CODES). ACCOUNT_NOT_FOUND is among them on
+// purpose: it is Apple's documented answer for this lookup when it can't find
+// the purchaser's App Store account (a deleted Sandbox tester, say), Apple
+// sends a separate retryable code when a retry could help, and nothing in our
+// setup causes it. Kept as transient, it would fail every request for that
+// athlete for good.
+//
+// Everything else leaves the row as it was: a network failure, a 429 or 5xx,
+// the 404s Apple says to retry, APP_NOT_FOUND and INVALID_APP_IDENTIFIER (our
+// own app setup), a 401 or 403 (Apple refused our App Store key), a 4xx
+// without an error code (an error page from Apple's edge), a database error,
+// and every VerificationException. What is verified here is Apple's own API
+// answer, fetched with our key, so a failed verification is about our roots,
+// bundle or environment settings, the clock or the OCSP network, never about
+// the purchase. (A POST verifies the transaction the app sent, and answers 422
+// when that fails.) A row recorded as lapsed is asked about again 15 minutes
+// later, so a wrong lapse corrects itself.
 const GONE = new Set(["Transaction not found in subscription group", "Purchase ownership mismatch"]);
 const GONE_CODES = new Set([APIError.TRANSACTION_ID_NOT_FOUND, APIError.ORIGINAL_TRANSACTION_ID_NOT_FOUND,
   APIError.INVALID_TRANSACTION_ID, APIError.INVALID_ORIGINAL_TRANSACTION_ID, APIError.ACCOUNT_NOT_FOUND]);
 function goneForGood(error) {
   if (error instanceof APIException) return GONE_CODES.has(error.apiError);
-  if (error instanceof VerificationException) return error.status !== VerificationStatus.RETRYABLE_VERIFICATION_FAILURE;
+  if (error instanceof VerificationException) return false;
   return GONE.has(error?.message);
 }
 
