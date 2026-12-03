@@ -65,7 +65,7 @@ function secondsToPace(secs) {
 }
 
 // Progress tab
-export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, program, baseProgram = program, loaded, updateEntryAtDate, showToast, onOpenDay, onOpenEdition = null, onOpenBlock = null }) {
+export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, program, baseProgram = program, loaded, updateEntryAtDate, showToast, onOpenDay, onOpenEdition = null, onOpenBlock = null, homeRequest = 0 }) {
   // Train links straight to the block ("program") and to history; Back from
   // either returns there.
   // home | strength | running | body | recovery | review | history
@@ -73,6 +73,16 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
   const previewTrends = progressInfo?.isZero === true;
   const [selectedDay, setSelectedDay] = useState(null);
   const [sourceLift, setSourceLift] = useState(null);
+  // Tapping Progress while it shows (homeRequest changes) comes back to its
+  // first screen in one tap, however deep the screen is: a lift's day under
+  // Strength or a day under History.
+  const [handledHome, setHandledHome] = useState(homeRequest);
+  if (homeRequest !== handledHome) {
+    setHandledHome(homeRequest);
+    setSelectedDay(null);
+    setSourceLift(null);
+    setSubView("home");
+  }
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
   // The saved block settings, read once for the weekly review's block row.
   // They are edited in Train, under Block (BlockScreen.jsx).

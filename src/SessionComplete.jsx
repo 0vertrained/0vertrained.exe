@@ -171,7 +171,7 @@ export function SessionComplete({ nextPreview, unit = "lb", partialSetCount = nu
                 <p className="t-s"><b>{lead.label} {lead.weekSets}{NBSP}sets.</b> Your range is {lead.range.min} to {lead.range.max}.</p>
                 <RangeMark label={lead.label} sets={lead.weekSets} range={lead.range} />
                 {banked.length > 1 && (
-                  <p className="t-s c2">{banked.slice(1).map((muscle) => `${muscle.label} ${muscle.weekSets} of ${muscle.range.min} to ${muscle.range.max}.`).join(" ")}</p>
+                  <p className="t-s c2">{banked.slice(1).map((muscle) => `${muscle.label}: ${muscle.weekSets} set${muscle.weekSets === 1 ? "" : "s"} this week, target ${muscle.range.min}–${muscle.range.max}.`).join(" ")}</p>
                 )}
               </section>
             )}

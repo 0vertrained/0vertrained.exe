@@ -1,4 +1,8 @@
 import { finishNativeProvider } from "./_ios-provider.js";
+import { claimNativeGrant, confirmResponse, holdNativeGrant, wantsNativeClient } from "./_native-oauth.js";
+import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
+import { providerAuthorizeUrl } from "./_provider-authorize.js";
+import { revokeProviderGrants } from "./_provider-revoke.js";
 import {
   PROVIDERS,
   buildConnectedAccountRecord,
@@ -10,8 +14,10 @@ import {
   hashPayload,
   json,
   logSyncEvent,
+  purgeExpiredRawPayloads,
   randomState,
   redirect,
+  refuseProviderAccountLink,
   resolveUserIdFromBearer,
   secretsMatch,
   serviceHeaders,
@@ -20,10 +26,8 @@ import {
   upsertConnectedAccount,
 } from "./_provider-standard.js";
 
-const STRAVA_AUTH_URL = "https://www.strava.com/oauth/authorize";
 const STRAVA_TOKEN_URL = "https://www.strava.com/oauth/token";
 const STRAVA_API_BASE = "https://www.strava.com/api/v3";
-const STRAVA_SCOPES = "read,activity:read,activity:read_all,profile:read_all";
 const MAX_SYNC_DAYS = 90;
 const TOKEN_NEAR_EXPIRY_MS = 5 * 60 * 1000;
 // Strava's webhook events are a few hundred bytes.
@@ -88,7 +92,9 @@ async function refreshStravaToken(account) {
   return { accessToken: tokenData.access_token, expiresAt };
 }
 
-async function getAccessTokenForAccount(account) {
+// A refresh only PATCHes an existing row, so account deletion and disconnect
+// can use this before revoking without recreating the connection.
+export async function getAccessTokenForAccount(account) {
   if (!account || account.status !== "connected") return null;
   const expiresAt = account.expires_at ? new Date(account.expires_at).getTime() : 0;
   if (expiresAt && expiresAt - Date.now() <= TOKEN_NEAR_EXPIRY_MS) {
@@ -150,6 +156,8 @@ async function storeRaw(supabaseUrl, serviceKey, userId, payloadType, payload) {
     headers: serviceHeaders(serviceKey, { "content-type": "application/json", "Prefer": "return=minimal" }),
     body: JSON.stringify({ user_id: userId, provider: PROVIDERS.STRAVA, payload_type: payloadType, payload_hash: hashPayload(payload), payload }),
   }).catch(() => null);
+  // Raw samples are kept only until retain_until; drop this athlete's expired ones.
+  await purgeExpiredRawPayloads(supabaseUrl, serviceKey, { userId });
 }
 
 async function syncStrava(userId, days = 30) {
@@ -200,16 +208,13 @@ async function handleAuth(req) {
   const userId = await resolveUserIdFromBearer(req);
   if (!userId) return json({ error: "Not authenticated" }, 401);
   const state = randomState(32);
-  const stored = await storeProviderOAuthState(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state, userId });
+  const native = wantsNativeClient(req);
+  const stored = await storeProviderOAuthState(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state, userId, native });
   if (!stored) return json({ error: "Could not start Strava connection" }, 502);
-  const url = new URL(STRAVA_AUTH_URL);
-  url.searchParams.set("client_id", process.env.STRAVA_CLIENT_ID);
-  url.searchParams.set("redirect_uri", process.env.STRAVA_REDIRECT_URI);
-  url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", STRAVA_SCOPES);
-  url.searchParams.set("approval_prompt", "auto");
-  url.searchParams.set("state", state);
-  return (req.headers.get("accept") || "").includes("application/json") ? json({ url: url.toString() }) : redirect(url.toString());
+  const url = providerAuthorizeUrl(PROVIDERS.STRAVA, state, req);
+  const response = (req.headers.get("accept") || "").includes("application/json") ? json({ url: url.toString() }) : redirect(url.toString());
+  // The app confirms a native connection itself, so only the web gets the binding cookie.
+  return native ? response : withCookie(response, oauthBindingCookie(PROVIDERS.STRAVA, state));
 }
 
 async function handleCallback(req) {
@@ -221,32 +226,59 @@ async function handleCallback(req) {
   const error = url.searchParams.get("error");
   if (error) return redirect(`/?strava_error=${encodeURIComponent(error)}#/settings`);
   if (!code || !state) return json({ error: "Missing code or state" }, 400);
+  if (!oauthBindingMatches(req, PROVIDERS.STRAVA, state)) {
+    // A connection the iPhone app started waits for the app to confirm it.
+    // A state started in another browser (or by someone else) never links.
+    return await holdNativeGrant(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state, code, scope: acceptedScope })
+      || redirect(`/?strava_error=state_token_mismatch#/settings`);
+  }
   const userId = await consumeProviderOAuthState(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state });
   if (!userId) return json({ error: "Invalid or expired state" }, 400);
 
+  const result = await connectStrava(userId, code, acceptedScope);
+  return redirect(result.ok ? `/?strava=connected#/settings` : `/?strava_error=${encodeURIComponent(result.error)}#/settings`);
+}
+
+async function handleConfirm(req) {
+  if (!envReady()) return json({ error: "Server not configured" }, 500);
+  const grant = await claimNativeGrant(req, PROVIDERS.STRAVA);
+  return grant.response || confirmResponse(await connectStrava(grant.userId, grant.code, grant.scope || "", { native: true }));
+}
+
+// The last step of every connection, from the web callback or the app's
+// confirm: exchanges the code and saves the connection for userId, unless
+// the Strava athlete is linked to another account here
+// (refuseProviderAccountLink). Resolves { ok: true } or { error } with a code
+// src/oauthReturn.js reads.
+async function connectStrava(userId, code, acceptedScope, { native = false } = {}) {
   let tokenData;
   try {
     tokenData = await exchangeToken({ client_id: process.env.STRAVA_CLIENT_ID, client_secret: process.env.STRAVA_CLIENT_SECRET, code, grant_type: "authorization_code" });
   } catch (e) {
-    return redirect(`/?strava_error=${encodeURIComponent(e.message || "token_exchange_failed")}#/settings`);
+    return { error: e.message || "token_exchange_failed" };
   }
   const scopes = parseScopes(tokenData.scope || acceptedScope);
   const expiresAt = tokenData.expires_at ? new Date(tokenData.expires_at * 1000).toISOString() : null;
   const athleteId = tokenData.athlete?.id ? String(tokenData.athlete.id) : null;
+  const refused = await refuseProviderAccountLink(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+    provider: PROVIDERS.STRAVA, providerUserId: athleteId, userId, native,
+  });
+  if (refused) return { error: refused };
   const record = buildConnectedAccountRecord({
     userId,
     provider: PROVIDERS.STRAVA,
     providerUserId: athleteId,
+    link: true,
     accessToken: tokenData.access_token,
     refreshToken: tokenData.refresh_token,
     expiresAt,
     scopes,
   });
   if (!record || !(await upsertConnectedAccount(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, record)).ok) {
-    return redirect(`/?strava_error=token_store_failed#/settings`);
+    return { error: "token_store_failed" };
   }
   await logSyncEvent(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { userId, source: PROVIDERS.STRAVA, eventType: "oauth_connected", status: "success", message: "Strava connected." });
-  return redirect(`/?strava=connected#/settings`);
+  return { ok: true };
 }
 
 async function handleStatus(req) {
@@ -316,6 +348,11 @@ async function handleDisconnect(req) {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const userId = await resolveUserIdFromBearer(req);
   if (!userId) return json({ error: "Not authenticated" }, 401);
+  // Deauthorize at Strava while the token still exists. Best effort and
+  // bounded: the deletion below runs whatever Strava answers.
+  await revokeProviderGrants(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, userId, {
+    provider: PROVIDERS.STRAVA, refresh: { [PROVIDERS.STRAVA]: getAccessTokenForAccount },
+  });
   try {
     await deleteProviderData(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, userId, PROVIDERS.STRAVA);
   } catch {
@@ -361,12 +398,16 @@ export function parseStravaEvent(body) {
   };
 }
 
-// Strava doesn't sign its webhook events. With STRAVA_WEBHOOK_SECRET set, the
-// callback registered with Strava is /api/strava/webhook/<secret>, and a
-// request to any other webhook path is answered 404 without being read.
+// Strava doesn't sign its webhook events. The callback registered with Strava
+// is /api/strava/webhook/<STRAVA_WEBHOOK_SECRET>, and a request to any other
+// webhook path is answered 404 without being read. Without the secret
+// configured, every webhook request is refused.
 function webhookPathAllowed(pathSecret, env = process.env) {
   const expected = env.STRAVA_WEBHOOK_SECRET;
-  if (!expected) return true;
+  if (!expected) {
+    console.error("Strava webhook refused: STRAVA_WEBHOOK_SECRET is not configured.");
+    return false;
+  }
   return secretsMatch(pathSecret || "", expected);
 }
 
@@ -429,8 +470,14 @@ async function handleWebhook(req, pathSecret = "") {
   }
   const event = parseStravaEvent(body);
   if (!event) return json({ error: "Not a Strava webhook event" }, 400);
+  // Only events for this app's own subscription are accepted. The id is known
+  // once the subscription exists, so the creation handshake (GET) doesn't need it.
   const subscriptionId = process.env.STRAVA_SUBSCRIPTION_ID;
-  if (subscriptionId && event.subscriptionId !== String(subscriptionId)) return json({ error: "Unknown subscription" }, 403);
+  if (!subscriptionId) {
+    console.error("Strava webhook event refused: STRAVA_SUBSCRIPTION_ID is not configured.");
+    return json({ error: "Unknown subscription" }, 403);
+  }
+  if (event.subscriptionId !== String(subscriptionId)) return json({ error: "Unknown subscription" }, 403);
 
   const supabaseUrl = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -520,7 +567,10 @@ export default async (req) => {
   const webhook = path.match(/\/api\/strava\/webhook(?:\/([^/]+))?\/?$/);
   if (webhook) return await handleWebhook(req, webhook[1] || "");
   if (path.endsWith("/api/strava/auth")) return await handleAuth(req);
-  if (path.endsWith("/api/strava/callback")) return finishNativeProvider(req, await handleCallback(req), "strava");
+  if (path.endsWith("/api/strava/callback")) {
+    return finishNativeProvider(req, withCookie(await handleCallback(req), clearOAuthBindingCookie(PROVIDERS.STRAVA)), "strava");
+  }
+  if (path.endsWith("/api/strava/confirm")) return await handleConfirm(req);
   if (path.endsWith("/api/strava/status")) return await handleStatus(req);
   if (path.endsWith("/api/strava/sync")) return await handleSync(req);
   if (path.endsWith("/api/strava/counts")) return await handleCounts(req);

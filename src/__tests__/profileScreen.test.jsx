@@ -8,6 +8,7 @@ import { ProfileScreen } from "../ProfileScreen";
 import { ProgressTab } from "../ProgressTab";
 import { ShellProvider } from "../ui/shell";
 import { APP_VERSION } from "../appMeta";
+import { writeReminderPrefs } from "../reminders/localReminders";
 
 afterEach(cleanup);
 
@@ -64,6 +65,28 @@ describe("Profile", () => {
     const { ui } = mount({ demoMode: true, username: null });
     expect(ui.getByRole("heading", { level: 2, name: "Demo" })).toBeTruthy();
     expect(ui.getByText("Sample data. Nothing you change here is saved.")).toBeTruthy();
+  });
+
+  it("says the account is signed in here, with no beta wording", () => {
+    const { container } = mount();
+    expect(container.textContent).toContain("Signed in on this device.");
+    expect(container.textContent).not.toMatch(/beta/i);
+  });
+
+  it("in the iPhone app, shows whether its own reminders are on, not that notifications are unavailable", () => {
+    window.Capacitor = { isNativePlatform: () => true, Plugins: { OTReminders: { set: vi.fn() } } };
+    try {
+      const off = mount({ owner: "A" });
+      expect(off.ui.getByRole("button", { name: /^Notifications/ }).textContent).toMatch(/Off$/);
+      cleanup();
+      writeReminderPrefs({ morning: false, checkin: true, sunday: false, morningTime: "06:30" }, "A");
+      const on = mount({ owner: "A" });
+      expect(on.ui.getByRole("button", { name: /^Notifications/ }).textContent).toMatch(/On$/);
+      expect(on.container.textContent).not.toContain("Not available here");
+    } finally {
+      delete window.Capacitor;
+      localStorage.clear();
+    }
   });
 });
 

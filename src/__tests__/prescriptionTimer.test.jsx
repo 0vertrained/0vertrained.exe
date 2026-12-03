@@ -77,4 +77,34 @@ describe("prescribed cardio sessions", () => {
     act(() => vi.advanceTimersByTime(7 * 60_000));
     expect(screen.getByRole("button", { name: "Log 33:00 to today" })).toBeTruthy();
   });
+
+  it("leaves paused time out of the logged session", () => {
+    vi.useFakeTimers();
+    const onLogTime = vi.fn();
+    render(<ThemeProvider><CardioSession open cardio={base.Sunday.cardio} onLogTime={onLogTime} onClose={() => {}} /></ThemeProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    act(() => vi.advanceTimersByTime(10 * 60_000));
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    act(() => vi.advanceTimersByTime(15 * 60_000));
+    expect(screen.getByText("Elapsed").nextSibling.textContent).toBe("10:00");
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    act(() => vi.advanceTimersByTime(5 * 60_000));
+    fireEvent.click(screen.getByRole("button", { name: "End" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log 15:00 to today" }));
+    expect(onLogTime).toHaveBeenCalledWith("15:00");
+  });
+
+  it("logs the planned time of an interval session paused along the way", () => {
+    vi.useFakeTimers();
+    const cardio = { type: "Intervals", minutes: 33, notes: "3 x 4 min hard, 3 min easy. 10 min warm-up, 5 min cool-down" };
+    render(<ThemeProvider><CardioSession open cardio={cardio} onClose={() => {}} /></ThemeProvider>);
+    expect(screen.getByText("Total 33:00")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    act(() => vi.advanceTimersByTime(5 * 60_000));
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    act(() => vi.advanceTimersByTime(15 * 60_000));
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    act(() => vi.advanceTimersByTime(28 * 60_000 + 1000));
+    expect(screen.getByRole("button", { name: "Log 33:00 to today" })).toBeTruthy();
+  });
 });

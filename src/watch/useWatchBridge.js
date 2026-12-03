@@ -18,8 +18,8 @@ const SEND_DELAY_MS = 400;
 export function useWatchBridge({ ready, owner = null, weightUnit = "lb", builderPreferences, data, program, wearableScore, readiness, updateEntryAtDate, stageDays }) {
   const native = isNativeApp() && Boolean(nativePlugin("OTWatch"));
   // What the drains read: the latest render's data and writer.
-  const latest = useRef({ data, program, wearableScore, readiness, updateEntryAtDate, stageDays });
-  useEffect(() => { latest.current = { data, program, wearableScore, readiness, updateEntryAtDate, stageDays }; });
+  const latest = useRef({ data, program, weightUnit, wearableScore, readiness, updateEntryAtDate, stageDays });
+  useEffect(() => { latest.current = { data, program, weightUnit, wearableScore, readiness, updateEntryAtDate, stageDays }; });
   // Ids of the watch events dealt with, sent back in the plan so the watch
   // stops showing those sets as its own. Bumping the version resends it.
   const seen = useRef([]);
@@ -76,7 +76,7 @@ export function useWatchBridge({ ready, owner = null, weightUnit = "lb", builder
           const { applyWatchEvents } = await import("./watchPlan");
           if (cancelled) break;
           const state = latest.current.data || {};
-          const result = applyWatchEvents({ owner, acceptLegacy: nativeLegacy, data: currentData(), program: latest.current.program, currentDateKey: getTodayKey(), wearableScore: latest.current.wearableScore, readiness: latest.current.readiness, events });
+          const result = applyWatchEvents({ owner, acceptLegacy: nativeLegacy, data: currentData(), program: latest.current.program, weightUnit: latest.current.weightUnit, currentDateKey: getTodayKey(), wearableScore: latest.current.wearableScore, readiness: latest.current.readiness, events });
           // A receipt allows the watch to discard its only copy. Journal the
           // phone's accepted changes before React or its network save can suspend.
           if (Object.keys(result.days).length && latest.current.stageDays && !latest.current.stageDays(result.days)) break;

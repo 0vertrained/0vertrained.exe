@@ -97,6 +97,22 @@ final class WorkoutManager: NSObject, ObservableObject {
         store.finish(summary)
     }
 
+    /// The same for a planned lift: queue its finish, with the heart rate and
+    /// energy measured so far, before Health closes the workout. Waiting for
+    /// Health would lose the finish if the app stopped in between. False
+    /// when no Health workout is running.
+    func finishPlannedLift() -> Bool {
+        guard phase == .running else { return false }
+        let store = SessionStore.shared
+        let summary = store.activeLift.map { lift in
+            WorkoutSummary(startedAt: lift.startedAt, endedAt: Date(),
+                           averageHeartRate: averageHeartRate, activeEnergy: activeEnergy)
+        }
+        end { _ in }
+        if let summary { store.finish(summary) }
+        return true
+    }
+
     private func begin() {
         guard SessionStore.shared.activeLift?.free != nil || SessionStore.shared.today?.sessions.isEmpty == false, SessionStore.shared.rehearsalAttempt == nil,
               !CardioWorkoutManager.shared.isActive else { phase = .idle; return }

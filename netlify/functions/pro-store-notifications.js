@@ -1,5 +1,6 @@
 import { Environment, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
-import { appleStore, belongsTo, billingMode, currentAppleStatus, environmentFor, result, storeDatabase } from "./_store-subscription.js";
+import { appleStore, belongsTo, billingMode, environmentsFor, result, storeDatabase } from "./_store-subscription.js";
+import { reconcile } from "./_store-reconcile.js";
 
 export default async function notification(req, context) {
   if (req.method !== "POST") return result(405, {});
@@ -15,13 +16,17 @@ export default async function notification(req, context) {
     if (envelope.notificationType === "TEST" || !envelope.data?.signedTransactionInfo) return result(200, {});
     const tx = await store.verifier.verifyAndDecodeTransaction(envelope.data.signedTransactionInfo);
     const owner = tx.appAccountToken?.toLowerCase();
-    if (!belongsTo(tx, owner, environment) || environmentFor(owner, mode) !== environment) return result(200, {});
+    if (!belongsTo(tx, owner, environment) || !environmentsFor(owner, mode).includes(environment)) return result(200, {});
     const db = storeDatabase(mode);
     if (mode === "testflight" && !await db.admitted(owner)) return result(200, {});
-    const claimed = await db.rows({ original_transaction_id: "eq." + tx.originalTransactionId, environment: "eq." + environment, user_id: "eq." + owner });
+    const claimed = await db.rows({ original_transaction_id: "eq." + tx.originalTransactionId, environment: "eq." + environment });
     // Claims read the latest status from Apple, so a notification arriving
     // before first purchase confirmation or after account deletion is harmless.
-    if (claimed.length) await db.apply(await currentAppleStatus(store, owner, tx.originalTransactionId));
+    // A chain another athlete claimed moves only to an admitted account, and
+    // only when Apple's newest transaction names it.
+    if (claimed.length && (claimed.some(row => row.user_id === owner) || await db.admitted(owner))) {
+      await reconcile(store, db, owner, tx.originalTransactionId);
+    }
     return result(200, {});
   } catch (error) {
     if (error instanceof VerificationException && error.status !== VerificationStatus.RETRYABLE_VERIFICATION_FAILURE) return result(400, {});

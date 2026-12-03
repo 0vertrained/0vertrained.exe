@@ -1,4 +1,10 @@
+import { DEFAULT_PROGRAM } from "./constants";
 import { entryBackupError, restoreEntryBackup } from "./entryBackup";
+import {
+  MAX_WAITING_SENDS, mergeEntryDay, noteSaveAttempt, onServerCopy, rememberSavedDay, rememberServerDays, sameValue, serverCopy,
+  serverDayRecords, settleSaveAttempts, waitingSends,
+} from "./entrySync";
+import { notePendingBase } from "./pendingSavesStore";
 import { supabase } from "./supabaseClient";
 import { DEFAULT_COACH_PREFERENCES, normalizeCoachPreferences } from "./coachMemory";
 
@@ -76,29 +82,37 @@ export function entriesWindowCutoff(days = 180) {
 
 // Blocking boot load: only the recent window. One indexed range query
 // for any realistic account (window row count ≪ page size). Same map shape as
-// loadAllEntries, so every consumer is untouched.
-export async function loadRecentEntries(days = 180) {
+// loadAllEntries, so every consumer is untouched. Pass `track` to learn each
+// row's version (track.versions, date → updated_at) and whether every page
+// arrived (track.complete).
+export async function loadRecentEntries(days = 180, track) {
   const PAGE = 1000;
   const cutoff = entriesWindowCutoff(days);
   const map = {};
+  const versions = {};
+  if (track) Object.assign(track, { versions, complete: false });
   let from = 0;
   while (true) {
     const { data, error } = await supabase
       .from("entries")
-      .select("entry_date, payload")
+      .select("entry_date, payload, updated_at")
       .gte("entry_date", cutoff)
       .order("entry_date", { ascending: true })
       .range(from, from + PAGE - 1);
     if (error) { console.error("Recent entries load failed:", error); return map; }
-    for (const row of data) map[row.entry_date] = row.payload;
+    for (const row of data) {
+      map[row.entry_date] = row.payload;
+      versions[row.entry_date] = row.updated_at;
+    }
     if (data.length < PAGE) break;
     from += PAGE;
   }
+  if (track) track.complete = true;
   return map;
 }
 
 // Deferred history hydrate: pages everything BEFORE the cutoff, newest
-// first, invoking onBatch(chunkMap) per page so the caller can merge
+// first, invoking onBatch(chunkMap, versions) per page so the caller can merge
 // progressively. Background-safe: errors log and stop (the recent window is
 // already on screen; history arriving late is acceptable, history breaking
 // boot is not). Returns the number of rows hydrated.
@@ -109,16 +123,20 @@ export async function loadOlderEntries(beforeDate, onBatch, onComplete) {
   while (true) {
     const { data, error } = await supabase
       .from("entries")
-      .select("entry_date, payload")
+      .select("entry_date, payload, updated_at")
       .lt("entry_date", beforeDate)
       .order("entry_date", { ascending: false })
       .range(from, from + PAGE - 1);
     if (error) { console.error("History hydrate failed:", error); return total; }
     if (data.length) {
       const chunk = {};
-      for (const row of data) chunk[row.entry_date] = row.payload;
+      const versions = {};
+      for (const row of data) {
+        chunk[row.entry_date] = row.payload;
+        versions[row.entry_date] = row.updated_at;
+      }
       total += data.length;
-      try { await onBatch(chunk); } catch { return total; }
+      try { await onBatch(chunk, versions); } catch { return total; }
     }
     if (data.length < PAGE) break;
     from += PAGE;
@@ -130,28 +148,35 @@ export async function loadOlderEntries(beforeDate, onBatch, onComplete) {
 // A backdated addition may reach a day before background history has loaded.
 // A successful empty read is safe to create; an unavailable day must be retried.
 export async function loadEntryForLog(owner, dateKey) {
-  const { data, error } = await supabase.from("entries").select("payload")
+  const { data, error } = await supabase.from("entries").select("payload, updated_at")
     .eq("user_id", owner).eq("entry_date", dateKey).maybeSingle();
   if (error) throw Error("Couldn’t check that date for existing workouts. Try again when connected.");
-  return data?.payload ?? null;
+  const payload = data?.payload ?? null;
+  // The logged day is built on this copy, unless history already showed one.
+  if (!serverCopy(owner, dateKey)) rememberServerDays(owner, { [dateKey]: payload }, { [dateKey]: data?.updated_at ?? null });
+  return payload;
 }
 
-// Upsert a single day's entry. Uses cached user ID — no auth round-trip per save.
-// Payload is size-checked before transmitting to prevent accidental oversized writes.
-export async function saveEntry(entryDate, payload, expectedOwner) {
-  const userId = await getUserId();
-  if (!userId) return { error: "Not authenticated." };
+// The days another device is most likely to have changed since this one
+// loaded them. Rows are { entry_date, payload, updated_at }.
+export async function loadRecentEntryRows(owner, days = 14) {
+  if (!owner || await getUserId() !== owner) return { error: "Account changed before reading." };
+  const { data, error } = await supabase.from("entries").select("entry_date, payload, updated_at")
+    .eq("user_id", owner).gte("entry_date", entriesWindowCutoff(days));
+  if (error) return { error: error.message || "Entries read failed" };
+  return { rows: Array.isArray(data) ? data : [] };
+}
 
-  if (expectedOwner && expectedOwner !== userId) return { error: "Account changed before saving." };
-
-  // Guard: reject entries over 100KB — a legitimate day's log is well under 10KB.
-  // This prevents a runaway state mutation from bloating the database.
+// Guard: reject entries over 100KB — a legitimate day's log is well under 10KB.
+// This prevents a runaway state mutation from bloating the database.
+function oversizedEntry(entryDate, payload) {
   const payloadSize = JSON.stringify(payload).length;
-  if (payloadSize > 100_000) {
-    console.error(`saveEntry: payload too large (${payloadSize} bytes) for ${entryDate}`);
-    return { error: "Entry too large to save. Check for unexpected data." };
-  }
+  if (payloadSize <= 100_000) return null;
+  console.error(`saveEntry: payload too large (${payloadSize} bytes) for ${entryDate}`);
+  return { error: "Entry too large to save. Check for unexpected data." };
+}
 
+async function upsertEntry(userId, entryDate, payload) {
   const { error } = await supabase.from("entries").upsert(
     { user_id: userId, entry_date: entryDate, payload },
     { onConflict: "user_id,entry_date" }
@@ -160,6 +185,164 @@ export async function saveEntry(entryDate, payload, expectedOwner) {
   return { ok: true };
 }
 
+// Until migration_v42 is installed, a save replaces the whole day. Without it
+// there's neither ovt_save_entry (with this signature) nor the
+// entry_save_receipts table.
+let versionedSaves = true;
+const missingFunction = error => error?.code === "PGRST202" || error?.code === "42883";
+const missingTable = error => error?.code === "PGRST205" || error?.code === "42P01";
+
+// An id for one send of a day, unique across devices. A retry of the same
+// send keeps its id (entrySync.noteSaveAttempt).
+let sends = 0;
+const sendId = () => `${Date.now().toString(36)}-${(++sends).toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+// Save a single day's entry. Uses cached user ID — no auth round-trip per save.
+// The save names the server version this device's day was built on. If
+// another device saved the day since, both sets of changes are merged and the
+// save tries once more; a day that keeps changing is left to the queue's retry.
+// Answers { ok: true, payload } when the saved day took in another device's
+// changes, so the caller can show them.
+//
+// A send whose answer never came (the connection dropped, the app closed) may
+// still have been saved. Each send has an id, an idempotency key: the server
+// writes a receipt for it with the save and never saves the same id twice.
+// The send is noted with the day's copy and kept with the waiting edit
+// (pendingSavesStore) until an answer about the day comes; retries of it keep
+// its id. Each request names the sends still waiting, and the answer says
+// which of them were saved (a read of the receipts does the same). A saved one
+// is what this device's day is now built on. Of the others, one sent over an
+// earlier version than the answer's never will be saved; one sent over that
+// version may still be on its way to the server, so it keeps waiting and the
+// next send names it. So a change is never merged in a second time: water
+// would count twice and a food taken off after the send would come back. The
+// receipts are read after the day, so an answer can list a send saved just
+// after its day was read: that day is never merged, or the send's changes
+// would look taken off.
+//
+// The save queue is the only caller. It calls settleServerDay once it has
+// carried the day's waiting edit onto the saved copy.
+export async function saveEntry(entryDate, payload, expectedOwner) {
+  const userId = await getUserId();
+  if (!userId) return { error: "Not authenticated." };
+
+  if (expectedOwner && expectedOwner !== userId) return { error: "Account changed before saving." };
+
+  const oversized = oversizedEntry(entryDate, payload);
+  if (oversized) return oversized;
+
+  let copy = serverCopy(userId, entryDate);
+  // This device's day on the copy it was built on. With no known copy to
+  // compare against, this device's day wins as before.
+  let local = onServerCopy(copy, payload);
+  const saved = day => sameValue(day, payload) ? { ok: true } : { ok: true, payload: day };
+  const done = (day, version) => {
+    rememberSavedDay(userId, entryDate, day, version, payload);
+    return saved(day);
+  };
+  // The copy and its waiting sends, kept beside the journaled day.
+  const keep = () => notePendingBase(userId, entryDate, serverDayRecords(userId, [entryDate])[entryDate]);
+  // Without versions a save replaces the day. It still remembers the content
+  // it wrote, so the next read merges another device's changes against it.
+  const replace = async day => {
+    // No send of this day can have been saved without ovt_save_entry.
+    settleSaveAttempts(userId, entryDate, [], null);
+    const result = await upsertEntry(userId, entryDate, day);
+    return result.ok ? done(day, undefined) : result;
+  };
+  if (!versionedSaves) return replace(local);
+
+  let expected = copy?.version;
+  // Whether the server's day last reported was read before a send it saved.
+  let behind = false;
+  // The server's day now, and which of this device's waiting sends it saved.
+  // Built on the saved one, if any; otherwise another device's changes to
+  // merge with.
+  const meet = (server, version, savedIds) => {
+    expected = version;
+    const sent = settleSaveAttempts(userId, entryDate, savedIds, server, version);
+    // That send was saved: this day is built on it. The server's day is
+    // still that send's, or another device saved over it since. Sends that
+    // may still be saved stay with the copy.
+    if (sent) {
+      const waiting = serverCopy(userId, entryDate)?.attempts;
+      rememberSavedDay(userId, entryDate, sent.saving, sent.exact ? version : undefined, sent.local, waiting);
+    }
+    copy = serverCopy(userId, entryDate);
+    keep();
+    local = onServerCopy(copy, payload);
+    // Or the day was read before that send was saved (its receipt read
+    // after): it lacks that send's changes, so it isn't merged, or they'd
+    // look taken off. This day goes over the version read, where it can't
+    // be saved any more, and the answer has the server's day now.
+    behind = Boolean(sent?.behind);
+    if (sent?.exact || behind) return local;
+    return copy && server ? mergeEntryDay(copy.payload, local, server) : local;
+  };
+  let saving = local;
+  // The server already has the day to save, and no earlier send of it can
+  // still be saved over it (else this one goes out, so that one can't be).
+  const alreadySaved = day => !behind && Boolean(day) && sameValue(saving, day) && !waitingSends(serverCopy(userId, entryDate)).length;
+  const waiting = waitingSends(copy);
+  if (expected === undefined || waiting.length >= MAX_WAITING_SENDS) {
+    // Only the content this day was built on is known, or nothing, or too
+    // many sends wait for an answer: read the current version, and which of
+    // those sends were saved, before sending anything new.
+    const readRow = () => supabase.from("entries").select("payload, updated_at").eq("user_id", userId).eq("entry_date", entryDate).maybeSingle();
+    const readReceipts = () => {
+      const receipts = supabase.from("entry_save_receipts").select("save_id").eq("user_id", userId).eq("entry_date", entryDate);
+      return waiting.length ? receipts.in("save_id", waiting) : receipts.limit(0);
+    };
+    // The receipts are read after the row, as ovt_save_entry reads them. A
+    // send's receipt is written in the transaction that saves it, so they
+    // list every send the row holds; one they don't list was never saved, or
+    // was saved after the row was read, over the version read, and keeps
+    // waiting. One saved between the two reads is listed though the row
+    // doesn't hold it (meet). Sent at the same time, the receipts read could
+    // run first and miss a send the row holds, which would then be taken for
+    // one never saved. With no send waiting, it only finds whether the table
+    // is there.
+    const [row, receipted] = waiting.length
+      ? [await readRow(), await readReceipts()]
+      : await Promise.all([readRow(), readReceipts()]);
+    if (missingTable(receipted.error)) {
+      versionedSaves = false;
+      return replace(local);
+    }
+    const error = row.error || receipted.error;
+    if (error) { console.error("Save failed:", error); return { error: error.message }; }
+    const { data } = row;
+    saving = meet(data?.payload ?? null, data?.updated_at ?? null, (receipted.data || []).map(receipt => receipt.save_id));
+    if (alreadySaved(data?.payload)) return done(data.payload, data.updated_at);
+  } else if (!copy.attempts && sameValue(local, copy.payload)) {
+    // The copy already holds this day: nothing to write. (After a send whose
+    // answer never came, the server may hold that send instead.)
+    return done(copy.payload, copy.version);
+  }
+  for (let round = 0; round < 2; round++) {
+    const tooLarge = saving !== payload && oversizedEntry(entryDate, saving);
+    if (tooLarge) return tooLarge;
+    const id = noteSaveAttempt(userId, entryDate, { expected, local: payload, saving }, sendId)?.id ?? sendId();
+    keep();
+    const { data, error } = await supabase.rpc("ovt_save_entry", {
+      p_owner: userId, p_entry_date: entryDate, p_payload: saving, p_expected_updated_at: expected, p_save: id,
+      p_pending: waitingSends(serverCopy(userId, entryDate)).filter(other => other !== id),
+    });
+    if (missingFunction(error) || missingTable(error)) {
+      versionedSaves = false;
+      return replace(saving);
+    }
+    if (error) { console.error("Save failed:", error); return { error: error.message }; }
+    if (data?.saved) return done(saving, data.updated_at);
+    if (!data?.conflict) return { error: "The save couldn’t be confirmed." };
+    // Not saved: another device saved this day first, or an earlier send of
+    // this one did (or this very send, when it was a retry). Keep both and try
+    // against its version.
+    saving = meet(data.payload ?? null, data.updated_at ?? null, data.saved_ids);
+    if (alreadySaved(data.payload)) return done(data.payload, data.updated_at);
+  }
+  return { error: "This day changed on another device. Trying again." };
+}
 // Bulk replace — used by JSON import. Validates shape before writing.
 export async function importEntries(dataMap, expectedOwner) {
   const invalid = entryBackupError(dataMap);
@@ -176,11 +359,19 @@ export async function importEntries(dataMap, expectedOwner) {
 }
 
 // A failure rolls back the entries, program and preferences together.
+// A backup whose program couldn't be read (program: null) keeps the
+// account's current program and restores the rest.
 export async function restoreTrainingBackup(backup, expectedOwner) {
   if (backup.legacy) return importEntries(backup.entries, expectedOwner);
   if (!expectedOwner || await getUserId() !== expectedOwner) return { error: "Sign in again before restoring." };
+  let weeklyProgram = backup.program;
+  if (!weeklyProgram) {
+    const current = await loadProgramChecked();
+    if (current.error) return { error: "Restore could not be confirmed. Keep this backup and retry when connected." };
+    weeklyProgram = current.program ?? DEFAULT_PROGRAM;
+  }
   const { error } = await supabase.rpc("restore_training_backup_v1", {
-    expected_owner: expectedOwner, days: backup.entries, weekly_program: backup.program, preferences: backup.preferences,
+    expected_owner: expectedOwner, days: backup.entries, weekly_program: weeklyProgram, preferences: backup.preferences,
   });
   if (error?.code === "PGRST202") return { error: "Full restores are unavailable until the server update is installed. Your backup is safe to retry." };
   return error ? { error: "Restore could not be confirmed. Keep this backup and retry when connected." } : { ok: true };
@@ -234,7 +425,7 @@ export const DEFAULT_SETTINGS = {
     "Fish Oil", "Vitamin D", "Magnesium", "BCAAs", "Caffeine", "Electrolytes"
   ],
   dietaryRestrictions: [],
-  theme: "whitepaperLight",
+  theme: "system",
   trainingCues: { haptics: true, restAudio: false },
   onboarded: false,
   // First-run setup summary. Null fields until onboarding completes; the
@@ -306,8 +497,10 @@ function normalizeStoredSettings(data) {
     theme: (function(th) {
       if (th === "minimal" || th === "instrumentLight") return "whitepaperLight";
       if (th === "instrument") return "whitepaperDark";
-      if (th === "whitepaperLight" || th === "whitepaperDark" || th === "terminal") return th;
-      return "whitepaperLight";
+      if (th === "whitepaperLight" || th === "whitepaperDark" || th === "terminal" || th === "system") return th;
+      // No saved choice: follow the phone's appearance, as the sign-in
+      // screens do, rather than switching a dark phone to light at signup.
+      return "system";
     })(s.theme),
     onboarded: s.onboarded === true || s.onboarded === "true",
     trainingCues: { ...DEFAULT_SETTINGS.trainingCues, ...(s.trainingCues || {}) },

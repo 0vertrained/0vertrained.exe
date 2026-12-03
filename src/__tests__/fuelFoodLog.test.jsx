@@ -71,7 +71,7 @@ describe("Fuel's food log", () => {
     const { ui, showToast, day } = mountFuel();
     expect(within(foodsSection(ui)).getByText(/Nothing logged yet/)).toBeTruthy();
     const card = ui.getByText("Next fuel action · closes the gap best").closest("section");
-    fireEvent.click(within(card).getByRole("button", { name: /^Log / }));
+    fireEvent.click(within(card).getAllByRole("button", { name: /^Add / })[0]);
     const item = day().nutrition.meals[0];
     expect(item).toMatchObject({ source: "quick", qty: 1 });
     expect(Number(day().nutrition.calories)).toBe(item.calories);
@@ -85,7 +85,7 @@ describe("Fuel's food log", () => {
   it("changes a food's servings and removes it from its sheet, the totals moving with it", () => {
     const { ui, day } = mountFuel();
     const card = ui.getByText("Next fuel action · closes the gap best").closest("section");
-    fireEvent.click(within(card).getByRole("button", { name: /^Log / }));
+    fireEvent.click(within(card).getAllByRole("button", { name: /^Add / })[0]);
     const item = day().nutrition.meals[0];
     fireEvent.click(within(foodsSection(ui)).getByRole("button", { name: startsWith(item.name) }));
     const sheet = ui.getByRole("dialog");
@@ -101,8 +101,8 @@ describe("Fuel's food log", () => {
   it("saves foods and a meal to your foods, and logs a saved one in a tap", () => {
     const { ui, day, settings } = mountFuel();
     const card = ui.getByText("Next fuel action · closes the gap best").closest("section");
-    fireEvent.click(within(card).getByRole("button", { name: /^Log / }));
     fireEvent.click(within(card).getAllByRole("button", { name: /^Add / })[0]);
+    fireEvent.click(within(card).getAllByRole("button", { name: /^Add / })[1]);
     const [first] = day().nutrition.meals;
     fireEvent.click(within(foodsSection(ui)).getByRole("button", { name: startsWith(first.name) }));
     fireEvent.click(within(ui.getByRole("dialog")).getByRole("button", { name: "Save to your foods" }));
@@ -135,7 +135,7 @@ describe("Fuel's food log", () => {
   it("logs a planned meal as a food, marked eaten, and takes both off together", () => {
     const { ui, day } = mountFuel();
     const next = ui.getByText(/^Next planned meal/).closest(".row");
-    fireEvent.click(within(next).getByRole("button", { name: /^Log / }));
+    fireEvent.click(within(next).getByRole("button", { name: /^Add / }));
     const [meal] = day().nutrition.meals;
     expect(meal).toMatchObject({ source: "plan" });
     expect(day().nutrition.plannedMeals[meal.slot]).toBe(meal.planId);

@@ -130,7 +130,9 @@ To use the public build on the same phone, select **App** and press **Run**. Its
   with it, and show under the run on Today and in History. The effort is your
   rating in the Workout or Fitness app, else Apple's estimate (iOS 18 and
   later), and it sets that run's training load. The first time, iOS asks to
-  read cardio fitness and effort too.
+  read cardio fitness and effort too. When an update reads something new
+  from Health, such as ride or swim distances, iOS asks once more, for just
+  the new data.
 - Progress > Running shows the watch's cardio fitness (VO2 max) over the
   last year.
 - Turning it off takes the runs off the watch.
@@ -192,6 +194,8 @@ The iPhone and iPad app requires iOS/iPadOS 16.4 or later, matching its bundled 
 
 For the separate purchase-test archive, set `VITE_SUPABASE_URL=https://vyjqlneyiyqaqctpfmfe.supabase.co` and that project’s public `VITE_SUPABASE_ANON_KEY` in `.env.ios-sandbox.local`. Build with the Xcode setting `OT_IOS_DISTRIBUTION=store-sandbox`. This selects the reviewed staging host (`https://store-sandbox--0vertrained.netlify.app`), enables purchase testing in that archive, and keeps its WebKit session, offline journal, and climb database under a separate local origin. The public and test archives share the iPhone bundle identifier; sync your pending workouts before replacing one installation with the other. Check the archived app’s `capacitor.config.json` under `plugins.OTDevice` for the selected distribution, API origin, billing flag, and Supabase hostname.
 
+The staging host publishes only the subscription functions (`pro-subscription` and `pro-store-notifications`). Coach, Oura, WHOOP and Strava connections, account recovery and account deletion have no backend there, so those parts of the purchase-test archive don't work. Distribute it with **TestFlight Internal Only** to the people testing purchases, and never submit it for external testing or App Review.
+
 To create an archive from Terminal, substitute your paid Developer Team ID and an unused build number in this example. The same command works with `OT_IOS_DISTRIBUTION=store-sandbox` once staging is configured.
 
 ```sh
@@ -208,6 +212,17 @@ The public UI opens without a connection on its first launch. Creating or signin
 **Upgrading a beta installation:** the earlier iPhone shell stored its web session and pending saves under the Netlify site's origin. Open that version online and finish any pending sync, or export a backup before switching to the bundled App. Sign back into the same athlete account in the public app. The native photo and WHOOP archives remain on the iPhone. If the old build has unsynced edits, the **App Personal** scheme can still open that origin’s data on the same installation.
 
 **Personal development:** **App Personal → Run** continues to use the `ios` branch deployment and its offline cache. Both schemes archive a public Release with the reviewed UI inside it.
+
+## Privacy manifests
+
+Each target (App, WatchApp, RestActivity and WatchWidgets) ships its own
+`PrivacyInfo.xcprivacy`. It lists the required-reason APIs that target calls,
+including in the files it compiles from `Shared/`. From the repository root,
+`node scripts/check-privacy-manifests.mjs` follows the Xcode build phases and
+fails when a target calls one its manifest doesn't declare. The quality gate
+runs it. When you add a call to `UserDefaults`, `systemUptime`, a file's dates
+or free disk space, add the category and Apple's reason to the manifest of
+every target that compiles the file.
 
 ## Not in this build
 

@@ -46,12 +46,29 @@ final class StoreSubscriptionPlugin: CAPPlugin, CAPBridgedPlugin {
         return owner
     }
 
+    /// The billing period the App Store reports, such as ["unit": "month", "value": 3],
+    /// so the offer names the period the athlete is charged for.
+    private static func billingPeriod(_ product: Product) -> [String: Any]? {
+        guard let period = product.subscription?.subscriptionPeriod else { return nil }
+        let unit: String
+        switch period.unit {
+        case .day: unit = "day"
+        case .week: unit = "week"
+        case .month: unit = "month"
+        case .year: unit = "year"
+        default: return nil
+        }
+        return ["unit": unit, "value": period.value]
+    }
+
     @objc func products(_ call: CAPPluginCall) {
         Task {
             do {
                 let products = try await Product.products(for: productIDs)
-                call.resolve(["products": products.filter { $0.type == .autoRenewable }.map {
-                    ["id": $0.id, "price": $0.displayPrice, "name": $0.displayName]
+                call.resolve(["products": products.filter { $0.type == .autoRenewable }.map { product -> [String: Any] in
+                    var item: [String: Any] = ["id": product.id, "price": product.displayPrice, "name": product.displayName]
+                    if let period = StoreSubscriptionPlugin.billingPeriod(product) { item["period"] = period }
+                    return item
                 }])
             } catch { call.reject("The App Store could not load prices. Try again.") }
         }

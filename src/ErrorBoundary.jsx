@@ -8,6 +8,7 @@
 import { Component } from "react";
 import { reportError, errorKey, normalizeError } from "./errorReporting";
 import { APP_VERSION, buildSupportMailto } from "./appMeta";
+import { reloadingForNewBuild } from "./pwa";
 
 class Boundary extends Component {
   constructor(props) {
@@ -20,6 +21,7 @@ class Boundary extends Component {
   }
 
   componentDidCatch(error, info) {
+    if (reloadingForNewBuild()) return;
     const normalized = normalizeError(error, {
       source: `boundary:${this.props.label || "app"}`,
       componentStack: info?.componentStack,
@@ -37,7 +39,9 @@ class Boundary extends Component {
     const { error, refCode } = this.state;
     const { label } = this.props;
     if (!error) return this.props.children;
-    const panel = (
+    // A lazy chunk a deploy removed: the page is already reloading onto the
+    // new build (pwa.js), so there is nothing to retry or report.
+    const panel = reloadingForNewBuild() ? <p role="status" className="t-b c2" style={{ margin: "12px 16px" }}>Updating…</p> : (
       <section role="alert" className="card" style={{ display: "flex", flexDirection: "column", gap: 8, margin: "12px 16px" }}>
         {label && label !== "App" && <p className="t-s c2">In {label}</p>}
         <p className="t-bs">Something broke here.</p>

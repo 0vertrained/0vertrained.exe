@@ -111,7 +111,7 @@ export function AppleHealthCard({ owner, wearables = false }) {
         {wearables
           ? "Fills in steps and weight from Apple Health. Sleep, resting heart rate and HRV keep coming from Oura or Whoop."
           : "Fills in steps, weight, sleep, resting heart rate and HRV from Apple Health."}
-        {" "}Only empty fields are filled, and anything you type stays as you typed it. Turning it on asks to read these from Apple Health.
+        {" "}Only empty fields are filled, and anything you type stays as you typed it. The numbers are added to your training log and sync to your account, like anything you log. Turning it on asks to read these from Apple Health.
       </p>
       {message && <p className="t-s" role="status">{message}</p>}
       {nativePlugin("OTHealthWrite") && <SaveToHealth owner={owner} />}

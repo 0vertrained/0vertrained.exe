@@ -93,6 +93,8 @@ import App from "../App";
 import * as dataLayer from "../data";
 import * as authLayer from "../auth";
 import { DEFAULT_PROGRAM, defaultDay } from "../constants";
+import { APP_FOREGROUND_EVENT } from "../integrations/appForeground";
+import { flushCacheWrites } from "../appDataCache";
 import { THEMES } from "../theme";
 import { createTrainingBackup } from "../trainingBackup";
 import { lastSessionSets } from "../setGhosts";
@@ -123,6 +125,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // The page closes: a cache write still waiting lands now, before the next
+  // test clears storage, not in the middle of it.
+  flushCacheWrites();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -367,7 +372,9 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
     authLayer.ensureProfileExists.mockImplementationOnce(async () => ({ ok: false, reason: "cap" }));
     render(<App />);
 
-    expect((await screen.findByTestId("account-unavailable", {}, WAIT)).textContent).toMatch(/user limit/);
+    const panel = await screen.findByTestId("account-unavailable", {}, WAIT);
+    expect(panel.textContent).toMatch(/New accounts are paused right now/);
+    expect(panel.textContent).not.toMatch(/beta|user limit/i);
     await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect(screen.queryByRole("button", { name: /Skip the welcome tour/ })).toBeNull();
     expect(dataLayer.saveProgram).not.toHaveBeenCalled();
@@ -648,6 +655,209 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
     await waitFor(() => expect(ink()).toBe(THEMES.whitepaperLight.mode), WAIT); // the server's answer wins
   }, 20000);
 
+  const ink = () => document.documentElement.getAttribute("data-theme");
+  const keptTheme = () => JSON.parse(localStorage.getItem("ovt-theme-v1") || "null");
+  const darkPhone = () => {
+    const original = window.matchMedia;
+    window.matchMedia = (query) => ({ matches: /dark/.test(query), media: query, addEventListener() {}, removeEventListener() {} });
+    return () => { window.matchMedia = original; };
+  };
+
+  it("a cold start paints the theme this device kept for the account before anything loads", async () => {
+    // Phone light, account dark: the first paint is already dark.
+    h.store.settings = { ...PROFILE, theme: "whitepaperDark" };
+    localStorage.setItem("ovt-theme-v1", JSON.stringify({ owner: h.user.id, theme: "whitepaperDark" }));
+    render(<App />);
+    expect(ink()).toBe("dark");
+    await liveToday();
+    expect(ink()).toBe("dark");
+    expect(keptTheme()).toEqual({ owner: h.user.id, theme: "whitepaperDark" });
+  }, 20000);
+
+  it("an account that never chose a theme keeps following a dark phone after it loads", async () => {
+    const restore = darkPhone();
+    try {
+      const { theme: _unset, ...noTheme } = PROFILE;
+      h.store.settings = noTheme;
+      render(<App />);
+      expect(ink()).toBe("dark");
+      await liveToday();
+      expect(ink()).toBe("dark");
+      expect(keptTheme()).toEqual({ owner: h.user.id, theme: "system" });
+    } finally {
+      restore();
+    }
+  }, 20000);
+
+  it("Settings merges the theme into the stored profile, and puts it back with a message when the save fails", async () => {
+    h.store.settings = { ...PROFILE, coachPreferences: { enabled: true } };
+    render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    expect(ink()).toBe("dark");
+    await waitFor(() => expect(dataLayer.patchSettings).toHaveBeenCalledWith({ theme: "whitepaperDark" }), WAIT);
+    expect(dataLayer.saveSettings).not.toHaveBeenCalled();
+    expect(h.store.settings).toMatchObject({ theme: "whitepaperDark", coachPreferences: { enabled: true } });
+    expect(keptTheme()?.theme).toBe("whitepaperDark");
+
+    h.store.failSettingsSaves = 1;
+    fireEvent.click(themes().getByRole("radio", { name: "Light" }));
+    expect(await screen.findByText("Theme not saved. Check your connection and try again.", {}, WAIT)).toBeTruthy();
+    await waitFor(() => expect(ink()).toBe("dark"), WAIT);
+    expect(themes().getByRole("radio", { name: "Dark" }).getAttribute("aria-checked")).toBe("true");
+    expect(keptTheme()?.theme).toBe("whitepaperDark");
+    expect(h.store.settings.theme).toBe("whitepaperDark");
+  }, 20000);
+
+  it("two theme saves that both fail go back to the theme the server stored, sending one save at a time", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperLight" };
+    render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+
+    let failDark;
+    dataLayer.patchSettings.mockImplementationOnce(() => new Promise((resolve) => { failDark = () => resolve({ error: "network down" }); }));
+    dataLayer.patchSettings.mockImplementationOnce(async () => ({ error: "network down" }));
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(dataLayer.patchSettings).toHaveBeenCalledTimes(1), WAIT);
+    fireEvent.click(themes().getByRole("radio", { name: "System" }));
+    // The second save waits for the first, so the server can't take them out of order.
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(dataLayer.patchSettings).toHaveBeenCalledTimes(1);
+    expect(keptTheme()?.theme).toBe("system");
+
+    await act(async () => { failDark(); });
+    expect(await screen.findByText("Theme not saved. Check your connection and try again.", {}, WAIT)).toBeTruthy();
+    expect(dataLayer.patchSettings.mock.calls).toEqual([[{ theme: "whitepaperDark" }], [{ theme: "system" }]]);
+    // Not back to Dark, the unsaved choice that was showing before System.
+    await waitFor(() => expect(themes().getByRole("radio", { name: "Light" }).getAttribute("aria-checked")).toBe("true"), WAIT);
+    expect(ink()).toBe("light");
+    expect(keptTheme()).toEqual({ owner: h.user.id, theme: "whitepaperLight" });
+    expect(h.store.settings.theme).toBe("whitepaperLight");
+  }, 20000);
+
+  it("a failed theme save after a confirmed one goes back to the confirmed theme", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperLight" };
+    render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+
+    let confirmDark;
+    dataLayer.patchSettings.mockImplementationOnce((patch) => new Promise((resolve) => {
+      confirmDark = () => { h.store.settings = { ...h.store.settings, ...patch }; resolve({ ok: true }); };
+    }));
+    dataLayer.patchSettings.mockImplementationOnce(async () => ({ error: "network down" }));
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(dataLayer.patchSettings).toHaveBeenCalledTimes(1), WAIT);
+    fireEvent.click(themes().getByRole("radio", { name: "System" }));
+    // Dark is confirmed after System superseded it on screen.
+    await act(async () => { confirmDark(); });
+    expect(await screen.findByText("Theme not saved. Check your connection and try again.", {}, WAIT)).toBeTruthy();
+    await waitFor(() => expect(themes().getByRole("radio", { name: "Dark" }).getAttribute("aria-checked")).toBe("true"), WAIT);
+    expect(ink()).toBe("dark");
+    expect(keptTheme()).toEqual({ owner: h.user.id, theme: "whitepaperDark" });
+    expect(h.store.settings.theme).toBe("whitepaperDark");
+  }, 20000);
+
+  it("keeps the confirmed theme in this device's copy of the account, so an offline relaunch paints it", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperLight" };
+    const first = render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+
+    let confirmDark;
+    dataLayer.patchSettings.mockImplementationOnce((patch) => new Promise((resolve) => {
+      confirmDark = () => { h.store.settings = { ...h.store.settings, ...patch }; resolve({ ok: true }); };
+    }));
+    dataLayer.patchSettings.mockImplementationOnce(async () => ({ error: "network down" }));
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(dataLayer.patchSettings).toHaveBeenCalledTimes(1), WAIT);
+    fireEvent.click(themes().getByRole("radio", { name: "System" }));
+    // Dark is confirmed after System superseded it on screen; System then fails.
+    await act(async () => { confirmDark(); });
+    expect(await screen.findByText("Theme not saved. Check your connection and try again.", {}, WAIT)).toBeTruthy();
+    await waitFor(() => expect(ink()).toBe("dark"), WAIT);
+    flushCacheWrites();
+    const cached = () => JSON.parse(localStorage.getItem(`ovt-cache-${h.user.id}`));
+    expect(cached().settings.theme).toBe("whitepaperDark");
+    expect(cached().settings.onboarded).toBe(true);
+
+    // The next launch can't read the server and runs on this device's copy.
+    first.unmount();
+    h.store.failSettingsReads = 1;
+    render(<App />);
+    await liveToday();
+    await waitFor(() => expect(dataLayer.loadSettingsChecked).toHaveBeenCalledTimes(2), WAIT);
+    await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
+    expect(ink()).toBe("dark");
+    expect(keptTheme()).toEqual({ owner: h.user.id, theme: "whitepaperDark" });
+  }, 20000);
+
+  it("a theme save that fails on its own puts this device's copy of the account back too", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperLight" };
+    render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+    const cached = () => { flushCacheWrites(); return JSON.parse(localStorage.getItem(`ovt-cache-${h.user.id}`)); };
+
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(cached().settings.theme).toBe("whitepaperDark"), WAIT);
+    h.store.failSettingsSaves = 1;
+    fireEvent.click(themes().getByRole("radio", { name: "Light" }));
+    expect(await screen.findByText("Theme not saved. Check your connection and try again.", {}, WAIT)).toBeTruthy();
+    expect(cached().settings.theme).toBe("whitepaperDark");
+  }, 20000);
+
+  it("a failed theme save goes back to the theme a full settings save already stored", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperLight" };
+    render(<App />);
+    await liveToday();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }, WAIT));
+    const themes = () => within(screen.getByRole("radiogroup", { name: "Theme" }));
+    await screen.findByTestId("settings", {}, WAIT);
+
+    let failDark;
+    dataLayer.patchSettings.mockImplementationOnce(() => new Promise((resolve) => { failDark = () => resolve({ error: "network down" }); }));
+    fireEvent.click(themes().getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(dataLayer.patchSettings).toHaveBeenCalledTimes(1), WAIT);
+    // Saving the other settings sends the whole object, Dark included.
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(h.store.settings.theme).toBe("whitepaperDark"), WAIT);
+    await act(async () => { failDark(); });
+    // The server holds Dark now, so the failed patch doesn't put Light back.
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(ink()).toBe("dark");
+    expect(keptTheme()).toEqual({ owner: h.user.id, theme: "whitepaperDark" });
+  }, 20000);
+
+  it("signed out, the app follows the phone and the device forgets the account's theme", async () => {
+    h.store.settings = { ...PROFILE, theme: "whitepaperDark" };
+    render(<App />);
+    await liveToday();
+    expect(ink()).toBe("dark");
+    await act(async () => { h.authCb("SIGNED_OUT", null); });
+    await waitFor(() => expect(ink()).toBe("light"), WAIT);
+    expect(keptTheme()).toBeNull();
+  }, 20000);
+
   it("discards a paged backup after the athlete switches directly to another signed-in account", async () => {
     h.store.settings = { ...PROFILE };
     let complete;
@@ -674,6 +884,56 @@ describe("V19.4 review fixes · returns and reads that fail", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Your data/ }, WAIT));
     fireEvent.click(await screen.findByRole("button", { name: /Export full backup/ }, WAIT));
     expect(await screen.findByText("The server couldn't be reached, so this has only what's on this device.", {}, WAIT)).toBeTruthy();
+  }, 20000);
+});
+
+describe("the shell around the tabs", () => {
+  const title = (name) => screen.queryByRole("heading", { level: 1, name });
+
+  it("a waiting update sits beside other toasts until it is dismissed", async () => {
+    h.store.settings = { ...PROFILE };
+    render(<App />);
+    await liveToday();
+    act(() => { window.dispatchEvent(new Event("ovt:service-worker-update")); });
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    expect(screen.getByTestId("update-notice").textContent).toMatch(/new version/);
+    expect(screen.getByText("Offline mode — saves queued")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("update-notice")).toBeNull();
+    expect(screen.getByText("Offline mode — saves queued")).toBeTruthy();
+  }, 20000);
+
+  it("a launch from /?tab=Recovery opens Recovery and takes the link out of the address", async () => {
+    h.store.settings = { ...PROFILE };
+    window.history.replaceState(null, "", "/?tab=Recovery");
+    render(<App />);
+    expect(await screen.findByTestId("specimen-stamp", {}, WAIT)).toBeTruthy();
+    expect(title("Recovery")).toBeTruthy();
+    expect(window.location.pathname + window.location.search).toBe("/");
+  }, 20000);
+
+  it("a tapped notification's link opens its screen in the open window", async () => {
+    h.store.settings = { ...PROFILE };
+    render(<App />);
+    await liveToday();
+    act(() => { window.dispatchEvent(new CustomEvent("ovt:open-link", { detail: { url: "/?tab=Recovery" } })); });
+    expect(await screen.findByTestId("specimen-stamp", {}, WAIT)).toBeTruthy();
+    act(() => { window.dispatchEvent(new CustomEvent("ovt:open-link", { detail: { url: "/?tab=Progress" } })); });
+    await waitFor(() => expect(title("Progress")).toBeTruthy(), WAIT);
+  }, 20000);
+
+  it("tapping the tab that shows goes back to its first screen, at the top", async () => {
+    h.store.settings = { ...PROFILE };
+    render(<App />);
+    await liveToday();
+    tab("Train");
+    fireEvent.click(await screen.findByRole("button", { name: /^Program/ }, WAIT));
+    await screen.findByRole("button", { name: "Edit the week" }, WAIT);
+    expect(screen.queryByRole("heading", { name: "This week" })).toBeNull();
+    window.scrollTo.mockClear();
+    tab("Train");
+    expect(await screen.findByRole("heading", { name: "This week" }, WAIT)).toBeTruthy();
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, left: 0, behavior: "smooth" });
   }, 20000);
 });
 
@@ -725,6 +985,22 @@ describe("History and the current day's Fuel log", () => {
       nutrition: expect.objectContaining({ water: "34" }),
     }), h.user.id), WAIT);
     expect(h.store.entries["2026-10-25"].nutrition.water).toBe("25");
+  });
+
+  it("goes back to Progress in one tap from a day opened in History", async () => {
+    const sunday = defaultDay();
+    sunday.workout.exercises.Bench = { sets: [{ weight: 100, reps: 8, done: true }] };
+    h.store.entries = { "2026-10-25": sunday };
+    render(<App />);
+    await liveToday();
+    tab("Progress");
+    await openHistoryDay("Bench");
+    const back = () => document.querySelector('[data-nav="back"]')?.textContent || null;
+    expect(back()).toBe("History");
+    tab("Progress");
+    expect(await screen.findByText("Six more days.", {}, WAIT)).toBeTruthy();
+    expect(back()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit this day" })).toBeNull();
   });
 });
 
@@ -802,4 +1078,113 @@ it("logs locally on a cached offline cold start and waits for renewed identity b
     network.mockRestore();
     vi.unstubAllEnvs();
   }
+});
+
+it("restores the logs of a backup whose program can't be read and keeps the current program", async () => {
+  h.store.settings = { ...PROFILE };
+  h.store.program = { ...DEFAULT_PROGRAM, Monday: { ...DEFAULT_PROGRAM.Monday, type: "Current plan" } };
+  render(<App />);
+  await liveToday();
+  const write = vi.spyOn(dataLayer, "restoreTrainingBackup").mockResolvedValue({ ok: true });
+  try {
+    const raw = createTrainingBackup({ entries: { "2026-10-21": { nutrition: { water: 24 } } },
+      program: { ...DEFAULT_PROGRAM, Friday: { lifting: "bad" } }, settings: { weightUnit: "kg" }, complete: true });
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Your data/ }, WAIT));
+    fireEvent.click(await screen.findByRole("button", { name: /Import from pasted text/ }, WAIT));
+    const paste = screen.getByRole("dialog", { name: "Import from pasted text" });
+    fireEvent.change(within(paste).getByRole("textbox", { name: "Backup" }), { target: { value: JSON.stringify(raw) } });
+    fireEvent.click(within(paste).getByRole("button", { name: "Review backup" }));
+    const preview = await screen.findByRole("dialog", { name: "Review backup" }, WAIT);
+    expect(preview.textContent).toContain("Restore the training preferences in this file.");
+    expect(within(preview).getByText(/can’t be read, so your current program stays/).getAttribute("role")).toBe("status");
+    fireEvent.click(within(preview).getByRole("button", { name: "Restore backup" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Review backup" })).toBeNull(), WAIT);
+    expect(write.mock.calls[0][0].program).toBeNull();
+    const cache = JSON.parse(localStorage.getItem(`ovt-cache-${h.user.id}`));
+    expect(cache.program.Monday.type).toBe("Current plan");
+    expect(cache.entries["2026-10-21"]).toMatchObject({ nutrition: { water: 24 } });
+    expect(cache.settings.weightUnit).toBe("kg");
+  } finally { write.mockRestore(); }
+}, 20000);
+
+describe("another device's changes", () => {
+  beforeEach(() => {
+    h.store.settings = { onboarded: true, setup: { goal: "strength", dataMode: "manual", completedAt: "2026-10-25T00:00:00Z" } };
+    h.store.program = DEFAULT_PROGRAM;
+  });
+
+  it("coming back to the app shows a recent day changed on another device", async () => {
+    const monday = defaultDay();
+    monday.nutrition.water = "8";
+    h.store.entries = { "2026-10-26": monday };
+    render(<App />);
+    await liveToday();
+    tab("Fuel");
+    expect(await screen.findByRole("img", { name: "Water: 8 of 128 ounces" }, WAIT)).toBeTruthy();
+    const web = defaultDay();
+    web.nutrition.water = "24";
+    const read = vi.spyOn(dataLayer, "loadRecentEntryRows").mockResolvedValue({ rows: [{ entry_date: "2026-10-26", payload: web, updated_at: "v2" }] });
+    try {
+      await act(async () => { window.dispatchEvent(new Event(APP_FOREGROUND_EVENT)); });
+      expect(await screen.findByRole("img", { name: "Water: 24 of 128 ounces" }, WAIT)).toBeTruthy();
+      expect(read).toHaveBeenCalledWith(h.user.id);
+      expect(dataLayer.saveEntry).not.toHaveBeenCalled();
+    } finally { read.mockRestore(); }
+  });
+
+  it("a save that met another device's change shows both, and the next edit builds on them", async () => {
+    h.store.entries = { "2026-10-26": defaultDay() };
+    render(<App />);
+    await liveToday();
+    tab("Fuel");
+    dataLayer.saveEntry.mockImplementationOnce(async (date, payload) => ({ ok: true, payload: { ...payload, nutrition: { ...payload.nutrition, water: "32" } } }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add 8 ounces of water" }, WAIT));
+    expect(await screen.findByRole("img", { name: "Water: 32 of 128 ounces" }, WAIT)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add 8 ounces of water" }));
+    await waitFor(() => expect(dataLayer.saveEntry).toHaveBeenLastCalledWith("2026-10-26", expect.objectContaining({
+      nutrition: expect.objectContaining({ water: "40" }),
+    }), h.user.id), WAIT);
+  });
+});
+
+describe("signing out", () => {
+  const coachKey = () => "ovt_coach_history_" + h.user.id;
+
+  it("logging out removes the coach chat and cached history but keeps an unsent day", async () => {
+    h.store.settings = { ...PROFILE };
+    h.store.failEntrySaves = true;
+    localStorage.setItem(coachKey(), '[{"role":"user","content":"private"}]');
+    localStorage.setItem(`ovt-pending-saves-v1-${h.user.id}`, JSON.stringify({ "2026-10-25": { notes: "unsent" } }));
+    render(<App />);
+    await liveToday();
+    expect(localStorage.getItem(`ovt-cache-${h.user.id}`)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Profile/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Log out/ }, WAIT));
+    await waitFor(() => expect(screen.queryByRole("navigation", { name: "Primary" })).toBeNull(), WAIT);
+    expect(localStorage.getItem(`ovt-cache-${h.user.id}`)).toBeNull();
+    expect(localStorage.getItem(coachKey())).toBeNull();
+    expect(JSON.parse(localStorage.getItem(`ovt-pending-saves-v1-${h.user.id}`))).toHaveProperty("2026-10-25");
+  }, 20000);
+
+  it("a sign-out after an offline cold start clears that account's cached history", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://offline-test.supabase.co");
+    const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      h.noInitialSession = true;
+      h.store.settings = { ...PROFILE };
+      seedCache(PROFILE, DEFAULT_PROGRAM);
+      localStorage.setItem("sb-offline-test-auth-token", JSON.stringify({ user: { id: h.user.id }, expires_at: 1000, access_token: "expired" }));
+      localStorage.setItem(coachKey(), "[]");
+      render(<App />);
+      await liveToday();
+      await act(async () => h.authCb("SIGNED_OUT", null));
+      expect(localStorage.getItem(`ovt-cache-${h.user.id}`)).toBeNull();
+      // A sign-out the athlete didn't ask for keeps the conversation.
+      expect(localStorage.getItem(coachKey())).toBe("[]");
+    } finally {
+      network.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });

@@ -7,10 +7,11 @@ import { SAMPLE_COURSE, finishClimb, startClimb, updateClimb } from "./engine";
 const click = name => fireEvent.click(screen.getByRole("button",{name}));
 const edit = (label, value) => fireEvent.change(screen.getByLabelText(label),{target:{value}});
 
-function Mount({initial = null, saved = vi.fn(() => true), scheduled = vi.fn(() => true), added = vi.fn(() => true), ...props}) {
+// Most cases read distances in kilometres, as an athlete who weighs in kilograms.
+function Mount({initial = null, saved = vi.fn(() => true), scheduled = vi.fn(() => true), added = vi.fn(() => true), weightUnit = "kg", ...props}) {
   const [active,setActive] = useState(initial);
   const [courses,setCourses] = useState([]);
-  return <RaceTheClimb owner="athlete" courses={courses} active={active} results={[]} onUpdateActive={setActive} onSaveResult={async value=>{
+  return <RaceTheClimb owner="athlete" weightUnit={weightUnit} courses={courses} active={active} results={[]} onUpdateActive={setActive} onSaveResult={async value=>{
     const success=await saved(value); if(success)setActive(null); return success;
   }}
     onSaveCourse={course => { added(course); setCourses(current => [...current,course]); return true; }} onScheduleCourse={scheduled}
@@ -126,4 +127,28 @@ it("recovers cumulative distance from the same Watch after suspension and leaves
   click("Finish early");fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button",{name:"Finish here"}));
   await screen.findByRole("region",{name:"Review climb"});click("Save climb");await waitFor(()=>expect(saved).toHaveBeenCalled());
   expect(saved.mock.calls[0][0].run.marks[0]).toMatchObject({quality:"unknown",elapsedSeconds:null});
+});
+
+it("reads distances in miles unless the athlete weighs in kilograms or chose otherwise",()=>{
+  const units=()=>screen.getByLabelText("Distance units").value;
+  render(<Mount weightUnit="lb"/>);expect(units()).toBe("mi");cleanup();
+  render(<Mount weightUnit={null}/>);expect(units()).toBe("mi");cleanup();
+  render(<Mount weightUnit="kg"/>);expect(units()).toBe("km");cleanup();
+  window.localStorage.setItem("0vt.climb.units.athlete","km");
+  render(<Mount weightUnit="lb"/>);expect(units()).toBe("km");
+});
+
+it("leaves the page title to the top bar and keeps the units label for screen readers only",()=>{
+  render(<Mount/>);
+  expect(screen.queryByRole("heading",{level:1})).toBeNull();
+  expect(screen.getByText("Distance units").className).toBe("sr");
+});
+
+it("opens a started climb at its top with the workout heading focused",async()=>{
+  render(<Mount/>);
+  document.documentElement.scrollTop=900;
+  click("Start indoor climb");
+  const workout=await screen.findByRole("region",{name:"Climb in progress"});
+  await waitFor(()=>expect(document.activeElement).toBe(within(workout).getByRole("heading",{name:"Switchback Ridge"})));
+  expect(document.documentElement.scrollTop).toBe(0);
 });

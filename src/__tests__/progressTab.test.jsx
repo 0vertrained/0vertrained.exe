@@ -2,7 +2,7 @@
 // each trend; every trend is a screen with its own Back; History finds a day,
 // opens it read-only and hands editing to Today.
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, within } from "@testing-library/react";
+import { act, fireEvent, render, within } from "@testing-library/react";
 import { ThemeProvider } from "../theme";
 import { ShellProvider, useShellBar } from "../ui/shell";
 import { ProgressTab } from "../ProgressTab";
@@ -221,7 +221,7 @@ describe("History", () => {
     expect(today.getAttribute("aria-label")).toMatch(/: lifting$/);
     expect(today.getAttribute("aria-pressed")).toBe("true");
     // The picked day shows as one line first.
-    const row = ui.getByRole("button", { name: /Lifting, 3 sets · 2800\skcal, 205\sg protein · 182\slb/ });
+    const row = ui.getByRole("button", { name: /Lifting, 3 sets · 2,800\skcal, 205\sg protein · 182\slb/ });
     fireEvent.click(row);
     expect(ui.getByRole("button", { name: "Back to History" })).toBeTruthy();
     expect(ui.getByText("Bench Press")).toBeTruthy();
@@ -258,5 +258,47 @@ describe("History", () => {
   it("summarises a day in one line, and says so when there is nothing", () => {
     expect(daySummary(undefined)).toBe("Nothing logged");
     expect(daySummary({ workout: { cardio: { miles: "4.6" } } })).toBe("Run, 4.6\u00a0mi");
+  });
+});
+
+describe("Tapping Progress while it shows", () => {
+  function mountWithRequests() {
+    const props = { data: logged(), settings: { goals: GOALS }, program: {}, loaded: true,
+      updateEntryAtDate: vi.fn(), showToast: vi.fn(), onOpenDay: vi.fn() };
+    const ui = (homeRequest) => (
+      <ThemeProvider>
+        <ShellProvider>
+          <Bar />
+          <ProgressTab homeRequest={homeRequest} {...props} />
+        </ShellProvider>
+      </ThemeProvider>
+    );
+    const view = render(ui(0));
+    return { ui: within(view.container), container: view.container, request: (n) => act(() => { view.rerender(ui(n)); }) };
+  }
+  const onHome = (container) => Boolean(container.querySelector('[data-section="ov-trends"]'));
+
+  it("comes back to Progress in one tap from a lift's day under Strength", async () => {
+    const { ui, container, request } = mountWithRequests();
+    fireEvent.click(container.querySelector('[data-section="ov-trends"] li:first-child button'));
+    const weekly = within(await ui.findByRole("region", { name: "Heaviest in the last 7 days" }));
+    fireEvent.click(weekly.getAllByRole("button")[0]);
+    expect(ui.getByRole("button", { name: "Back to Strength" })).toBeTruthy();
+    request(1);
+    expect(onHome(container)).toBe(true);
+    expect(ui.queryByTestId("bar")).toBeNull();
+  });
+
+  it("comes back to Progress in one tap from a day under History", () => {
+    const { ui, container, request } = mountWithRequests();
+    fireEvent.click(container.querySelector('[data-section="ov-trends"] li:nth-child(5) button'));
+    fireEvent.click(ui.getByRole("button", { name: /Lifting, 3 sets/ }));
+    expect(ui.getByRole("button", { name: "Back to History" })).toBeTruthy();
+    request(1);
+    expect(onHome(container)).toBe(true);
+    // History opens on its calendar again, not on the day left open.
+    fireEvent.click(container.querySelector('[data-section="ov-trends"] li:nth-child(5) button'));
+    expect(ui.queryByRole("button", { name: "Back to History" })).toBeNull();
+    expect(within(ui.getByTestId("bar")).getByRole("heading").textContent).toBe("History");
   });
 });

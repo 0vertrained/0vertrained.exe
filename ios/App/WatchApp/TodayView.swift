@@ -194,10 +194,7 @@ struct TodayView: View {
             store.finishWithoutHealth()
             return
         }
-        workout.end { summary in
-            store.finish(summary)
-            store.endRest()
-        }
+        if workout.finishPlannedLift() { store.endRest() }
     }
 }
 

@@ -1,10 +1,11 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Environment, Type } from "@apple/app-store-server-library";
+import { generateKeyPairSync } from "node:crypto";
+import { APIError, APIException, AppStoreServerAPIClient, Environment, Type, VerificationException, VerificationStatus } from "@apple/app-store-server-library";
 import { PRO_MONTHLY } from "../../src/billing/products";
 import subscriptionRoute from "../functions/pro-subscription";
 import notificationRoute from "../functions/pro-store-notifications";
-import { appleStore, currentAppleStatus, storeDatabase, verifyAthlete } from "../functions/_store-subscription";
+import { OwnedElsewhere, appleStore, currentAppleStatus, storeDatabase, verifyAthlete } from "../functions/_store-subscription";
 vi.mock("../functions/_store-subscription.js", async load => ({
   ...await load(), appleStore: vi.fn(), currentAppleStatus: vi.fn(), storeDatabase: vi.fn(), verifyAthlete: vi.fn(),
 }));
@@ -57,7 +58,7 @@ describe("subscription HTTP routes", () => {
     db.rows.mockResolvedValueOnce([]).mockResolvedValueOnce([{ product_id: PRO_MONTHLY, active_until }]);
     const response = await subscription(request("pro-subscription", { owner: "untrusted", transaction: "signed" }));
     expect(await response.json()).toEqual({ owner, activeUntil: active_until, productId: PRO_MONTHLY });
-    expect(db.rows).toHaveBeenCalledWith({ user_id: "eq." + owner, environment: "eq.Production" });
+    expect(db.rows).toHaveBeenCalledWith({ user_id: "eq." + owner });
     expect(currentAppleStatus).toHaveBeenCalledWith(store, owner, "101");
     expect(db.apply).toHaveBeenCalledWith({ p_owner: owner });
   });
@@ -72,6 +73,239 @@ describe("subscription HTTP routes", () => {
     expect((await notification(get())).status).toBe(200);
     expect(currentAppleStatus).toHaveBeenCalledWith(store, owner, "101");
     expect(db.apply).toHaveBeenCalledOnce();
+  });
+});
+
+describe("App Review and TestFlight purchases on the live backend", () => {
+  const wrongEnvironment = () => new VerificationException(VerificationStatus.INVALID_ENVIRONMENT);
+  let sandbox;
+  beforeEach(() => {
+    sandbox = { environment: Environment.SANDBOX, verifier: { verifyAndDecodeTransaction: vi.fn().mockResolvedValue({ ...tx, environment: Environment.SANDBOX }) } };
+    appleStore.mockImplementation(environment => environment === Environment.SANDBOX ? sandbox : store);
+  });
+
+  it("verifies in Production and retries a Sandbox transaction with the Sandbox verifier for any athlete", async () => {
+    store.verifier.verifyAndDecodeTransaction.mockRejectedValue(wrongEnvironment());
+    const active_until = new Date(Date.now() + 100_000).toISOString();
+    db.rows.mockResolvedValueOnce([]).mockResolvedValueOnce([{ environment: "Sandbox", product_id: PRO_MONTHLY, active_until }]);
+    const response = await subscription(request("pro-subscription", { transaction: "review-purchase" }));
+    expect(await response.json()).toEqual({ owner, activeUntil: active_until, productId: PRO_MONTHLY });
+    expect(appleStore.mock.calls.map(([environment]) => environment)).toEqual([Environment.PRODUCTION, Environment.SANDBOX]);
+    expect(sandbox.verifier.verifyAndDecodeTransaction).toHaveBeenCalledWith("review-purchase");
+    expect(currentAppleStatus).toHaveBeenCalledWith(sandbox, owner, "101");
+  });
+
+  it("does not retry in Sandbox after any other verification failure", async () => {
+    store.verifier.verifyAndDecodeTransaction.mockRejectedValue(new VerificationException(VerificationStatus.VERIFICATION_FAILURE));
+    expect((await subscription(request("pro-subscription", { transaction: "forged" }))).status).toBe(422);
+    store.verifier.verifyAndDecodeTransaction.mockRejectedValue(wrongEnvironment());
+    sandbox.verifier.verifyAndDecodeTransaction.mockRejectedValue(wrongEnvironment());
+    expect((await subscription(request("pro-subscription", { transaction: "xcode" }))).status).toBe(422);
+    expect(sandbox.verifier.verifyAndDecodeTransaction).toHaveBeenCalledOnce();
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+
+  it("queries Apple for each stale row in that row's own environment", async () => {
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    db.rows.mockResolvedValue([
+      { environment: "Production", original_transaction_id: "1", checked_at: old },
+      { environment: "Sandbox", original_transaction_id: "2", checked_at: old },
+    ]);
+    expect((await subscription(request("pro-subscription"))).status).toBe(200);
+    expect(currentAppleStatus.mock.calls).toEqual([[store, owner, "1"], [sandbox, owner, "2"]]);
+  });
+
+  it("keeps a Production subscription when Apple no longer answers for a stale Sandbox row, without crediting that row", async () => {
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    const production = new Date(Date.now() + 100_000).toISOString();
+    const later = new Date(Date.now() + 900_000).toISOString();
+    const stored = [
+      { environment: "Production", original_transaction_id: "1", product_id: PRO_MONTHLY, active_until: production, checked_at: old },
+      { environment: "Sandbox", original_transaction_id: "2", product_id: PRO_MONTHLY, active_until: later, checked_at: old },
+    ];
+    db.rows.mockResolvedValue(stored);
+    currentAppleStatus.mockImplementation(async (from, _owner, original) => {
+      if (from === sandbox) throw Error("Transaction not found in subscription group");
+      return { p_owner: owner, p_original: original };
+    });
+    const response = await subscription(request("pro-subscription"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: production, productId: PRO_MONTHLY });
+    // The Sandbox row is recorded as lapsed with a fresh check, so it isn't retried on every request.
+    expect(db.apply).toHaveBeenCalledWith(expect.objectContaining({
+      p_environment: "Sandbox", p_original: "2", p_owner: owner, p_product: PRO_MONTHLY, p_active_until: null,
+    }));
+    expect(Date.parse(db.apply.mock.calls.at(-1)[0].p_checked_at)).toBeGreaterThan(Date.parse(old));
+  });
+
+  it("drops a Sandbox row Apple no longer answers for even when recording it fails", async () => {
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    db.rows.mockResolvedValue([{ environment: "Sandbox", original_transaction_id: "2", product_id: PRO_MONTHLY,
+      active_until: new Date(Date.now() + 900_000).toISOString(), checked_at: old }]);
+    currentAppleStatus.mockRejectedValue(Error("Transaction not found in subscription group"));
+    db.apply.mockRejectedValue(Error("Could not store subscription"));
+    const response = await subscription(request("pro-subscription"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: null, productId: null });
+  });
+
+  // An App Review or TestFlight subscription that is still active.
+  const activeSandbox = () => ({ environment: "Sandbox", original_transaction_id: "2", product_id: PRO_MONTHLY,
+    active_until: new Date(Date.now() + 900_000).toISOString(), checked_at: new Date(Date.now() - 3_600_000).toISOString() });
+  const lapses = () => db.apply.mock.calls.filter(([state]) => state.p_active_until === null);
+
+  it.each([
+    ["Apple's 5xx", () => new APIException(503)],
+    ["Apple's 429", () => new APIException(429)],
+    ["Apple refusing our App Store key (401)", () => new APIException(401)],
+    ["Apple refusing our App Store key (403)", () => new APIException(403)],
+    // Apple says to retry these 404s.
+    ["Apple's retryable account-not-found 404", () => new APIException(404, APIError.ACCOUNT_NOT_FOUND_RETRYABLE)],
+    ["Apple's retryable app-not-found 404", () => new APIException(404, APIError.APP_NOT_FOUND_RETRYABLE)],
+    ["Apple's retryable transaction-not-found 404", () => new APIException(404, APIError.ORIGINAL_TRANSACTION_ID_NOT_FOUND_RETRYABLE)],
+    // Our own app setup, not the purchase.
+    ["Apple not finding our app (404)", () => new APIException(404, APIError.APP_NOT_FOUND)],
+    ["Apple refusing our bundle identifier (400)", () => new APIException(400, APIError.INVALID_APP_IDENTIFIER)],
+    // No error code says what went wrong, for example an error page from Apple's edge.
+    ["a 404 without an error code", () => new APIException(404)],
+    ["a 400 without an error code", () => new APIException(400)],
+    // What is verified here is Apple's own API answer, so a failure is about
+    // our roots, bundle or environment settings, the clock or the OCSP network.
+    ["a retryable verification failure", () => new VerificationException(VerificationStatus.RETRYABLE_VERIFICATION_FAILURE)],
+    ["a failed verification", () => new VerificationException(VerificationStatus.VERIFICATION_FAILURE)],
+    ["a certificate failing its checks", () => new VerificationException(VerificationStatus.INVALID_CERTIFICATE)],
+    ["a certificate chain of the wrong length", () => new VerificationException(VerificationStatus.INVALID_CHAIN_LENGTH)],
+    ["a verifier failure", () => new VerificationException(VerificationStatus.FAILURE)],
+    ["a verifier set for the wrong environment", () => new VerificationException(VerificationStatus.INVALID_ENVIRONMENT)],
+    ["a verifier set for the wrong app", () => new VerificationException(VerificationStatus.INVALID_APP_IDENTIFIER)],
+    ["a network failure", () => new TypeError("fetch failed")],
+    ["a database error", () => Error("Could not store subscription")],
+  ])("keeps an active Sandbox subscription through %s, failing the request instead of lapsing it", async (_name, failure) => {
+    db.rows.mockResolvedValue([activeSandbox()]);
+    currentAppleStatus.mockRejectedValue(failure());
+    expect((await subscription(request("pro-subscription"))).status).toBe(503);
+    expect(lapses()).toEqual([]);
+  });
+
+  it("keeps it through a retryable 404 as Apple's own API client reports one", async () => {
+    const { currentAppleStatus: askApple } = await vi.importActual("../functions/_store-subscription.js");
+    const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" });
+    sandbox.api = new AppStoreServerAPIClient(key, "KEY1234567", "issuer", tx.bundleId, Environment.SANDBOX);
+    sandbox.api.makeFetchRequest = vi.fn(async () => Response.json({ errorCode: 4040002, errorMessage: "Account not found. Please try again." }, { status: 404 }));
+    currentAppleStatus.mockImplementation(askApple);
+    db.rows.mockResolvedValue([activeSandbox()]);
+    expect((await subscription(request("pro-subscription"))).status).toBe(503);
+    expect(sandbox.api.makeFetchRequest).toHaveBeenCalledOnce();
+    expect(lapses()).toEqual([]);
+  });
+
+  it("answers from a checked row when a Sandbox row can't be checked this time, and leaves that row as it was", async () => {
+    const production = new Date(Date.now() + 100_000).toISOString();
+    db.rows.mockResolvedValue([
+      { environment: "Production", original_transaction_id: "1", product_id: PRO_MONTHLY, active_until: production, checked_at: new Date().toISOString() },
+      activeSandbox(),
+    ]);
+    currentAppleStatus.mockRejectedValue(new APIException(500));
+    const response = await subscription(request("pro-subscription"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: production, productId: PRO_MONTHLY });
+    expect(currentAppleStatus).toHaveBeenCalledOnce();
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Apple answering without this chain", () => Error("Transaction not found in subscription group")],
+    ["Purchase ownership mismatch", () => Error("Purchase ownership mismatch")],
+    ["Apple's transaction-not-found 404", () => new APIException(404, APIError.TRANSACTION_ID_NOT_FOUND)],
+    ["Apple's original-transaction-not-found 404", () => new APIException(404, APIError.ORIGINAL_TRANSACTION_ID_NOT_FOUND)],
+    ["Apple's account-not-found 404", () => new APIException(404, APIError.ACCOUNT_NOT_FOUND)],
+    ["Apple's invalid-transaction 400", () => new APIException(400, APIError.INVALID_TRANSACTION_ID)],
+    ["Apple's invalid-original-transaction 400", () => new APIException(400, APIError.INVALID_ORIGINAL_TRANSACTION_ID)],
+  ])("records a Sandbox row as lapsed after %s", async (_name, failure) => {
+    db.rows.mockResolvedValue([activeSandbox()]);
+    currentAppleStatus.mockRejectedValue(failure());
+    const response = await subscription(request("pro-subscription"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: null, productId: null });
+    expect(lapses()).toEqual([[expect.objectContaining({ p_environment: "Sandbox", p_original: "2", p_active_until: null })]]);
+  });
+
+  it("still fails closed when a stale Production row can't be checked", async () => {
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    db.rows.mockResolvedValue([
+      { environment: "Sandbox", original_transaction_id: "2", product_id: PRO_MONTHLY, checked_at: old },
+      { environment: "Production", original_transaction_id: "1", product_id: PRO_MONTHLY, checked_at: old },
+    ]);
+    currentAppleStatus.mockRejectedValue(Error("Apple unavailable"));
+    expect((await subscription(request("pro-subscription"))).status).toBe(503);
+  });
+});
+
+describe("one Apple Account on two athlete accounts", () => {
+  const other = owner.replace("0001", "0002");
+  const old = () => new Date(Date.now() - 3_600_000).toISOString();
+  const soon = () => new Date(Date.now() + 100_000).toISOString();
+
+  it("says when a purchase belongs to another account instead of crediting it", async () => {
+    store.verifier.verifyAndDecodeTransaction.mockResolvedValueOnce({ ...tx, appAccountToken: other.toUpperCase() });
+    const response = await subscription(request("pro-subscription", { transaction: "theirs" }));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ ownedByAnotherAccount: true });
+    store.verifier.verifyAndDecodeTransaction.mockResolvedValueOnce({ ...tx, productId: "another.subscription" });
+    expect(await (await subscription(request("pro-subscription", { transaction: "other-product" }))).json()).not.toHaveProperty("ownedByAnotherAccount");
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+
+  it("drops a row Apple now credits to another athlete, hands it over, and keeps the caller's other rows", async () => {
+    const until = soon();
+    const rows = [
+      { environment: "Production", original_transaction_id: "101", product_id: PRO_MONTHLY, active_until: soon(), checked_at: old() },
+      { environment: "Production", original_transaction_id: "202", product_id: PRO_MONTHLY, active_until: until, checked_at: old() },
+    ];
+    db.rows.mockResolvedValue(rows);
+    const handover = { p_owner: other, p_original: "101", p_purchased_at: new Date().toISOString() };
+    currentAppleStatus.mockImplementation(async (_store, _owner, original) => {
+      if (original === "101") throw new OwnedElsewhere(handover);
+      return { p_owner: owner, p_original: original };
+    });
+    const response = await subscription(request("pro-subscription"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: until, productId: PRO_MONTHLY, ownedByAnotherAccount: true });
+    expect(db.admitted).toHaveBeenCalledWith(other);
+    expect(db.apply.mock.calls).toEqual([[handover], [{ p_owner: owner, p_original: "202" }]]);
+  });
+
+  it("keeps a moved row from the caller even when its new owner has no account here", async () => {
+    db.rows.mockResolvedValue([{ environment: "Production", original_transaction_id: "101", product_id: PRO_MONTHLY, active_until: soon(), checked_at: old() }]);
+    db.admitted.mockImplementation(async athlete => athlete === owner);
+    currentAppleStatus.mockRejectedValue(new OwnedElsewhere({ p_owner: other }));
+    expect(await (await subscription(request("pro-subscription"))).json()).toEqual({ owner, activeUntil: null, productId: null, ownedByAnotherAccount: true });
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+
+  it("answers a replayed purchase that another athlete has since taken over", async () => {
+    currentAppleStatus.mockRejectedValue(new OwnedElsewhere({ p_owner: other }));
+    const response = await subscription(request("pro-subscription", { transaction: "older" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ owner, activeUntil: null, productId: null, ownedByAnotherAccount: true });
+  });
+
+  it("still fails the request when Apple can't be reached", async () => {
+    db.rows.mockResolvedValue([{ environment: "Production", original_transaction_id: "101", checked_at: old() }]);
+    currentAppleStatus.mockRejectedValue(new Error("Apple unavailable"));
+    expect((await subscription(request("pro-subscription"))).status).toBe(503);
+  });
+
+  it("moves a chain claimed by another athlete when a notification names an admitted account", async () => {
+    const post = () => notification(request("pro-store-notifications", { signedPayload: "notification" }));
+    db.rows.mockResolvedValue([{ user_id: other }]);
+    db.admitted.mockResolvedValueOnce(false);
+    expect((await post()).status).toBe(200);
+    expect(db.rows).toHaveBeenCalledWith({ original_transaction_id: "eq.101", environment: "eq.Production" });
+    expect(currentAppleStatus).not.toHaveBeenCalled();
+    expect((await post()).status).toBe(200);
+    expect(currentAppleStatus).toHaveBeenCalledWith(store, owner, "101");
+    expect(db.apply).toHaveBeenCalledWith({ p_owner: owner });
   });
 });
 
@@ -107,6 +341,14 @@ describe("internal TestFlight backend", () => {
     db.admitted.mockResolvedValue(false);
     expect((await stagingSubscription()).status).toBe(403);
     expect(appleStore).not.toHaveBeenCalled(); expect(db.rows).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Apple Sandbox can't be reached, since Sandbox is this backend's only store", async () => {
+    db.rows.mockResolvedValue([{ environment: "Sandbox", original_transaction_id: "2", product_id: PRO_MONTHLY,
+      active_until: new Date(Date.now() + 900_000).toISOString(), checked_at: new Date(Date.now() - 3_600_000).toISOString() }]);
+    currentAppleStatus.mockRejectedValue(Error("Sandbox unavailable"));
+    expect((await stagingSubscription()).status).toBe(503);
+    expect(db.apply).not.toHaveBeenCalled();
   });
 
   it("rejects a live notification at staging before verifying it and ignores unenrolled or unadmitted accounts", async () => {

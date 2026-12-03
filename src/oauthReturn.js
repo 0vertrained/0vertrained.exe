@@ -8,7 +8,8 @@
 //   Whoop   /?whoop=connected#/settings          /?whoop_error=<code>#/settings
 //   Strava  /?strava=connected#/settings         /?strava_error=<code>#/settings
 // A bare /settings or #/settings (the links older builds rendered) opens
-// Integrations too.
+// Integrations too. The iPhone app confirms its connections itself
+// (src/integrations/openProvider.js) and then opens the same addresses.
 //
 // readOAuthReturn() says where to land and what to say there; App opens
 // Settings → Integrations with that line once the account has loaded, then
@@ -38,6 +39,17 @@ const CONNECTED_COPY = {
 // strava_token_<status>, so anything about tokens, grants or a rejected
 // request reads as a sign-in that couldn't be completed.
 function reasonFor(code) {
+  // A connection links only in the browser that started it, or, from the
+  // iPhone app, only for the account that started it, and a provider account
+  // links to one 0VERTRAINED account. One code covers all three on purpose.
+  if (code === "state_token_mismatch") return "it was started in another browser or account, or that account is linked to another 0VERTRAINED account";
+  // The iPhone app's confirm step (src/integrations/openProvider.js).
+  if (code === "state_expired") return "the sign-in expired";
+  if (code === "not_authenticated") return "you were signed out";
+  if (code === "connection_failed") return "the connection couldn't be finished";
+  // The iPhone app links only an Oura account it can name (oura-auth.js).
+  // Oura's 403 on personal_info means either cause, so both are named.
+  if (code === "oura_personal_scope_missing") return "it didn't share Personal info (which 0VERTRAINED uses only to check which Oura account this is), or your Oura Membership isn't active";
   if (code === "access_denied") return "access wasn't granted";
   if (code === "network_error") return "the provider couldn't be reached";
   if (code === "server_error" || code === "temporarily_unavailable") return "the provider had a temporary problem";
@@ -46,6 +58,12 @@ function reasonFor(code) {
   if (code === "storage_failed" || code === "token_store_failed") return "the connection couldn't be saved";
   if (code.includes("token") || code.includes("grant") || code === "badrequest" || code === "unauthorized") return "the sign-in couldn't be completed";
   return null;
+}
+
+// What to do next, when trying again needs more than tapping Connect.
+function nextStepFor(code) {
+  if (code === "oura_personal_scope_missing") return "Check your membership in the Oura app, then connect again below and leave Personal info on.";
+  return "You can try again below.";
 }
 
 /**
@@ -63,7 +81,7 @@ export function readOAuthReturn(loc) {
       const detail = reason ? `: ${reason}` : code ? ` (${code})` : "";
       return {
         section: "integrations",
-        notice: { provider: p.id, status: "error", tone: "error", text: `${p.label} didn't connect${detail}. You can try again below.` },
+        notice: { provider: p.id, status: "error", tone: "error", text: `${p.label} didn't connect${detail}. ${nextStepFor(code)}` },
       };
     }
     if (p.connected(params)) {

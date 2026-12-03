@@ -4,7 +4,12 @@
 // client errors queue client-side and flush after login instead. Every field
 // is clamped server-side regardless of what the client claims.
 //
+// Only admitted accounts (with a profile row) may write: an auth user created
+// outside the app's signup has a valid JWT but no profile.
+//
 // Required env: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
+
+import { hasProfile } from "./_profile.js";
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -41,6 +46,12 @@ export default async (req) => {
   let body;
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
   if (!body?.message) return json({ error: "Missing message" }, 400);
+
+  try {
+    if (!await hasProfile(SUPABASE_URL, SERVICE_ROLE_KEY, userId)) return json({ error: "Finish creating your account first." }, 403);
+  } catch {
+    return json({ error: "Account check failed" }, 502);
+  }
 
   // Per-user daily flood cap. This endpoint is JWT-gated but was
   // otherwise uncapped, so one authenticated client (a crash loop, or a

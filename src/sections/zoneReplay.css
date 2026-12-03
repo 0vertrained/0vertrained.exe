@@ -5,5 +5,5 @@
 .zone-replay .zone-observed { fill: var(--ink-2, currentColor); }
 .zone-replay .zone-above { fill: var(--caution); }
 .zone-replay line { stroke: currentColor; stroke-width: 2; }
-.zone-replay input { width: 100%; min-height: 28px; margin: 0; }
+.zone-replay input { width: 100%; min-height: 44px; margin: 0; }
 .zone-leg { display: flex; justify-content: space-between; gap: .75rem; flex-wrap: wrap; padding: .35rem 0; }

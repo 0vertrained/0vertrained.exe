@@ -3,15 +3,16 @@ import { describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync, X509Certificate } from "node:crypto";
 import { rootCertificates } from "node:tls";
 import { Environment, Status, Type } from "@apple/app-store-server-library";
-import { appleStore, bestEntitlement, belongsTo, currentAppleStatus, environmentFor, storeDatabase, verifyAthlete } from "../functions/_store-subscription";
+import { OwnedElsewhere, appleStore, bestEntitlement, belongsTo, currentAppleStatus, environmentsFor, storeDatabase, verifyAthlete } from "../functions/_store-subscription";
 import { PRO_MONTHLY } from "../../src/billing/products";
 
 const owner = "a02cd4bb-0000-4000-a000-000000000001";
 const bundleId = "com.ramimartinez.overtrained";
 const expiresDate = Date.now() + 120_000;
 const original = "10000000001";
+const purchaseDate = Date.now() - 60_000;
 const tx = { bundleId, appAccountToken: owner.toUpperCase(), productId: PRO_MONTHLY, originalTransactionId: original,
-  type: Type.AUTO_RENEWABLE_SUBSCRIPTION, expiresDate, environment: Environment.PRODUCTION };
+  type: Type.AUTO_RENEWABLE_SUBSCRIPTION, expiresDate, purchaseDate, environment: Environment.PRODUCTION };
 function apple(status, change = {}, renewal = {}) {
   return { environment: Environment.PRODUCTION, api: { getAllSubscriptionStatuses: vi.fn(async () => ({
     data: [{ lastTransactions: [{ status, originalTransactionId: original, signedTransactionInfo: "tx", signedRenewalInfo: "renewal" }] }],
@@ -40,12 +41,20 @@ describe("Apple-verified Pro access", () => {
       { type: Type.CONSUMABLE }, { productId: "another.subscription" }, { environment: Environment.SANDBOX }]) {
       expect(belongsTo({ ...tx, ...delta }, owner, Environment.PRODUCTION)).toBe(false);
     }
-    expect(environmentFor(owner, "live", {})).toBe(Environment.PRODUCTION);
-    expect(environmentFor(owner, "live", { PRO_SANDBOX_ATHLETES: owner })).toBe(Environment.SANDBOX);
+  });
+  it("verifies live purchases in Production, then Sandbox; the TestFlight backend serves only listed testers", () => {
+    for (const env of [{}, { PRO_SANDBOX_ATHLETES: owner }]) {
+      expect(environmentsFor(owner, "live", env)).toEqual([Environment.PRODUCTION, Environment.SANDBOX]);
+    }
+    expect(environmentsFor(owner, "testflight", { PRO_SANDBOX_ATHLETES: "other, " + owner.toUpperCase() })).toEqual([Environment.SANDBOX]);
+    expect(environmentsFor(owner, "testflight", {})).toEqual([]);
+    expect(environmentsFor("not-a-uuid", "live", {})).toEqual([]);
+    expect(environmentsFor(owner, null, { PRO_SANDBOX_ATHLETES: owner })).toEqual([]);
   });
   it("resolves present status with Apple before accepting even a verified purchase", async () => {
     const store = apple(Status.ACTIVE);
-    expect((await currentAppleStatus(store, owner, original)).p_active_until).toBe(new Date(expiresDate).toISOString());
+    expect(await currentAppleStatus(store, owner, original)).toMatchObject({ p_owner: owner, p_environment: Environment.PRODUCTION,
+      p_active_until: new Date(expiresDate).toISOString(), p_purchased_at: new Date(purchaseDate).toISOString() });
     expect(store.api.getAllSubscriptionStatuses).toHaveBeenCalledWith(original);
     expect(store.verifier.verifyAndDecodeTransaction).toHaveBeenCalledWith("tx");
     for (const state of [Status.REVOKED, Status.EXPIRED, Status.BILLING_RETRY]) {
@@ -64,6 +73,17 @@ describe("Apple-verified Pro access", () => {
     await expect(currentAppleStatus(store, owner, original)).rejects.toThrow();
     await expect(currentAppleStatus(apple(Status.ACTIVE), owner, "wrong")).rejects.toThrow();
     await expect(currentAppleStatus(apple(Status.ACTIVE, { appAccountToken: null }), owner, original)).rejects.toThrow();
+    await expect(currentAppleStatus(apple(Status.ACTIVE, { productId: "another.subscription" }), owner, original)).rejects.not.toBeInstanceOf(OwnedElsewhere);
+  });
+  it("reports the athlete Apple's newest transaction names when it isn't the caller", async () => {
+    const other = owner.replace("0001", "0002");
+    const moved = await currentAppleStatus(apple(Status.ACTIVE, { appAccountToken: other }), owner, original).catch(error => error);
+    expect(moved).toBeInstanceOf(OwnedElsewhere);
+    expect(moved.state).toMatchObject({ p_owner: other, p_original: original, p_active_until: new Date(expiresDate).toISOString(),
+      p_purchased_at: new Date(purchaseDate).toISOString() });
+    const unnamed = await currentAppleStatus(apple(Status.ACTIVE, { appAccountToken: null }), owner, original).catch(error => error);
+    expect(unnamed).toBeInstanceOf(OwnedElsewhere);
+    expect(unnamed.state).toBeNull();
   });
   it("can expire or refund an entitlement while allowing a separate active subscription", () => {
     const active = { active_until: new Date(expiresDate).toISOString(), product_id: PRO_MONTHLY };

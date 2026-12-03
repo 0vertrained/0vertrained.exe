@@ -76,6 +76,21 @@ ids and secrets, VAPID keys, the token encryption key, the Ollama key, `OURA_SYN
 at the top of each function for what it needs. Apply `supabase/schema.sql`, then the migrations, in the
 Supabase SQL editor.
 
+Apply the newest migrations in this order, after `migration_v39_store_subscriptions.sql` and before deploying
+the functions that use them:
+
+1. `migration_v40_store_subscription_takeover.sql`: a newer App Store purchase moves a subscription to the
+   account that made it, and each row keeps its App Store environment.
+2. `migration_v41_profile_required_writes.sql`: inserting or updating entries needs the athlete's profile.
+3. `migration_v42_entry_versions.sql`: every entry update gets a new version, and `ovt_save_entry` saves a day
+   only over the version it was built on. Each save writes a receipt for its id to `entry_save_receipts` in the
+   same transaction (kept 90 days), so a save whose answer was lost is never written or merged in twice. Until
+   it is installed, the app replaces the whole day as before.
+4. `migration_v43_native_oauth_confirm.sql`: the server side of confirming a provider connection started in
+   the iPhone app, and `connected_accounts.refresh_started_at`, the lease that lets one Oura or WHOOP token
+   refresh at a time spend a link's refresh token. Until it is installed, refreshes run without the lease and a
+   connection never releases a link another account holds.
+
 ### Beta workout activation report
 
 From an operator shell with `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` set, run

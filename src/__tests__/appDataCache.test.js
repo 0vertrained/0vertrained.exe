@@ -1,10 +1,15 @@
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import {
   readCache,
   writeCache,
+  writeCacheSoon,
+  flushCacheWrites,
   clearCache,
   invalidateCache,
   getCacheStatus,
+  trimCachedHistory,
+  cachedOwners,
+  CACHE_WRITE_DELAY_MS,
 } from "../appDataCache";
 
 describe("appDataCache — read/write/clear", () => {
@@ -267,5 +272,82 @@ describe("appDataCache — getCacheStatus", () => {
     const status = getCacheStatus(userId);
     expect(status.cached).toBe(true);
     expect(status.stale).toBe(false);
+  });
+});
+
+describe("appDataCache — coalesced writes", () => {
+  const stored = (userId = "user-123") => JSON.parse(localStorage.getItem(`ovt-cache-${userId}`));
+  const snapshot = (n) => ({ entries: { "2026-11-30": { n } }, program: {}, settings: { theme: "terminal" }, myUsername: "athlete" });
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    flushCacheWrites();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("serializes the history once after a pause, with the latest edit", () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    for (let n = 1; n <= 20; n += 1) writeCacheSoon("user-123", snapshot(n));
+    expect(setItem).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(CACHE_WRITE_DELAY_MS);
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(stored().entries["2026-11-30"].n).toBe(20);
+  });
+
+  it("lets a reader see the waiting write, and a direct write or a sign-out replace it", () => {
+    writeCacheSoon("user-123", snapshot(1));
+    expect(readCache("user-123").entries["2026-11-30"].n).toBe(1);
+    writeCacheSoon("user-123", snapshot(2));
+    writeCache("user-123", snapshot(3));
+    vi.advanceTimersByTime(CACHE_WRITE_DELAY_MS);
+    expect(stored().entries["2026-11-30"].n).toBe(3);
+    writeCacheSoon("user-123", snapshot(4));
+    clearCache("user-123");
+    vi.advanceTimersByTime(CACHE_WRITE_DELAY_MS);
+    expect(localStorage.getItem("ovt-cache-user-123")).toBeNull();
+  });
+
+  it("writes what's waiting when the page is hidden or closed", () => {
+    writeCacheSoon("user-123", snapshot(1));
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(stored().entries["2026-11-30"].n).toBe(1);
+    visibility.mockRestore();
+    writeCacheSoon("user-456", snapshot(2));
+    window.dispatchEvent(new Event("pagehide"));
+    expect(stored("user-456").entries["2026-11-30"].n).toBe(2);
+  });
+});
+
+describe("appDataCache — making room for unsent edits", () => {
+  const day = (offset) => {
+    const d = new Date();
+    d.setDate(d.getDate() - offset);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  beforeEach(() => localStorage.clear());
+  afterEach(() => vi.restoreAllMocks());
+
+  it("drops older cached days, then all of them, keeping the settings and program for offline launches", () => {
+    writeCache("user-123", { entries: { [day(0)]: { a: 1 }, [day(10)]: { b: 2 }, [day(200)]: { c: 3 } }, program: { Monday: {} }, settings: { theme: "terminal" }, myUsername: "athlete" });
+    expect(trimCachedHistory("user-123", 30)).toBe(true);
+    expect(Object.keys(readCache("user-123").entries)).toEqual([day(0), day(10)]);
+    expect(trimCachedHistory("user-123", 30)).toBe(false);
+    expect(trimCachedHistory("user-123", 0)).toBe(true);
+    expect(readCache("user-123")).toMatchObject({ entries: {}, program: { Monday: {} }, settings: { theme: "terminal" }, myUsername: "athlete" });
+    expect(trimCachedHistory("user-123", 0)).toBe(false);
+    expect(trimCachedHistory("nobody", 0)).toBe(false);
+  });
+
+  it("removes an unreadable cache and lists the accounts cached on this device", () => {
+    localStorage.setItem("ovt-cache-user-123", "{broken");
+    writeCache("user-456", { entries: {}, settings: {} });
+    expect(cachedOwners().sort()).toEqual(["user-123", "user-456"]);
+    expect(trimCachedHistory("user-123")).toBe(true);
+    expect(localStorage.getItem("ovt-cache-user-123")).toBeNull();
   });
 });

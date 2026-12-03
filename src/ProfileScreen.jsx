@@ -11,6 +11,7 @@ import { copyToClipboard } from "./clipboard";
 import { DEFAULT_COACH_PREFERENCES, normalizeCoachPreferences, mergeCoachPreferences, buildCoachMemoryExport, summarizeRecentTrend } from "./coachMemory";
 import { readClinicianGuardrails } from "./clinicianGuardrails";
 import { pushSupportState, getExistingSubscription } from "./push";
+import { LOCAL_REMINDERS, hasLocalReminders, readReminderPrefs } from "./reminders/localReminders";
 import { APP_VERSION } from "./appMeta";
 import { NotificationsCard } from "./NotificationsCard";
 import { ClinicianGuardrailsCard } from "./ClinicianGuardrailsCard";
@@ -61,7 +62,7 @@ function CoachSettings({ settings, allData, onSaveCoachPreferences, onSaveCoachi
       <div className="main" style={{ gap: 16 }}>
         <section aria-labelledby="coach-memory" style={column(16)}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 48 }}>
-            <span className="kv grow"><span id="coach-memory" className="t-bs">Coach memory</span><span className="t-s c2">Let the coach use the preferences below</span></span>
+            <span className="kv grow"><span id="coach-memory" className="t-bs">Coach memory</span><span className="t-s c2">Keep the preferences below for coaching</span></span>
             <Switch checked={draft.enabled === true} onChange={(value) => update("enabled", value)} labelledBy="coach-memory" />
           </div>
           <Choice id="coach-tone" label="Tone" list={TONES} value={draft.tone} onChange={(value) => update("tone", value)} />
@@ -81,7 +82,7 @@ function CoachSettings({ settings, allData, onSaveCoachPreferences, onSaveCoachi
             <button type="button" className="btn btn-s btn-sm" onClick={reset}>Reset</button>
           </div>
           {fallbackText && <textarea className="input area" readOnly rows={7} value={fallbackText} onFocus={(event) => event.target.select()} aria-label="Coach memory, to copy" />}
-          <p className="t-s c2">These change how the coach talks to you and what it weighs. They never change your program, your scores or what stays private. Copy puts the preferences and a short summary of recent training on your clipboard.</p>
+          <p className="t-s c2">These are saved with your account for future coaching. Coach replies don’t use them yet. They never change your program, your scores or what stays private. Copy puts the preferences and a short summary of recent training on your clipboard.</p>
         </section>
         <ClinicianGuardrailsCard settings={settings} onSaveCoachingSettings={onSaveCoachingSettings} showToast={showToast} />
       </div>
@@ -112,20 +113,26 @@ function YourData({ onDelete, demoMode, exportJSON, exportCSV, fileRef, fileImpo
   );
 }
 
-// What the Notifications row says before it is opened.
-function useNotificationsLine() {
+// What the Notifications row says before it is opened. The iPhone app sets
+// its own reminders, which are on when any one of them is.
+function useNotificationsLine(owner) {
+  const local = hasLocalReminders();
   const [line, setLine] = useState(() => (pushSupportState().supported ? "Off" : "Not available here"));
   useEffect(() => {
-    if (!pushSupportState().supported) return undefined;
+    if (local || !pushSupportState().supported) return undefined;
     let alive = true;
     getExistingSubscription().then((sub) => { if (alive) setLine(sub ? "On" : "Off"); }).catch(() => {});
     return () => { alive = false; };
-  }, []);
+  }, [local]);
+  if (local) {
+    const prefs = readReminderPrefs(owner);
+    return LOCAL_REMINDERS.some(({ id }) => prefs[id]) ? "On" : "Off";
+  }
   return line;
 }
 
 export function ProfileScreen({ owner, view = "home", onView, username = null, demoMode = false, settings, allData, showToast, onSettings, onLogout, onDelete, exportJSON, exportCSV, fileRef, fileImportError, onPasteImport, onSaveCoachPreferences, onSaveCoachingSettings }) {
-  const notifications = useNotificationsLine();
+  const notifications = useNotificationsLine(owner);
 
   if (view === "notifications") {
     return <div className="shell" data-screen="profile-notifications"><div className="main" style={{ gap: 16 }}><NotificationsCard owner={owner} showToast={showToast} /></div></div>;
@@ -144,7 +151,7 @@ export function ProfileScreen({ owner, view = "home", onView, username = null, d
       <div className="main" style={{ gap: 16 }}>
         <div className="kv" style={{ gap: 2 }}>
           <h2 className="t-title">{demoMode ? "Demo" : username || "Your account"}</h2>
-          <p className="t-s c2">{demoMode ? "Sample data. Nothing you change here is saved." : "Beta build. Signed in on this device."}</p>
+          <p className="t-s c2">{demoMode ? "Sample data. Nothing you change here is saved." : "Signed in on this device."}</p>
         </div>
         <ul className="rows" style={rowsTop}>
           <li><LinkRow label="Notifications" sub={notifications} onClick={() => onView?.("notifications")} /></li>

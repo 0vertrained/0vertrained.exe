@@ -95,6 +95,34 @@ describe("race rehearsal course map", () => {
     expect(map.dragging.enabled()).toBe(true);
   });
 
+  describe("a new course with no route yet", () => {
+    const key = "0vt.courseMapView.v1.athlete";
+    afterEach(() => localStorage.clear());
+
+    it("opens on the last view and remembers where the athlete looks, without asking for location", () => {
+      const geo = vi.fn();
+      vi.stubGlobal("navigator", Object.create(navigator, { geolocation: { value: { getCurrentPosition: geo } } }));
+      localStorage.setItem(key, JSON.stringify({ center: [39.74, -104.99], zoom: 12 }));
+      const { map } = mount({ points: [], viewKey: key });
+      expect(map.getZoom()).toBe(12);
+      expect(map.getCenter().lat).toBeCloseTo(39.74, 2);
+      act(() => { map.setView([40.01, -105.27], 14, { animate: false }); });
+      expect(JSON.parse(localStorage.getItem(key))).toMatchObject({ zoom: 14 });
+      expect(geo).not.toHaveBeenCalled();
+    });
+
+    it("frames the saved course first", () => {
+      localStorage.setItem(key, JSON.stringify({ center: [39.74, -104.99], zoom: 12 }));
+      const { map } = mount({ points: [], startPoints: points, viewKey: key });
+      expect(map.getBounds().contains(L.latLng(points[1].lat, points[1].lon))).toBe(true);
+      expect(map.getZoom()).toBeGreaterThan(12);
+    });
+
+    it("shows the world when there is nothing to go on", () => {
+      expect(mount({ points: [], viewKey: key }).map.getZoom()).toBe(2);
+    });
+  });
+
   it("moves the correct waypoint and supports closing a circuit at the start", () => {
     const move = vi.fn(), add = vi.fn();
     const { map } = mount({ points, mode: "draw", onMovePoint: move, onAddPoint: add });

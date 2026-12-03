@@ -1,9 +1,9 @@
-import { openProvider } from "./integrations/openProvider";
+import { START_FAILED, connectsInApp, openProvider } from "./integrations/openProvider";
 import { ProOffer } from "./billing/ProOffer";
 import { usePro } from "./billing/useProSubscription";
 import { weightUnit } from "./weightUnits";
 import { Fragment, useState, useEffect, useRef } from "react";
-import { THEMES, PRIMARY_THEMES } from "./theme";
+import { THEMES, THEME_CHOICES, SYSTEM_THEME } from "./theme";
 import { FoldRow, Flow, Icon, LinkRow, Seg, Switch, TopBar } from "./ui/ledger";
 import { DIETARY_TAGS } from "./mealPlan";
 import { getOuraAuthUrl, disconnectOura, getOuraSyncEvents, getOuraTokenStatus, getOuraSyncCounts, syncOuraNow } from "./oura";
@@ -29,6 +29,12 @@ import { useMediaQuery, BROADSHEET_QUERY } from "./ui/useMediaQuery";
 
 const GOAL_LABELS = Object.fromEntries(ONBOARDING_GOALS.map(g => [g.id, g.label]));
 const DATA_MODE_LABELS = Object.fromEntries(ONBOARDING_DATA_MODES.map(m => [m.id, m.label]));
+
+// Why a connection didn't open: it never started (no session, or the server
+// gave no sign-in address), or the athlete closed the provider's sign-in.
+const connectFailure = (error, label) => error?.code === START_FAILED
+  ? `Could not start ${label} connection.`
+  : "Connection closed. You can try again.";
 
 // A provider's sync events, newest first: metadata only, never payloads.
 // `showCounts` adds each event's record counts (Whoop reports them).
@@ -310,8 +316,9 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
 
   const handleStravaConnect = async () => {
     setStravaMsg("");
-    const url = await getStravaAuthUrl();
-    if (url) await openProvider(url, "strava").catch(() => setStravaMsg("Connection closed. You can try again."));
+    const inApp = connectsInApp("strava");
+    const url = inApp ? null : await getStravaAuthUrl();
+    if (inApp || url) await openProvider(url, "strava").catch(error => setStravaMsg(connectFailure(error, "Strava")));
     else setStravaMsg("Could not start Strava connection.");
   };
 
@@ -349,8 +356,9 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
 
   const handleWhoopConnect = async () => {
     setWhoopMsg("");
-    const url = await getWhoopAuthUrl();
-    if (url) await openProvider(url, "whoop").catch(() => setWhoopMsg("Connection closed. You can try again."));
+    const inApp = connectsInApp("whoop");
+    const url = inApp ? null : await getWhoopAuthUrl();
+    if (inApp || url) await openProvider(url, "whoop").catch(error => setWhoopMsg(connectFailure(error, "Whoop")));
     else setWhoopMsg("Could not start Whoop connection.");
   };
 
@@ -411,8 +419,9 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
 
   const handleOuraConnect = async () => {
     setOuraMsg("");
-    const url = await getOuraAuthUrl();
-    if (url) await openProvider(url, "oura").catch(() => setOuraMsg("Connection closed. You can try again."));
+    const inApp = connectsInApp("oura");
+    const url = inApp ? null : await getOuraAuthUrl();
+    if (inApp || url) await openProvider(url, "oura").catch(error => setOuraMsg(connectFailure(error, "Oura")));
     else setOuraMsg("Could not start Oura connection.");
   };
 
@@ -568,8 +577,8 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
       </section>
       <div style={column(6)}>
         <span id="set-theme" className="lbl">Theme</span>
-        <Seg labelledBy="set-theme" options={PRIMARY_THEMES.map((id) => THEMES[id]).filter(Boolean).map((theme) => ({ value: theme.id, label: theme.desc }))} value={currentTheme || "whitepaperLight"} onChange={(id) => onThemeChange?.(id)} />
-        <p className="t-s c2">Changes at once, and is kept for this device.</p>
+        <Seg labelledBy="set-theme" options={THEME_CHOICES.map((id) => ({ value: id, label: id === SYSTEM_THEME ? "System" : THEMES[id].desc }))} value={THEMES[currentTheme]?.id || SYSTEM_THEME} onChange={(id) => onThemeChange?.(id)} />
+        <p className="t-s c2">Changes at once and is saved to your account. System follows this device’s light or dark setting.</p>
       </div>
       <ul className="rows" style={{ borderTop: "1px solid var(--line)" }}>
         <li><LinkRow label="Supplements" sub={supps.length ? supps.join(", ") : "None yet"} onClick={() => setSection("supps")} /></li>

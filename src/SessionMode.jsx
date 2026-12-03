@@ -308,15 +308,16 @@ function WorkoutRunner({
     () => progressionExercise ? getLastPerformance(allData, progressionExercise.name, todayKey) : null,
     [allData, progressionExercise, todayKey]
   );
+  const unit = weightUnit(settings);
   const prescription = useMemo(
-    () => exercise ? sessionPrescription({ data: allData, exercise, performedName, dateKey: todayKey }) : null,
-    [allData, exercise, performedName, todayKey]
+    () => exercise ? sessionPrescription({ data: allData, exercise, performedName, dateKey: todayKey, unit }) : null,
+    [allData, exercise, performedName, todayKey, unit]
   );
   const nextPrescription = useMemo(
     () => progressionExercise && !exercise.adaptivePrescription && isExerciseHandled(exercise, exData)
-      ? buildExercisePrescription({ data: allData, exercise: progressionExercise, todayKey, currentSession: { date: todayKey, sets, performedName } })
+      ? buildExercisePrescription({ data: allData, exercise: progressionExercise, todayKey, currentSession: { date: todayKey, sets, performedName }, unit })
       : null,
-    [allData, progressionExercise, todayKey, sets, performedName, exercise, exData]
+    [allData, progressionExercise, todayKey, sets, performedName, exercise, exData, unit]
   );
   const lastRaw = useMemo(
     () => progressionExercise ? lastSessionSets(allData, progressionExercise.name, todayKey) : null,
@@ -328,7 +329,6 @@ function WorkoutRunner({
   );
   const latestWarmup = Array.isArray(exData.warmupSets) ? exData.warmupSets.reduce((latest, entry) =>
     entry?.at && (!latest || entry.at > latest.at) ? entry : latest, null) : null;
-  const unit = weightUnit(settings);
   const workingWeight = Number.parseFloat(sets[activeSetIndex]?.weight) || prescriptionWeightAt(prescription, activeSetIndex)
     || latestWarmup?.workingWeight || null;
   const barbell = usesStandardBarbell(performedName);
@@ -436,7 +436,7 @@ function WorkoutRunner({
 
     const { completed, nextSets, exerciseComplete, exData: logged } = completeSet({
       exData, sets, setIndex, set: current, exercise, progressionExercise, prescription,
-      data: allData, todayKey, performedName, selectedSource: choice || source?.key || "manual",
+      data: allData, todayKey, performedName, selectedSource: choice || source?.key || "manual", unit,
     });
     pulse.current?.logSet({ name: exercise.name, index: setIndex, completedAt: completed.completedAt, mode: resolveTrackingMode(progressionExercise) });
     saveExercise(logged);

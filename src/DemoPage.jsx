@@ -113,13 +113,13 @@ export default function DemoPage({ onClose, signedIn = false }) {
 
           <section aria-labelledby="demo-private" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <h2 id="demo-private" className="t-title">Your log is yours</h2>
-            <p className="t-b">No ads, and your data is never sold. Oura and Whoop are optional, and their tokens stay on the server. The coach reads a short summary of your training and recovery, not your wearable tokens or your full log. <a className="u" href={PRIVACY_HREF}>Read the privacy policy</a>.</p>
+            <p className="t-b">No ads, and your data is never sold. Oura and Whoop are optional, and their tokens stay on the server. The coach gets the question you type. Recent lifting sets, today’s nutrition totals and any clinician instructions go with it only when you tick them, and wearable data never does. <a className="u" href={PRIVACY_HREF}>Read the privacy policy</a>.</p>
           </section>
 
           {!signedIn && (
             <section aria-labelledby="demo-start" className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <h2 id="demo-start" className="t-title">Try it with your own training</h2>
-              <p className="t-b c2">No email needed. Places in the beta are limited.</p>
+              <p className="t-b c2">No email needed.</p>
               <a className="btn btn-p btn-b" href="#signup">Create an account</a>
               <a className="btn btn-s btn-b" href="#signin">Sign in</a>
             </section>

@@ -67,6 +67,18 @@ describe("does not fabricate trends without enough data", () => {
 
 // ── Trends compute with ≥2 points ─────────────────────────────────────────────
 
+describe("reads latest values in their units", () => {
+  it("shows HRV in ms and sleep in hours and minutes", () => {
+    const res = buildWearableTrendNotes({
+      ouraData: ouraSeries([{ hrv: 45, sleepSec: 25200 }, { hrv: 48, sleepSec: 26000 }, { hrv: 58, sleepSec: 26100 }, { hrv: 62, sleepSec: 26172 }]),
+    });
+    const note = (metric) => res.notes.find((n) => n.metric === metric).note;
+    expect(note("hrv")).toMatch(/· latest 62 ms$/);
+    expect(note("sleep")).toMatch(/· latest 7 h 16 min$/);
+    expect(note("rhr")).toMatch(/· latest 50 bpm$/);
+  });
+});
+
 describe("computes conservative trends with enough data", () => {
   it("detects a rising HRV trend and labels the source", () => {
     const res = buildWearableTrendNotes({

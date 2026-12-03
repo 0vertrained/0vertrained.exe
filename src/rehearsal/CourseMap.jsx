@@ -41,18 +41,37 @@ function nearestCourse(map, points, tap) {
   return nearest;
 }
 
+// The last place the athlete looked, so a new course opens on their area
+// instead of the whole world. Nothing here asks for location.
+function readView(key) {
+  if (!key) return null;
+  try {
+    const view = JSON.parse(localStorage.getItem(key));
+    const [lat, lon] = Array.isArray(view?.center) ? view.center : [];
+    return valid({ lat, lon }) && Number.isFinite(view.zoom) && view.zoom >= 2 && view.zoom <= 19 ? view : null;
+  } catch { return null; }
+}
+
+function writeView(key, map) {
+  const center = map.getCenter().wrap();
+  try { localStorage.setItem(key, JSON.stringify({ center: [center.lat, center.lng], zoom: map.getZoom() })); }
+  catch { /* The map still opens; it just starts wider next time. */ }
+}
+
 function tooltip(text) {
   const el = document.createElement("span");
   el.textContent = text;
   return el;
 }
 
+// With no route yet, the map frames `startPoints` (the saved course), then
+// the view remembered under `viewKey`, then the world.
 export function CourseMap({ points = EMPTY, checkpoints = EMPTY, mode = "pan", onAddPoint, onPickPoint,
-  onMovePoint, onInsertCheckpointPoint, readOnly = false }) {
+  onMovePoint, onInsertCheckpointPoint, readOnly = false, startPoints = EMPTY, viewKey = null }) {
   const element = useRef(null);
   const mapRef = useRef(null);
   const tiles = useRef(null);
-  const initial = useRef(points);
+  const initial = useRef({ points, startPoints, viewKey });
   const previous = useRef(points);
   const locationMarker = useRef(null);
   const actions = useRef({});
@@ -68,8 +87,14 @@ export function CourseMap({ points = EMPTY, checkpoints = EMPTY, mode = "pan", o
     const map = L.map(element.current, { minZoom: 2, maxZoom: 19, zoomControl: true,
       doubleClickZoom: false, scrollWheelZoom: false, zoomAnimation: false, fadeAnimation: false });
     mapRef.current = map;
-    if (initial.current.some(valid)) frameCourse(map, initial.current);
+    const start = initial.current;
+    const remembered = readView(start.viewKey);
+    if (start.points.some(valid)) frameCourse(map, start.points);
+    else if (start.startPoints.some(valid)) frameCourse(map, start.startPoints);
+    else if (remembered) map.setView(remembered.center, remembered.zoom, { animate: false });
     else map.setView([25, 0], 2);
+    const remember = () => writeView(start.viewKey, map);
+    if (start.viewKey) map.on("moveend", remember);
     map.attributionControl.setPrefix(false);
     const layer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>',
@@ -90,6 +115,7 @@ export function CourseMap({ points = EMPTY, checkpoints = EMPTY, mode = "pan", o
       mapRef.current = null;
       tiles.current = null;
       locationMarker.current = null;
+      map.off("moveend", remember);
       layer.off();
       map.remove();
     };

@@ -35,6 +35,10 @@ public class DevicePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPrese
         bridge?.viewController?.viewIfLoaded?.window ?? ASPresentationAnchor()
     }
 
+    /// Rejects with a code the page reads (src/integrations/openProvider.js):
+    /// "start_failed" when the sign-in can't open, "busy" while another is
+    /// open, "closed" when the athlete closes it or it returns elsewhere, and
+    /// "session_failed" when iOS can't show the session.
     @objc func authorizeProvider(_ call: CAPPluginCall) {
         let providerHosts = ["oura": "cloud.ouraring.com", "strava": "www.strava.com", "whoop": "api.prod.whoop.com"]
         let callbackHosts = getConfig().getString("distribution") == "store-sandbox"
@@ -47,7 +51,7 @@ public class DevicePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPrese
               let callback = URLComponents(string: redirect), callback.scheme == "https",
               let host = callback.host, callbackHosts.contains(host), callback.port == nil, callback.user == nil, callback.password == nil,
               callback.path == "/api/" + provider + "/callback" else {
-            call.reject("The provider authorization address is invalid.")
+            call.reject("The provider authorization address is invalid.", "start_failed")
             return
         }
         var entry = URLComponents()
@@ -55,23 +59,31 @@ public class DevicePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPrese
         entry.host = host
         entry.path = "/api/ios-provider"
         entry.queryItems = [URLQueryItem(name: "provider", value: provider), URLQueryItem(name: "authorize", value: raw)]
-        guard let url = entry.url else { call.reject("Could not start authorization."); return }
+        guard let url = entry.url else { call.reject("Could not start authorization.", "start_failed"); return }
         DispatchQueue.main.async { [self] in
             guard self.authorization == nil, self.bridge?.viewController?.viewIfLoaded?.window != nil else {
-                call.reject("Return to the app before starting another connection.")
+                call.reject("Return to the app before starting another connection.", "busy")
                 return
             }
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "ovt-provider") { [weak self] returned, _ in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "ovt-provider") { [weak self] returned, error in
                 self?.authorization = nil
+                if let error {
+                    if let sessionError = error as? ASWebAuthenticationSessionError, sessionError.code == .canceledLogin {
+                        call.reject("Provider authorization closed.", "closed")
+                    } else {
+                        call.reject("The provider authorization session failed.", "session_failed", error)
+                    }
+                    return
+                }
                 guard let returned, returned.scheme == "ovt-provider", returned.host == "completed",
-                      let query = returned.query else { call.reject("Provider authorization closed."); return }
+                      let query = returned.query else { call.reject("Provider authorization closed.", "closed"); return }
                 call.resolve(["search": query])
             }
             session.presentationContextProvider = self
             self.authorization = session
             if !session.start() {
                 self.authorization = nil
-                call.reject("Could not open the provider authorization session.")
+                call.reject("Could not open the provider authorization session.", "start_failed")
             }
         }
     }

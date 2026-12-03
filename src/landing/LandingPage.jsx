@@ -24,8 +24,8 @@ const SOURCES = [
 
 const AVAILABILITY = {
   checking: "Checking signup availability…",
-  paused: "Signup is paused.",
-  closed: "Registration is full.",
+  paused: "New accounts are paused right now.",
+  closed: "New accounts are paused right now.",
   unavailable: "Couldn’t check signup availability.",
 };
 

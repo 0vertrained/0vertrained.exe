@@ -11,14 +11,15 @@ describe("first workout event acknowledgements", () => {
     vi.stubEnv("SUPABASE_URL", "http://local.test");
     vi.stubEnv("SUPABASE_ANON_KEY", "synthetic-anon");
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "synthetic-role");
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ id: "owner" })));
+    // Identity, then the admitted-profile check.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ id: "owner" })).mockResolvedValueOnce(Response.json([{ id: "owner" }])));
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
   it("stores only the signed-in identity, step and original time", async () => {
     fetch.mockResolvedValueOnce(new Response(null)).mockResolvedValueOnce(new Response(null, { status: 201 }));
     const response = await handler(request({ ...marker, user_id: "other", weight: 123 }));
     expect(await response.json()).toEqual({ recorded: true });
-    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ user_id: "owner", name: marker.name, client_at: marker.at });
+    expect(JSON.parse(fetch.mock.calls[3][1].body)).toEqual({ user_id: "owner", name: marker.name, client_at: marker.at });
   });
   it("retains the client-side retry when the events table is unavailable", async () => {
     fetch.mockResolvedValueOnce(new Response(null)).mockResolvedValueOnce(new Response(null, { status: 404 }));

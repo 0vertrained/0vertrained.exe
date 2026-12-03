@@ -12,7 +12,7 @@ function describeCardio(cardio) {
     parts.push(`${minutes} min`);
     if (effort && !type.toLowerCase().includes(effort.toLowerCase())) parts.push(effort);
   } else {
-    if (Number.isFinite(miles) && miles > 0) parts.push(`${miles}mi`);
+    if (Number.isFinite(miles) && miles > 0) parts.push(`${miles} mi`);
     if (effort) parts.push(effort);
   }
   return { type, label: parts.join(" · ") || "Cardio" };

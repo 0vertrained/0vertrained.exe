@@ -103,6 +103,12 @@ describe("buildTodayDecision", () => {
     expect(out.fuelAction).toContain("400");
   });
 
+  it("writes the fuel gap as readable numbers with their units", () => {
+    const rec = { readiness: "normal", confidence: "high", reasons: [] };
+    const out = buildTodayDecision({ recommendation: rec, fuelNeeds: { stillNeedCalories: 1530.4, stillNeedProtein: 78 } });
+    expect(out.fuelAction).toBe("Add 1,530 kcal and 78 g protein before bed.");
+  });
+
   it("includes program label when present", () => {
     const rec = { readiness: "normal", confidence: "high", reasons: [] };
     const program = { type: "Upper A — Push + Triceps" };
@@ -118,7 +124,7 @@ describe("buildTodayDecision", () => {
       cardio: { type: "Short Run", miles: 1.5, effort: "Zone 2" },
     };
     const out = buildTodayDecision({ recommendation: rec, todayProgram: program });
-    expect(out.programLabel).toBe("Upper A — Push + Triceps + Short Run · 1.5mi · Zone 2");
+    expect(out.programLabel).toBe("Upper A — Push + Triceps + Short Run · 1.5 mi · Zone 2");
     expect(out.doList.some((item) => item.includes("Short Run"))).toBe(true);
   });
 

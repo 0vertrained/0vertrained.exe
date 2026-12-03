@@ -70,7 +70,9 @@ export function CourseEditor({ owner, program, initialCourse, todayKey, onSavePr
     }
     return initialCourse ? editable(initialCourse) : emptyCourse(todayKey);
   });
-  const [mode, setMode] = useState("draw");
+  // A new course opens to explore the map, so the first tap finds the area
+  // instead of planting a point.
+  const [mode, setMode] = useState(() => draft.points.length ? "draw" : "pan");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [changes, setChanges] = useState([]);
@@ -164,8 +166,11 @@ export function CourseEditor({ owner, program, initialCourse, todayKey, onSavePr
       {[["draw", "Draw route"], ["checkpoint", "Place checkpoints"], ["pan", "Explore map"]].map(([id, label]) =>
         <button key={id} type="button" className="chip" aria-pressed={mode === id} onClick={() => setMode(id)}>{label}</button>)}
     </div>
-    <CourseMap points={draft.points} checkpoints={draft.checkpoints} mode={mode} onAddPoint={add} onPickPoint={checkpoint} onMovePoint={move} onInsertCheckpointPoint={checkpoint} />
-    <p className="t-s c2">{mode === "draw" ? "Tap along the road or trail to draw it, or import a GPX track." : mode === "checkpoint" ? "Tap the course where you want a split or a station." : "Pan and zoom to inspect the course."}</p>
+    <CourseMap points={draft.points} checkpoints={draft.checkpoints} mode={mode} onAddPoint={add} onPickPoint={checkpoint} onMovePoint={move} onInsertCheckpointPoint={checkpoint}
+      startPoints={initialCourse?.points} viewKey={owner ? "0vt.courseMapView.v1." + owner : null} />
+    <p className="t-s c2">{mode === "draw" ? "Tap along the road or trail to draw it, or import a GPX track."
+      : mode === "checkpoint" ? "Tap the course where you want a split or a station."
+      : draft.points.length ? "Pan and zoom to inspect the course." : "Pan and zoom to your area, then choose Draw route."}</p>
     <div className="rr-actions">
       <span className="n grow">{((distances.at(-1) || 0) / 1000).toFixed(2)} km</span>
       <button className="btn btn-s btn-sm" type="button" onClick={() => file.current?.click()}>Import GPX</button>

@@ -1,15 +1,24 @@
 import { finishNativeProvider } from "./_ios-provider.js";
+import { claimNativeGrant, confirmResponse, holdNativeGrant, wantsNativeClient } from "./_native-oauth.js";
+import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
+import { OURA_SCOPES, providerAuthorizeUrl, resolveOuraRedirectUri } from "./_provider-authorize.js";
+import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/oura-auth.js
-import { PROVIDERS, storeProviderOAuthState, consumeProviderOAuthState, randomState, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
+import { PROVIDERS, claimTokenRefresh, storeProviderOAuthState, consumeProviderOAuthState, freeTokenRefresh, randomState, recordProviderAccount, refreshRefusal, refuseProviderAccountLink, requestTokenRefresh, resolveProviderTokens, persistProviderTokens, saveRefreshedTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 import { shapeBedtime, shapeMornings, shapeResilience, shapeStress, shapeTags } from "./_oura-extras.js";
 
 // Oura OAuth flow handler (PHASE 2)
 //
 // Endpoints:
 // • GET /api/oura/auth — initiates OAuth flow, redirects to Oura authorize URL
-// • GET /api/oura/callback — handles OAuth callback, exchanges code for tokens
+// • GET /api/oura/callback — handles OAuth callback, exchanges code for tokens.
+//   A connection the iPhone app started (?client=native at /auth) isn't
+//   linked here: its code waits for /confirm.
+// • POST /api/oura/confirm — the app confirms its connection with the
+//   athlete's session (_native-oauth.js)
 // • GET /api/oura/status — returns safe token/sync status without exposing tokens
-// • POST /api/oura/disconnect — deletes the caller's Oura tokens and cached data
+// • POST /api/oura/disconnect — revokes access at Oura (best effort), then
+//   deletes the caller's Oura tokens and cached data
 // • GET /api/oura/extras — daytime stress, resilience and the bedtime window,
 //   read live from Oura for the caller (nothing stored)
 // • GET /api/oura/tags — the caller's Oura tags and the mornings after them,
@@ -19,22 +28,20 @@ import { shapeBedtime, shapeMornings, shapeResilience, shapeStress, shapeTags } 
 // • User ownership is derived from a verified Supabase Bearer token, never query params.
 // • OAuth state is a single-use, expiring row in provider_oauth_state
 //   (consumed and deleted on callback), not a self-verifying signed token.
+// • The callback links only in the browser that started the flow
+//   (_oauth-binding.js).
 // • Client secret only in Netlify env vars (never browser).
 // • Tokens stored in Supabase via service_role key (server-to-server).
 
-const OURA_AUTH_URL = "https://cloud.ouraring.com/oauth/authorize";
 const OURA_TOKEN_URL = "https://api.ouraring.com/oauth/token";
 const OURA_API_BASE = "https://api.ouraring.com/v2/usercollection";
-
-
-// What the app asks Oura for. `tag` came later: connections made before it
-// read everything else, and /api/oura/tags asks them to reconnect.
-const OURA_SCOPES = ["personal", "daily", "heartrate", "spo2", "tag"];
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 // Treat an access token with <= 5 minutes of life left as due for refresh so
 // /status can self-heal before the token actually expires (no reconnect prompt).
 const TOKEN_NEAR_EXPIRY_MS = 5 * 60 * 1000;
+// The pause before reading personal_info again after a 429 or a 5xx.
+const IDENTITY_RETRY_MS = 250;
 
 function mergePayloadData(existingPayload, nextPayload) {
   const existingData = Array.isArray(existingPayload?.data) ? existingPayload.data : [];
@@ -183,28 +190,6 @@ function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: SECURITY_HEADERS });
 }
 
-function resolveOuraRedirectUri(req) {
-  const derived = new URL("/api/oura/callback", req.url).toString();
-  const configured = (process.env.OURA_REDIRECT_URI || "").trim();
-  if (!configured) return derived;
-
-  // A stale Netlify env var is the most common cause of Oura's opaque
-  // `400 invalid_request` during the authorize step: Oura requires the
-  // redirect_uri to exactly match both the current app origin and the URI
-  // whitelisted in the Oura developer app. Prefer the live request origin when
-  // the configured host does not match this deployment, so production/custom
-  // domains don't accidentally send users to an old preview URL.
-  try {
-    const configuredUrl = new URL(configured);
-    const derivedUrl = new URL(derived);
-    if (configuredUrl.origin !== derivedUrl.origin) return derived;
-    if (configuredUrl.pathname !== derivedUrl.pathname) return derived;
-    return configured;
-  } catch {
-    return derived;
-  }
-}
-
 function redirect(location, status = 302) {
   return new Response(null, {
     status,
@@ -221,7 +206,6 @@ async function handleAuth(req) {
   const OURA_CLIENT_ID = process.env.OURA_CLIENT_ID;
   const SUPABASE_URL = process.env.SUPABASE_URL;
   const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const redirectUri = resolveOuraRedirectUri(req);
   if (!OURA_CLIENT_ID || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return json({ error: "Oura not configured" }, 500);
   }
@@ -238,23 +222,21 @@ async function handleAuth(req) {
   // is deleted the moment it's consumed in the callback, so a state can be used
   // at most once.
   const state = randomState(32);
+  const native = wantsNativeClient(req);
   const stored = await storeProviderOAuthState(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     provider: PROVIDERS.OURA,
     state,
     userId,
     ttlMs: STATE_TTL_MS,
+    native,
   });
   if (!stored) return json({ error: "Could not start Oura connection. Try again." }, 502);
 
-  const authorizeUrl = new URL(OURA_AUTH_URL);
-  authorizeUrl.searchParams.set("client_id", OURA_CLIENT_ID);
-  authorizeUrl.searchParams.set("redirect_uri", redirectUri);
-  authorizeUrl.searchParams.set("response_type", "code");
-  authorizeUrl.searchParams.set("state", state);
-  authorizeUrl.searchParams.set("scope", OURA_SCOPES.join(" "));
-
+  const authorizeUrl = providerAuthorizeUrl(PROVIDERS.OURA, state, req);
   const wantsJson = (req.headers.get("accept") || "").includes("application/json");
-  return wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString());
+  const response = wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString());
+  // The app confirms a native connection itself, so only the web gets the binding cookie.
+  return native ? response : withCookie(response, oauthBindingCookie(PROVIDERS.OURA, state));
 }
 
 async function handleStatus(req) {
@@ -370,6 +352,10 @@ async function handleDisconnect(req) {
   try { userId = await resolveUserIdFromBearer(req); }
   catch { userId = null; }
   if (!userId) return json({ error: "Not authenticated" }, 401);
+
+  // Withdraw this app's access at Oura while the token still exists. Best
+  // effort and bounded: the deletion below runs whatever Oura answers.
+  await revokeProviderGrants(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId, { provider: PROVIDERS.OURA });
 
   try {
     for (const table of ["oura_data", "oura_tokens"]) {
@@ -487,16 +473,22 @@ async function buildOuraUpserts({ userId, accessToken, days = 14 }) {
 
 // Exchange the stored refresh token for a new access token, persist the rotated
 // tokens immediately, and log a token_refresh event. Returns { accessToken,
-// expiresAt } on success or { retryable } on failure. The refresh token itself is never
-// returned. Shared by /status (self-heal) and the manual-sync path
-// (getUsableOuraAccessToken).
+// expiresAt } on success or { retryable, rejected, grantRejected } on failure
+// (refreshRefusal); a refusal also carries `spent`, the link as this refresh
+// read it and whether it held the link's refresh lease, for
+// refuseProviderAccountLink to match. The refresh token itself is never
+// returned. Shared by /status (self-heal), the sync paths
+// (getUsableOuraAccessToken, oura-sync.js) and the one-account check.
 //
 // Resolves its own refresh token from the encrypted store (with one-shot
-// legacy migration) and persists the rotation encrypted-only. The resolve step
-// fails up front when the encryption key is missing, so we never rotate a
-// token at Oura that we'd then be unable to store — that ordering is what
-// keeps a misconfigured deploy from silently severing connections.
-async function refreshOuraAccessToken(supabaseUrl, serviceKey, userId) {
+// legacy migration), holds the link's refresh lease from before it spends the
+// refresh token until it has saved or given up (claimTokenRefresh), and
+// persists the rotation encrypted-only, over the link it read and only while
+// that link still holds the refresh token it spent (saveRefreshedTokens). The
+// resolve step fails up front when the encryption key is missing, so we never
+// rotate a token at Oura that we'd then be unable to store — that ordering is
+// what keeps a misconfigured deploy from silently severing connections.
+export async function refreshOuraAccessToken(supabaseUrl, serviceKey, userId) {
   const OURA_CLIENT_ID = process.env.OURA_CLIENT_ID;
   const OURA_CLIENT_SECRET = process.env.OURA_CLIENT_SECRET;
   if (!OURA_CLIENT_ID || !OURA_CLIENT_SECRET) {
@@ -513,51 +505,79 @@ async function refreshOuraAccessToken(supabaseUrl, serviceKey, userId) {
     });
     return { retryable: !resolved.ok };
   }
+  // Spend only a refresh token the answer can be saved over: a legacy row
+  // that couldn't be moved into connected_accounts has nothing to save onto.
+  if (!resolved.refreshTokenCiphertext) {
+    await logSyncEvent(supabaseUrl, serviceKey, { userId, source: "oura", eventType: "token_refresh", status: "failed", message: "Token refresh skipped: the stored connection couldn't be updated." });
+    return { retryable: true };
+  }
+  // One refresh at a time spends the link's refresh token: Oura refuses the
+  // second of two sent with one token.
+  const claim = await claimTokenRefresh(supabaseUrl, serviceKey, { userId, provider: PROVIDERS.OURA, spent: resolved.refreshTokenCiphertext });
+  if (!claim.ok) {
+    await logSyncEvent(supabaseUrl, serviceKey, {
+      userId, source: "oura", eventType: "token_refresh", status: claim.busy ? "info" : "failed",
+      message: claim.busy
+        ? "Token refresh skipped: another refresh of this connection is under way."
+        : "Token refresh skipped: the stored connection couldn't be read.",
+    });
+    return { retryable: true };
+  }
+  const spent = { refreshTokenCiphertext: resolved.refreshTokenCiphertext, updatedAt: resolved.updatedAt, leased: Boolean(claim.lease) };
+  let saved = null;
   try {
-    const body = new URLSearchParams({
+    const answer = await requestTokenRefresh(OURA_TOKEN_URL, {
       grant_type: "refresh_token",
       refresh_token: resolved.refreshToken,
       client_id: OURA_CLIENT_ID,
       client_secret: OURA_CLIENT_SECRET,
     });
-    const refreshRes = await fetch(OURA_TOKEN_URL, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
-      body,
-    });
-    if (!refreshRes.ok) {
-      console.error("Oura token refresh failed:", refreshRes.status);
-      return { retryable: ![400, 401, 403].includes(refreshRes.status) };
+    if (!answer.ok) {
+      console.error("Oura token refresh failed:", answer.status);
+      // Oura refused the refresh token: only a reconnect recovers.
+      return { ...refreshRefusal(answer), spent };
     }
-    const refreshed = await refreshRes.json();
+    const refreshed = answer.data || {};
     const accessToken = refreshed.access_token;
     const newRefresh = refreshed.refresh_token || resolved.refreshToken;
     if (!accessToken) return { retryable: true };
     const expiresIn = refreshed.expires_in || 3600;
     const expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
     // Persist immediately before using it so a rotated refresh token is never lost.
-    const persisted = await persistProviderTokens(supabaseUrl, serviceKey, {
+    saved = await saveRefreshedTokens(supabaseUrl, serviceKey, {
       userId,
       provider: PROVIDERS.OURA,
+      spent: spent.refreshTokenCiphertext,
+      lease: claim.lease,
       accessToken,
       refreshToken: newRefresh,
       expiresAt,
       // A refresh keeps what was granted; only a new connection changes it.
       scopes: resolved.scopes?.length ? resolved.scopes : OURA_SCOPES,
     });
-    if (!persisted.ok) {
+    if (!saved.ok) {
       // The rotation already happened at Oura; a failed store means the stored
       // refresh token is now stale. Report failure so the UI surfaces a
-      // reconnect rather than pretending health.
-      await logSyncEvent(supabaseUrl, serviceKey, { userId, source: "oura", eventType: "token_refresh", status: "failed", message: `Refreshed but storage failed (${persisted.reason}).` });
+      // reconnect rather than pretending health. A link disconnected or
+      // replaced meanwhile stays as it is.
+      await logSyncEvent(supabaseUrl, serviceKey, {
+        userId, source: "oura", eventType: "token_refresh", status: "failed",
+        message: saved.reason === "superseded"
+          ? "Refreshed, but the connection was disconnected or replaced meanwhile, so the tokens weren't saved."
+          : `Refreshed but storage failed (${saved.reason}).`,
+      });
       return { retryable: true };
     }
     await logSyncEvent(supabaseUrl, serviceKey, { userId, source: "oura", eventType: "token_refresh", status: "success", message: "Oura access token refreshed." });
     return { accessToken, expiresAt };
   } catch (e) {
+    // Includes an Oura that didn't answer within TOKEN_REFRESH_TIMEOUT_MS.
     console.error("Oura token refresh error:", e?.message || "error");
     await logSyncEvent(supabaseUrl, serviceKey, { userId, source: "oura", eventType: "token_refresh", status: "failed", message: e?.message || "Token refresh failed." });
     return { retryable: true };
+  } finally {
+    // A save frees the lease with the tokens it writes.
+    if (!saved?.ok) await freeTokenRefresh(supabaseUrl, serviceKey, { userId, provider: PROVIDERS.OURA, lease: claim.lease });
   }
 }
 
@@ -574,14 +594,25 @@ async function getUsableOuraAccessToken(supabaseUrl, serviceKey, userId) {
     return { error: "Oura not connected", status: 404 };
   }
   if (!resolved.accessToken || !resolved.refreshToken) return { error: "Oura not connected", status: 404 };
+  // The Oura user the link names, or null (recordProviderAccount).
+  const providerUserId = resolved.providerUserId || null;
 
   const expiresAt = resolved.expiresAt ? new Date(resolved.expiresAt).getTime() : 0;
-  if (expiresAt > Date.now() + 60000) return { accessToken: resolved.accessToken };
+  if (expiresAt > Date.now() + 60000) return { accessToken: resolved.accessToken, providerUserId };
   if (!OURA_CLIENT_ID || !OURA_CLIENT_SECRET) return { error: "Oura not configured", status: 500 };
 
   const refreshed = await refreshOuraAccessToken(supabaseUrl, serviceKey, userId);
   if (!refreshed.accessToken) return { error: "Token refresh failed", status: 502 };
-  return { accessToken: refreshed.accessToken };
+  return { accessToken: refreshed.accessToken, providerUserId };
+}
+
+// A link saved without its Oura user (a web connection whose personal_info
+// read failed, or one from before the one-account rule) records it once
+// personal_info answers. Never throws.
+export async function recordOuraUser(supabaseUrl, serviceKey, userId, accessToken, recorded) {
+  if (recorded) return false;
+  const { id } = await ouraUserId(accessToken);
+  return recordProviderAccount(supabaseUrl, serviceKey, { provider: PROVIDERS.OURA, userId, providerUserId: id });
 }
 
 function countRowsByType(rows) {
@@ -623,6 +654,7 @@ async function runOuraSyncForUser(supabaseUrl, serviceKey, userId, requestedDays
   const result = upserts.length > 0
     ? await storeOuraDataBatches(supabaseUrl, serviceKey, upserts, logLabel)
     : { stored: 0, failures: [] };
+  await recordOuraUser(supabaseUrl, serviceKey, userId, token.accessToken, token.providerUserId);
   const counts = countRowsByType(upserts);
   const failures = [...fetchFailures, ...result.failures];
   const status = failures.length === 0 ? "success" : result.stored > 0 ? "partial" : "failed";
@@ -702,6 +734,12 @@ async function handleCallback(req) {
 
   if (error) return redirect(`/settings?oura_error=${encodeURIComponent(error)}`);
   if (!code || !state) return json({ error: "Missing code or state" }, 400);
+  if (!oauthBindingMatches(req, PROVIDERS.OURA, state)) {
+    // A connection the iPhone app started waits for the app to confirm it.
+    // A state started in another browser (or by someone else) never links.
+    return await holdNativeGrant(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.OURA, state, code })
+      || redirect(`/settings?oura_error=state_token_mismatch`);
+  }
 
   // Consume the single-use state row. Returns the userId and deletes
   // the row atomically, so a replayed callback (same state twice) fails.
@@ -710,6 +748,59 @@ async function handleCallback(req) {
     state,
   });
   if (!userId) return json({ error: "Invalid or expired state" }, 400);
+
+  const result = await connectOura(userId, code, redirectUri);
+  return redirect(result.ok ? `/settings?oura_connected=true` : `/settings?oura_error=${result.error}`);
+}
+
+async function handleConfirm(req) {
+  if (!process.env.OURA_CLIENT_ID || !process.env.OURA_CLIENT_SECRET || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return json({ error: "Server not configured" }, 500);
+  }
+  const grant = await claimNativeGrant(req, PROVIDERS.OURA);
+  // The confirm request comes to the same deployment as the callback, so this
+  // is the redirect_uri the authorize step used.
+  return grant.response || confirmResponse(await connectOura(grant.userId, grant.code, resolveOuraRedirectUri(req), { native: true }));
+}
+
+// The Oura user a token belongs to: personal_info's id, under the `personal`
+// scope the app asks for. Resolves { id } when Oura names the user,
+// { id: null, denied: true } when Oura answers 403, and { id: null } when
+// Oura can't answer. Oura's API gives a 403 two meanings: the token lacks the
+// scope (the athlete turned Personal info off) or the athlete's Oura
+// Membership isn't active, which its spec calls the usual one for
+// personal_info. A 401 is a token Oura doesn't accept (malformed, expired or
+// revoked), so the connection failed, whatever was granted. A 429, a 5xx or a
+// network failure is tried once more first.
+export async function ouraUserId(accessToken) {
+  for (let attempt = 1; ; attempt += 1) {
+    let r;
+    try {
+      r = await fetch(`${OURA_API_BASE}/personal_info`, { headers: { "Authorization": `Bearer ${accessToken}` } });
+    } catch {
+      r = null;
+    }
+    if (r?.ok) {
+      const id = (await r.json().catch(() => null))?.id;
+      return { id: typeof id === "string" && id ? id : null };
+    }
+    if (r?.status === 403) return { id: null, denied: true };
+    const transient = !r || r.status === 429 || r.status >= 500;
+    if (!transient || attempt === 2) return { id: null };
+    await new Promise(resolve => setTimeout(resolve, IDENTITY_RETRY_MS));
+  }
+}
+
+// The last step of every connection, from the web callback or the app's
+// confirm: exchanges the code and saves the tokens for userId, unless that
+// Oura user is linked to another account here (refuseProviderAccountLink),
+// then syncs. Resolves { ok: true } or { error } with a code
+// src/oauthReturn.js reads.
+async function connectOura(userId, code, redirectUri, { native = false } = {}) {
+  const OURA_CLIENT_ID = process.env.OURA_CLIENT_ID;
+  const OURA_CLIENT_SECRET = process.env.OURA_CLIENT_SECRET;
+  const SUPABASE_URL = process.env.SUPABASE_URL;
+  const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   let tokenData;
   try {
@@ -728,20 +819,33 @@ async function handleCallback(req) {
     });
     if (!r.ok) {
       console.error("Oura token exchange failed:", r.status);
-      return redirect(`/settings?oura_error=token_exchange_failed_${r.status}`);
+      return { error: `token_exchange_failed_${r.status}` };
     }
     tokenData = await r.json();
   } catch (e) {
     console.error("Token exchange error:", e);
-    return redirect(`/settings?oura_error=network_error`);
+    return { error: "network_error" };
   }
 
   const accessToken = tokenData.access_token;
   const refreshToken = tokenData.refresh_token;
   const expiresIn = tokenData.expires_in || 3600;
-  if (!accessToken || !refreshToken) {
-    return redirect(`/settings?oura_error=invalid_token_response`);
-  }
+  if (!accessToken || !refreshToken) return { error: "invalid_token_response" };
+
+  const identity = await ouraUserId(accessToken);
+  const ouraId = identity.id;
+  // The app links only an Oura user it can name. When Oura refuses the read
+  // with 403, Personal info was off or the Oura Membership isn't active, so
+  // say both instead of a bare connection_failed. A 401 stays a failed
+  // connection: refuseProviderAccountLink refuses an unnamed one.
+  if (native && identity.denied) return { error: "oura_personal_scope_missing" };
+  // An Oura user linked to an account whose tokens Oura no longer accepts is
+  // released to this connection.
+  const refused = await refuseProviderAccountLink(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    provider: PROVIDERS.OURA, providerUserId: ouraId, userId, native,
+    refreshHolder: holder => refreshOuraAccessToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, holder),
+  });
+  if (refused) return { error: refused };
 
   const expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
   // Encrypted-only persistence. This is the moment plaintext-at-rest
@@ -752,6 +856,8 @@ async function handleCallback(req) {
   const persisted = await persistProviderTokens(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     userId,
     provider: PROVIDERS.OURA,
+    providerUserId: ouraId,
+    link: true,
     accessToken,
     refreshToken,
     expiresAt,
@@ -759,9 +865,7 @@ async function handleCallback(req) {
   });
   if (!persisted.ok) {
     console.error("Failed to store Oura tokens:", persisted.reason);
-    return redirect(persisted.reason === "encryption_not_configured"
-      ? `/settings?oura_error=token_storage_unconfigured`
-      : `/settings?oura_error=storage_failed`);
+    return { error: persisted.reason === "encryption_not_configured" ? "token_storage_unconfigured" : "storage_failed" };
   }
 
   // Best-effort immediate sync for the last 14 days so the dashboard is not empty
@@ -850,7 +954,7 @@ async function handleCallback(req) {
     });
   }
 
-  return redirect(`/settings?oura_connected=true`);
+  return { ok: true };
 }
 
 // Oura documents of one kind between two dates, following next_token for a
@@ -993,7 +1097,9 @@ export default async (req) => {
   if (url.pathname.endsWith("/api/oura/auth")) {
     return await handleAuth(req);
   } else if (url.pathname.endsWith("/api/oura/callback")) {
-    return finishNativeProvider(req, await handleCallback(req), "oura");
+    return finishNativeProvider(req, withCookie(await handleCallback(req), clearOAuthBindingCookie(PROVIDERS.OURA)), "oura");
+  } else if (url.pathname.endsWith("/api/oura/confirm")) {
+    return await handleConfirm(req);
   } else if (url.pathname.endsWith("/api/oura/status")) {
     return await handleStatus(req);
   } else if (url.pathname.endsWith("/api/oura/counts")) {

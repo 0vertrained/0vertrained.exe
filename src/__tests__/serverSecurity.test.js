@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 
 const ORIGINAL_ENV = { ...process.env };
@@ -291,7 +292,12 @@ describe("serverless security guards", () => {
     });
 
     const { default: ouraAuth } = await import("../../netlify/functions/oura-auth.js");
-    const makeCallback = () => ouraAuth(new Request("https://example.test/api/oura/callback?code=abc&state=state-xyz", { method: "GET" }));
+    // The browser that started the connection holds the state's binding cookie.
+    const binding = createHash("sha256").update("state-xyz").digest("hex");
+    const makeCallback = () => ouraAuth(new Request("https://example.test/api/oura/callback?code=abc&state=state-xyz", {
+      method: "GET",
+      headers: { cookie: `ot_oauth_oura=${binding}` },
+    }));
 
     const first = await makeCallback();
     // First use consumes the row (redirect back to settings, not a 400).

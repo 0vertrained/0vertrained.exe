@@ -5,7 +5,7 @@ import "./fonts";
 import "./index.css";
 import "./ledger.css";
 import { initErrorReporting } from "./errorReporting";
-import { registerAppServiceWorker } from "./pwa";
+import { registerAppServiceWorker, reloadOnMissingChunk } from "./pwa";
 import { startNativeShell } from "./nativeShell";
 
 
@@ -18,6 +18,9 @@ document.addEventListener("wheel", (event) => {
 // Wire global error capture before the app mounts so even render-time
 // failures on first paint are reported.
 initErrorReporting();
+
+// A lazy screen whose file a deploy removed reloads the page onto the new build.
+reloadOnMissingChunk();
 
 // Inside the iPhone app: mark the page and add the edge swipe back before the
 // first paint. Nothing in a browser.

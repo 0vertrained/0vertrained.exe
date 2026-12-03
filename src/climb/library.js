@@ -98,6 +98,24 @@ export async function readClimbLibrary(owner) {
 
 }
 
+// Today only asks whether a workout is waiting, so read the one journal
+// record instead of every course and result.
+export async function readActiveClimb(owner) {
+  const key = scope(owner) + "active";
+  let local = null;
+  try { local = localStorage.getItem(key); } catch { /* No copy in local storage. */ }
+  // A device that has never stored a climb has nothing to resume. Looking
+  // must not create the library or choose its storage.
+  if (!storedDriver() && local === null) return null;
+  const db = await openDatabase();
+  const row = db ? await new Promise((resolve, reject) => {
+    const request = db.transaction(storeName, "readonly").objectStore(storeName).get(key);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("Could not open the climb library."));
+  }) : JSON.parse(local);
+  return row?.run?.owner === owner ? { name: row.run.name || "", dateKey: row.dateKey || null } : null;
+}
+
 export function packActiveClimb(value, journalToken) {
   const compact = row => {
     const { course, ...rest } = row;

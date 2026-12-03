@@ -53,7 +53,7 @@ describe("Fuel", () => {
     const { ui, showToast, day } = mountFuel();
     const before = { ...day().nutrition };
     const card = ui.getByText("Next fuel action · closes the gap best").closest("section");
-    fireEvent.click(within(card).getByRole("button", { name: /^Log / }));
+    fireEvent.click(within(card).getAllByRole("button", { name: /^Add / })[0]);
     const after = day().nutrition;
     expect(Number(after.calories)).toBeGreaterThan(Number(before.calories));
     expect(Number(after.protein)).toBeGreaterThan(Number(before.protein));

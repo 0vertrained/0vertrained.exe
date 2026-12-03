@@ -1,4 +1,10 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment node
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
 import { activationReport } from "../../scripts/beta-workout-report.mjs";
 
 const since = "2026-11-29T00:00:00.000Z";
@@ -34,5 +40,34 @@ describe("aggregate beta workout report", () => {
     expect(result.returningFirstWorkoutChoosers).toBeNull();
     expect(result.newSignups).toMatchObject({ choiceShown24h: null, loggerStarted24h: null,
       loggedFirstWorkout24h: 0, medianHoursToFirstAmong24hSaves: null, loggedSecondDistinctWorkoutDay7d: 0 });
+  });
+});
+
+describe("running the report from the command line", () => {
+  const script = resolve(dirname(fileURLToPath(import.meta.url)), "../../scripts/beta-workout-report.mjs");
+  // No Supabase settings reach the child: it can only answer with its usage line.
+  const run = (path) => spawnSync(process.execPath, [path], { encoding: "utf8", env: { PATH: process.env.PATH } });
+  let scratch;
+  afterEach(() => { if (scratch) rmSync(scratch, { recursive: true, force: true }); scratch = undefined; });
+
+  it("still runs through a symlinked path instead of exiting 0 without a word", () => {
+    scratch = mkdtempSync(join(tmpdir(), "beta-report-"));
+    const link = join(scratch, "report.mjs");
+    symlinkSync(script, link);
+    for (const path of [script, link]) {
+      const result = run(path);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Usage: node scripts/beta-workout-report.mjs");
+    }
+  });
+
+  it("does nothing when another script imports it", () => {
+    scratch = mkdtempSync(join(tmpdir(), "beta-report-"));
+    const importer = join(scratch, "importer.mjs");
+    writeFileSync(importer, `import { activationReport } from ${JSON.stringify(pathToFileURL(script).href)};\nconsole.log(typeof activationReport);\n`);
+    const result = run(importer);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("function\n");
+    expect(result.stderr).toBe("");
   });
 });

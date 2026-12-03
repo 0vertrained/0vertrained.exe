@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getTodayKey } from "../constants";
-import { buildCourse, validCourseDate } from "./course";
-import { rehearsalAttempt } from "./attempts";
+import { openRehearsalKey, readOpenRehearsal } from "./attempts";
 import { formatDuration } from "../runPaces";
 import { useConfirm } from "../ui/ConfirmDialog";
 import { nativeKeepAwake } from "../native";
@@ -127,17 +126,8 @@ function ActiveTimer({ session, onUpdate, onSaveAttempt, onSaved }) {
 }
 
 export default function RehearsalAttempt({ owner, course, onSaveAttempt, onSaved, children }) {
-  const key = owner ? "0vt.rehearsal.current.v1." + owner : null;
-  const [session, setSession] = useState(() => {
-    try {
-      const saved = key && JSON.parse(localStorage.getItem(key));
-      if (!saved?.attempt || !validCourseDate(saved.dateKey)) return null;
-      const snapshot = buildCourse(saved.course);
-      const checked = rehearsalAttempt({ ...saved.attempt, endedAt: saved.attempt.endedAt || new Date().toISOString() });
-      if (!checked || checked.courseId !== snapshot.id || checked.marks.some((mark, i) => mark.checkpointId !== snapshot.checkpoints[i]?.id)) return null;
-      return { course: snapshot, dateKey: saved.dateKey, attempt: { ...checked, endedAt: saved.attempt.endedAt ?? null } };
-    } catch { return null; }
-  });
+  const key = owner ? openRehearsalKey(owner) : null;
+  const [session, setSession] = useState(() => readOpenRehearsal(owner));
   const [error, setError] = useState("");
   const persist = value => {
     try {

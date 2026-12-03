@@ -113,7 +113,7 @@ export function nextSessionPreview({ program, entries = {}, today, saved, unit =
   for (let offset = 0; offset <= 14; offset++) {
     const date = shiftDate(today, offset);
     const template = applyRaceBuild(program, date)?.[weekdayOf(date)];
-    const day = (offset === 0 && currentDay) || resolveCustomTrainingDay({ day: template, data: entries, dateKey: date, currentDateKey: today });
+    const day = (offset === 0 && currentDay) || resolveCustomTrainingDay({ day: template, data: entries, dateKey: date, currentDateKey: today, unit });
     const sessions = getProgramSessions(day);
     const workout = entries[date]?.workout || {};
     for (const session of sessions) {
@@ -123,7 +123,7 @@ export function nextSessionPreview({ program, entries = {}, today, saved, unit =
         const started = workout.sessionState?.[session.id] || lifts.some(ex => (workout.exercises?.[ex.name]?.sets || []).some(set => usableSet(set, ex)));
         if (!started) {
           const lines = session.lifting.map(ex => {
-            const p = sessionPrescription({ data: entries, exercise: ex, dateKey: date });
+            const p = sessionPrescription({ data: entries, exercise: ex, dateKey: date, unit });
             return { name: ex.name, target: formatPrescription(p, unit), reason: weightText(p.rationale, unit),
               basis: p.last?.sets?.length ? "Last time · " + shortDate(p.sourceDate) + " · " +
                 displaySet(p.last.sets[0], ex, unit) : "Starting target" };

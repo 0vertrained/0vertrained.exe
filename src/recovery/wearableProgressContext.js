@@ -27,12 +27,23 @@ const SOURCE_DISPLAY = {
 // Per-metric trend framing. `label` is display copy; `stableDelta` is the
 // magnitude below which a change reads as "holding steady"; `betterWhenUp`
 // tags direction so copy can stay conservative and non-diagnostic.
+// Sleep is stored in minutes and read as hours and minutes: "7 h 16 min".
+function hoursAndMinutes(minutes) {
+  const total = Math.round(minutes);
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
+  if (!hours) return `${rest} min`;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
 const METRICS = [
-  { key: "hrv", label: "HRV", stableDelta: 4, betterWhenUp: true, unit: "" },
+  { key: "hrv", label: "HRV", stableDelta: 4, betterWhenUp: true, unit: " ms" },
   { key: "rhr", label: "Resting HR", stableDelta: 2, betterWhenUp: false, unit: " bpm" },
-  { key: "sleep", label: "Sleep", stableDelta: 20, betterWhenUp: true, unit: " min" },
+  { key: "sleep", label: "Sleep", stableDelta: 20, betterWhenUp: true, format: hoursAndMinutes },
   { key: "strain", label: "Strain", stableDelta: 1.5, betterWhenUp: null, unit: "" },
 ];
+
+const valueText = (metric, value) => metric.format ? metric.format(value) : `${value}${metric.unit}`;
 
 function num(v) {
   if (v === null || v === undefined || v === "") return null;
@@ -197,7 +208,7 @@ export function buildWearableTrendNotes({
       trend: direction,
       points: points.length,
       latest,
-      note: `${metric.label} ${trendWord} (${sourceLabel}, ${points.length}d) · latest ${latest}${metric.unit}.`,
+      note: `${metric.label} ${trendWord} (${sourceLabel}, ${points.length}d) · latest ${valueText(metric, latest)}`,
     });
   }
 

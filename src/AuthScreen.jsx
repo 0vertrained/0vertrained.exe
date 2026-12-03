@@ -14,7 +14,7 @@ import { PublicFooter } from "./landing/PublicFooter";
 const VIEWS = { "#signin": "signin", "#signup": "signup", "#reset": "reset" };
 const USERNAME_RULE = "Letters, numbers, dots, dashes and underscores.";
 const PASSWORD_RULE = "8 to 72 characters, with at least one number or symbol.";
-const PLACE_MAILTO = buildSupportMailto({ subject: "0VERTRAINED account availability" });
+const ACCOUNTS_MAILTO = buildSupportMailto({ subject: "0VERTRAINED new accounts" });
 
 function viewFromHash() {
   if (typeof window === "undefined") return "home";
@@ -106,7 +106,7 @@ function LinkRow({ href, title, sub }) {
   );
 }
 
-function SignIn({ username, setUsername, notice, signupOpen, paused = false, onAuthed }) {
+function SignIn({ username, setUsername, notice, signupOpen, onAuthed }) {
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
@@ -148,7 +148,7 @@ function SignIn({ username, setUsername, notice, signupOpen, paused = false, onA
           <LinkRow href="#reset" title="Forgot your password?" sub="Reset it with your recovery phrase" />
           {signupOpen
             ? <LinkRow href="#signup" title="New here?" sub="Create an account. No email needed." />
-            : <LinkRow href={PLACE_MAILTO} title="New here?" sub={paused ? "Sign-ups are paused. Email us to ask for a place." : "Registration is full for now. Email us to ask for a place."} />}
+            : <LinkRow href="#signup" title="New here?" sub="New accounts are paused right now. Try again later." />}
           <LinkRow href="#/demo" title="Just looking?" sub="Try the demo. No account needed." />
         </ul>
       </main>
@@ -157,16 +157,16 @@ function SignIn({ username, setUsername, notice, signupOpen, paused = false, onA
   );
 }
 
-function SignupClosed({ paused }) {
+function SignupClosed() {
   return (
     <div className="shell">
       <TopBar title="Create an account" back="Sign in" onBack={() => go("#signin")} />
       <main className="main" style={{ gap: 16, paddingTop: 12 }}>
         <section className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2 className="t-title">{paused ? "Sign-ups are paused" : "Registration is full for now"}</h2>
-          <p className="t-b c2">You can try the demo now, or email us to ask for a place.</p>
+          <h2 className="t-title">New accounts are paused</h2>
+          <p className="t-b c2">Try again later. In the meantime you can try the demo, or email us with any questions.</p>
           <a className="btn btn-p btn-b" href="#/demo">Try the demo</a>
-          <a className="btn btn-s btn-b" href={PLACE_MAILTO}>Email us</a>
+          <a className="btn btn-s btn-b" href={ACCOUNTS_MAILTO}>Email us</a>
         </section>
       </main>
       <PublicFooter />
@@ -227,9 +227,9 @@ function SignUp({ username, setUsername, onAuthed, capacity, retryCapacity, onUn
   };
 
   const capacityMessage = capacity === "unavailable" ? <div role="status" className="card">
-    <p>Couldn’t check available places. Check your connection and try again.</p>
+    <p>Couldn’t check whether new accounts are open. Check your connection and try again.</p>
     <button type="button" className="btn btn-s" onClick={retryCapacity}>Retry availability check</button>
-  </div> : capacity === "checking" ? <p className="t-s c2" role="status">Checking available places…</p> : null;
+  </div> : capacity === "checking" ? <p className="t-s c2" role="status">Checking that new accounts are open…</p> : null;
   if (step === 1) {
     return (
       <div className="shell">
@@ -372,8 +372,8 @@ export default function AuthScreen({ onAuthed, initialNotice = "" }) {
   const signInAgain = (message) => { setNotice(message); go("#signin"); };
 
   let screen;
-  if (view === "signin") screen = <SignIn username={username} setUsername={setUsername} notice={notice || initialNotice} signupOpen={signup !== "closed" && signup !== "paused"} paused={signup === "paused"} onAuthed={onAuthed} />;
-  else if (view === "signup") screen = (signup === "closed" || signup === "paused") ? <SignupClosed paused={signup === "paused"} /> : <SignUp capacity={signup} retryCapacity={retryCapacity} onUnavailable={() => setSignup("unavailable")} username={username} setUsername={setUsername} onAuthed={onAuthed} />;
+  if (view === "signin") screen = <SignIn username={username} setUsername={setUsername} notice={notice || initialNotice} signupOpen={signup !== "closed" && signup !== "paused"} onAuthed={onAuthed} />;
+  else if (view === "signup") screen = (signup === "closed" || signup === "paused") ? <SignupClosed /> : <SignUp capacity={signup} retryCapacity={retryCapacity} onUnavailable={() => setSignup("unavailable")} username={username} setUsername={setUsername} onAuthed={onAuthed} />;
   else if (view === "reset") screen = <Reset username={username} setUsername={setUsername} onAuthed={onAuthed} onSignInAgain={signInAgain} />;
   else screen = <LandingPage capacity={signup} onRetryCapacity={retryCapacity} />;
 

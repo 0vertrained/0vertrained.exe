@@ -194,7 +194,7 @@ describe("plan runs in day labels", () => {
     expect(summarizeProgramDay(live.Monday).cardioLabel).toBe("Easy Run · 35 min");
   });
   it("leaves older programs' labels exactly as they were", () => {
-    expect(summarizeProgramDay(DEFAULT_PROGRAM.Thursday).cardioLabel).toBe("Intervals · 5mi · High");
+    expect(summarizeProgramDay(DEFAULT_PROGRAM.Thursday).cardioLabel).toBe("Intervals · 5 mi · High");
   });
 });
 

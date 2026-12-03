@@ -94,10 +94,12 @@ export function buildTrainWeek({ program, entries, todayKey }) {
   });
 }
 
-export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onSaveClimbAttempt, onSaveRehearsalAttempt, program, liveProgram, entries, settings, onSaveProgram, onApplyGeneratedProgram, onStartToday, onOpenDay, initialView = null }) {
+export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onSaveClimbAttempt, onSaveRehearsalAttempt, program, liveProgram, entries, settings, onSaveProgram, onApplyGeneratedProgram, onStartToday, onOpenDay, initialView = null, homeRequest = 0 }) {
   // "home", or one of its screens: program, edit, build, race, block, history.
   const [historyRun, setHistoryRun] = useState(initialHealthRun || null);
-  const [view, setView] = useState(initialView === "climb" ? "climb" : initialView === "block" ? "block" : "home");
+  // Today and Progress can open Train on Race the Climb, the block, or an
+  // open race rehearsal.
+  const [view, setView] = useState(["climb", "block", "rehearsal"].includes(initialView) ? initialView : "home");
   const [editDay, setEditDay] = useState(null);
   const [selectedDay, setSelectedDay] = useState(null);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -111,6 +113,20 @@ export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onS
     if (firstView.current) { firstView.current = false; return; }
     (document.scrollingElement || document.documentElement).scrollTop = 0;
   }, [view]);
+  // Tapping Train while it shows (homeRequest changes) comes back here,
+  // through the editor's check for unsaved changes.
+  const handledHome = useRef(homeRequest);
+  useEffect(() => {
+    if (homeRequest === handledHome.current) return undefined;
+    handledHome.current = homeRequest;
+    let live = true;
+    Promise.resolve(view === "edit" && leaveGuard.current ? leaveGuard.current() : true).then((leave) => {
+      if (!live || !leave) return;
+      setSelectedDay(null);
+      setView("home");
+    });
+    return () => { live = false; };
+  }, [homeRequest, view]);
   const todayKey = getTodayKey();
   const shown = liveProgram || program;
   const week = buildTrainWeek({ program: shown, entries, todayKey });
@@ -173,7 +189,8 @@ export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onS
   // it. Both go through the normal program save path.
   if (view === "climb") {
     return <Suspense fallback={loading("Race the Climb")}><ClimbHub key={owner} owner={owner} entries={entries} program={program}
-      todayKey={todayKey} onSaveProgram={onSaveProgram} onSaveAttempt={onSaveClimbAttempt} initialHealthRun={historyRun} fromToday={initialView === "climb" && !historyRun} /></Suspense>;
+      todayKey={todayKey} onSaveProgram={onSaveProgram} onSaveAttempt={onSaveClimbAttempt} initialHealthRun={historyRun} fromToday={initialView === "climb" && !historyRun}
+      weightUnit={settings?.weightUnit} /></Suspense>;
   }
   if (view === "rehearsal") {
     return <Suspense fallback={<p className="t-s c2">Opening race rehearsal…</p>}>

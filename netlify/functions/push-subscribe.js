@@ -2,11 +2,14 @@
 // Stores / removes a user's Web Push subscription. Auth pattern matches
 // coach.js: verify the Supabase JWT server-side, never trust a user_id from
 // the body. Writes go through the service-role key so RLS can stay strict
-// (no public writes to push_subscriptions).
+// (no public writes to push_subscriptions). Only admitted accounts (with a
+// profile row) may store a registration or preferences; an auth user created
+// outside the app's signup has a valid JWT but no profile.
 //
 // Required env: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
 
 import { trustedPushEndpoint } from "./_push-endpoint.js";
+import { hasProfile } from "./_profile.js";
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -58,6 +61,15 @@ export default async (req) => {
       },
     });
 
+  // A Response refusing the write, or null for an admitted account.
+  const refuseWithoutProfile = async () => {
+    try {
+      return await hasProfile(SUPABASE_URL, SERVICE_ROLE_KEY, userId) ? null : json({ error: "Finish creating your account first." }, 403);
+    } catch {
+      return json({ error: "Account check failed" }, 502);
+    }
+  };
+
   if (action === "unsubscribe") {
     const r = await rest(`push_subscriptions?user_id=eq.${userId}&endpoint=eq.${encodeURIComponent(endpoint)}`, { method: "DELETE" });
     if (!r.ok) return json({ error: "Failed to remove subscription" }, 502);
@@ -75,6 +87,8 @@ export default async (req) => {
     if (typeof body?.transitions_enabled === "boolean") patch.transitions_enabled = body.transitions_enabled;
     if (typeof body?.reminders_enabled === "boolean") patch.reminders_enabled = body.reminders_enabled;
     if (!Object.keys(patch).length) return json({ error: "No valid preference fields" }, 400);
+    const refused = await refuseWithoutProfile();
+    if (refused) return refused;
     const r = await rest(`push_subscriptions?user_id=eq.${userId}`, {
       method: "PATCH",
       headers: { "Prefer": "return=minimal" },
@@ -95,6 +109,8 @@ export default async (req) => {
   // Default: subscribe (upsert on endpoint)
   const keys = subscription?.keys || {};
   if (!keys.p256dh || !keys.auth) return json({ error: "Malformed subscription keys" }, 400);
+  const refused = await refuseWithoutProfile();
+  if (refused) return refused;
 
   // Per-subscription reminder prefs (migration_v28). tz_offset_minutes
   // uses Date#getTimezoneOffset() semantics (UTC-6 Central → 360) and is

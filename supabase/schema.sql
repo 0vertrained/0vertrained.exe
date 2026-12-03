@@ -29,21 +29,37 @@ create policy "entries_select_own"
   on public.entries for select
   using (auth.uid() = user_id);
 
-drop policy if exists "entries_insert_own" on public.entries;
-create policy "entries_insert_own"
-  on public.entries for insert
-  with check (auth.uid() = user_id);
-
-drop policy if exists "entries_update_own" on public.entries;
-create policy "entries_update_own"
-  on public.entries for update
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+-- Insert and update also need the athlete's profile, so they are defined
+-- after the profiles table below (migration_v41).
 
 drop policy if exists "entries_delete_own" on public.entries;
 create policy "entries_delete_own"
   on public.entries for delete
   using (auth.uid() = user_id);
+
+-- One row per save ovt_save_entry (migration_v42_entry_versions.sql) wrote,
+-- by the save's id, written in the save's transaction. A device whose answer
+-- to a save was lost asks which of its save ids were saved, so it doesn't
+-- merge its change into the day a second time. Athletes read and add their
+-- own; only account deletion and v42's 90-day purge remove them.
+create table if not exists public.entry_save_receipts (
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  entry_date date not null,
+  save_id    text not null check (length(save_id) between 1 and 64),
+  saved_at   timestamptz not null default now(),
+  primary key (user_id, entry_date, save_id)
+);
+create index if not exists entry_save_receipts_user_saved_at on public.entry_save_receipts (user_id, saved_at);
+
+alter table public.entry_save_receipts enable row level security;
+drop policy if exists "entry_save_receipts_select_own" on public.entry_save_receipts;
+create policy "entry_save_receipts_select_own"
+  on public.entry_save_receipts for select to authenticated
+  using ((select auth.uid()) = user_id);
+drop policy if exists "entry_save_receipts_insert_own" on public.entry_save_receipts;
+create policy "entry_save_receipts_insert_own"
+  on public.entry_save_receipts for insert to authenticated
+  with check ((select auth.uid()) = user_id);
 
 
 -- 2. PROFILE / RECOVERY TABLE
@@ -74,6 +90,27 @@ create policy "profiles_update_own"
   on public.profiles for update
   using (auth.uid() = id)
   with check (auth.uid() = id);
+
+-- V41 (migration_v41): entries insert/update require the athlete's profile.
+-- An auth user created outside the app's signup has none (see
+-- migration_v29) and can sign in but not write training entries. Keep these
+-- here so re-running the base schema after v41 never loosens them.
+drop policy if exists "entries_insert_own" on public.entries;
+create policy "entries_insert_own"
+  on public.entries for insert
+  with check (
+    auth.uid() = user_id
+    and exists (select 1 from public.profiles p where p.id = auth.uid())
+  );
+
+drop policy if exists "entries_update_own" on public.entries;
+create policy "entries_update_own"
+  on public.entries for update
+  using (auth.uid() = user_id)
+  with check (
+    auth.uid() = user_id
+    and exists (select 1 from public.profiles p where p.id = auth.uid())
+  );
 
 
 -- 3. SIGNUP LOCK
@@ -109,6 +146,7 @@ drop policy if exists "app_state_lock" on public.app_state;
 
 
 -- 4. AUTO-UPDATE updated_at
+-- Other tables' migrations reuse touch_updated_at().
 create or replace function public.touch_updated_at()
 returns trigger language plpgsql as $$
 begin
@@ -116,10 +154,26 @@ begin
   return new;
 end; $$;
 
+-- Entries get a new, later version on every update, even two in the same
+-- transaction or microsecond, so an equal updated_at always means an
+-- unchanged day. ovt_save_entry (migration_v42_entry_versions) relies on it.
+-- Defined here too so re-running this file after v42 keeps the v42 trigger.
+create or replace function public.touch_entry_version()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.updated_at := greatest(clock_timestamp(), old.updated_at + interval '1 microsecond');
+  return new;
+end
+$$;
+revoke all on function public.touch_entry_version() from public;
+
 drop trigger if exists entries_touch on public.entries;
 create trigger entries_touch
   before update on public.entries
-  for each row execute function public.touch_updated_at();
+  for each row execute function public.touch_entry_version();
 
 --  DONE. Your database now enforces per-user isolation at the
 --  lowest level. The app code cannot override these rules.
@@ -130,6 +184,10 @@ grant usage on schema public to authenticated;
 grant usage on schema public to anon;
 
 grant all on public.entries   to authenticated;
+-- Receipts: read and add only (saved_at comes from the database clock).
+revoke all on public.entry_save_receipts from public, anon, authenticated;
+grant select on public.entry_save_receipts to authenticated;
+grant insert (user_id, entry_date, save_id) on public.entry_save_receipts to authenticated;
 grant all on public.profiles  to authenticated;
 -- V13.5 (migration_v29): select-only — see the app_state policy note above.
 grant select on public.app_state to authenticated;

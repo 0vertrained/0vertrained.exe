@@ -14,6 +14,8 @@
 .course-map-view .leaflet-control-attribution { color: #252d30; background: rgba(255,255,255,.95); font: 11px/1.5 system-ui,sans-serif; }
 .course-map-view .leaflet-control-attribution a { color: #124964; text-decoration: underline; }
 .course-map-view .leaflet-control-zoom a { color: #163d4d; background: #fff; }
+/* Zoom buttons are 44 px touch targets, not Leaflet's 30 px. */
+.course-map-view.leaflet-container .leaflet-control-zoom a { width: 44px; height: 44px; line-height: 44px; font-size: 22px; }
 .course-map-pin {
   box-sizing: border-box;
   display: grid;

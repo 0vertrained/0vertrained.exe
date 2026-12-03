@@ -1,0 +1,243 @@
+// @vitest-environment node
+// Each native target ships its own privacy manifest. App Store Connect
+// rejects a bundle that calls a required-reason API its manifest does not
+// declare, so scripts/check-privacy-manifests.mjs follows the Xcode build
+// phases to the sources each target compiles (the quality gate runs it).
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { apiUses, findProblems, loadTargets, nativeTargets, parsePlist, stripComments } from "../../scripts/check-privacy-manifests.mjs";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const script = join(root, "scripts/check-privacy-manifests.mjs");
+const ios = path => join(root, "ios/App", path);
+
+const manifest = (...entries) => `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>${entries.map(([category, ...reasons]) => `
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategory${category}</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>${reasons.map(reason => `<string>${reason}</string>`).join("")}</array>
+		</dict>`).join("")}
+	</array>
+</dict>
+</plist>
+`;
+
+const timer = "import Foundation\n// systemUptime is read below.\nlet now = ProcessInfo.processInfo.systemUptime\n";
+
+describe("native privacy manifest check", () => {
+  let scratch;
+  afterEach(() => { if (scratch) rmSync(scratch, { recursive: true, force: true }); scratch = undefined; });
+
+  it("follows each target's build phases to its sources and manifest", () => {
+    const targets = Object.fromEntries(nativeTargets().map(target => [target.name, target]));
+    expect(Object.keys(targets)).toEqual(["App", "WatchApp", "RestActivity", "WatchWidgets"]);
+    for (const [name, target] of Object.entries(targets)) expect(target.manifest).toBe(ios(name + "/PrivacyInfo.xcprivacy"));
+    expect(targets.App.sources).toEqual(expect.arrayContaining([ios("App/ClimbTreadmill.swift"), ios("Shared/DayCards.swift")]));
+    expect(targets.WatchApp.sources).toEqual(expect.arrayContaining([ios("WatchApp/StartLiftIntent.swift"), ios("Shared/PrivateWorkoutStorage.swift")]));
+    expect(targets.WatchApp.sources).not.toContain(ios("App/ClimbTreadmill.swift"));
+    expect(targets.RestActivity.sources).toEqual(expect.arrayContaining([ios("RestActivity/TodayWidget.swift"), ios("Shared/TodayTimeline.swift")]));
+    expect(targets.WatchWidgets.sources).toEqual(expect.arrayContaining([ios("WatchWidgets/WatchWidgets.swift"), ios("Shared/DayCards.swift")]));
+  });
+
+  it("finds every required-reason API the repository's targets use declared", () => {
+    expect(findProblems(loadTargets())).toEqual([]);
+  });
+
+  it("names the target, file, line and category of an undeclared use", () => {
+    const target = {
+      name: "Fixture",
+      manifest: { path: join(root, "Fixture/PrivacyInfo.xcprivacy"), xml: manifest(["UserDefaults", "CA92.1"]) },
+      sources: [{ path: join(root, "Fixture/Timer.swift"), text: timer }],
+    };
+    expect(findProblems([target])).toEqual([
+      "Fixture: Fixture/Timer.swift:3 uses systemUptime (NSPrivacyAccessedAPICategorySystemBootTime), but Fixture/PrivacyInfo.xcprivacy does not declare it.",
+    ]);
+    target.manifest.xml = manifest(["UserDefaults", "CA92.1"], ["SystemBootTime", "35F9.1"]);
+    expect(findProblems([target])).toEqual([]);
+  });
+
+  it("rejects a missing manifest and reasons Apple accepts only for another category", () => {
+    const sources = [{ path: join(root, "Fixture/Store.swift"), text: "let defaults = UserDefaults(suiteName: group)\n" }];
+    expect(findProblems([{ name: "Bare", manifest: null, sources }])).toEqual([
+      "Bare: Fixture/Store.swift:1 uses UserDefaults (NSPrivacyAccessedAPICategoryUserDefaults), but the target copies no PrivacyInfo.xcprivacy into its bundle.",
+    ]);
+    const wrong = { path: join(root, "Fixture/PrivacyInfo.xcprivacy"), xml: manifest(["UserDefaults", "35F9.1"], ["DiskSpace"]) };
+    const problems = findProblems([{ name: "Wrong", manifest: wrong, sources }]);
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toMatch(/NSPrivacyAccessedAPICategoryUserDefaults the reason 35F9\.1/);
+    expect(problems[1]).toMatch(/NSPrivacyAccessedAPICategoryDiskSpace without a reason/);
+  });
+
+  it("recognizes each category's APIs outside comments", () => {
+    const source = [
+      "/* UserDefaults /* nested */ systemUptime */",
+      "let attributes = try FileManager.default.attributesOfItem(atPath: path)",
+      "let free = try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])",
+      "let modes = UITextInputMode.activeInputModes",
+      "@AppStorage(\"units\") var units = \"lb\"",
+      "let ticks = mach_absolute_time() // not UserDefaults",
+      "let link = \"https://example.com\" // systemUptime",
+    ].join("\n");
+    expect(apiUses(source).map(({ category, line }) => [category.replace("NSPrivacyAccessedAPICategory", ""), line])).toEqual([
+      ["FileTimestamp", 2], ["DiskSpace", 3], ["ActiveKeyboards", 4], ["UserDefaults", 5], ["SystemBootTime", 6],
+    ]);
+  });
+
+  it("exits with an error from the command line until the manifest declares the use", () => {
+    scratch = mkdtempSync(join(tmpdir(), "privacy-manifest-"));
+    mkdirSync(join(scratch, "Fixture.xcodeproj"));
+    mkdirSync(join(scratch, "Widget"));
+    const project = join(scratch, "Fixture.xcodeproj/project.pbxproj");
+    writeFileSync(project, `// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	objectVersion = 60;
+	objects = {
+		F1 /* Timer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timer.swift; sourceTree = "<group>"; };
+		F2 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		B1 /* Timer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1 /* Timer.swift */; };
+		B2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F2 /* PrivacyInfo.xcprivacy */; };
+		G0 = {isa = PBXGroup; children = (G1 /* Widget */, ); sourceTree = "<group>"; };
+		G1 /* Widget */ = {isa = PBXGroup; children = (F1, F2, ); path = Widget; sourceTree = "<group>"; };
+		S1 /* Sources */ = {isa = PBXSourcesBuildPhase; files = (B1 /* Timer.swift in Sources */, ); };
+		R1 /* Resources */ = {isa = PBXResourcesBuildPhase; files = (B2, ); };
+		T1 /* Widget */ = {isa = PBXNativeTarget; buildPhases = (S1, R1, ); name = Widget; };
+		P0 /* Project object */ = {isa = PBXProject; mainGroup = G0; projectDirPath = ""; targets = (T1 /* Widget */, ); };
+	};
+	rootObject = P0 /* Project object */;
+}
+`);
+    writeFileSync(join(scratch, "Widget/Timer.swift"), timer);
+    writeFileSync(join(scratch, "Widget/PrivacyInfo.xcprivacy"), manifest());
+    const failed = spawnSync(process.execPath, [script, project], { encoding: "utf8" });
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toMatch(/Widget: .*Widget\/Timer\.swift:3 uses systemUptime \(NSPrivacyAccessedAPICategorySystemBootTime\)/);
+    writeFileSync(join(scratch, "Widget/PrivacyInfo.xcprivacy"), manifest(["SystemBootTime", "35F9.1"]));
+    const passed = spawnSync(process.execPath, [script, project], { encoding: "utf8" });
+    expect(passed.status).toBe(0);
+    expect(passed.stdout).toContain("Widget");
+
+    // Run through a symlinked path (macOS /tmp and /var are symlinks), the
+    // check still runs instead of exiting 0 without a word.
+    writeFileSync(join(scratch, "Widget/PrivacyInfo.xcprivacy"), manifest());
+    symlinkSync(join(root, "scripts"), join(scratch, "scripts"), "dir");
+    const linked = spawnSync(process.execPath, [join(scratch, "scripts/check-privacy-manifests.mjs"), project], { encoding: "utf8" });
+    expect(linked.status).toBe(1);
+    expect(linked.stderr).toMatch(/Widget: .*uses systemUptime/);
+  });
+
+  it("checks nothing when another script imports it", () => {
+    scratch = mkdtempSync(join(tmpdir(), "privacy-manifest-"));
+    const importer = join(scratch, "importer.mjs");
+    writeFileSync(importer, `import { findProblems } from ${JSON.stringify(pathToFileURL(script).href)};\nconsole.log(typeof findProblems);\n`);
+    const imported = spawnSync(process.execPath, [importer], { encoding: "utf8" });
+    expect(imported.status).toBe(0);
+    expect(imported.stdout).toBe("function\n");
+    expect(imported.stderr).toBe("");
+  });
+});
+
+describe("native permission and review declarations", () => {
+  const info = target => parsePlist(readFileSync(ios(target + "/Info.plist"), "utf8"));
+
+  it("declares that the iPhone app uses only exempt encryption", () => {
+    expect(info("App").ITSAppUsesNonExemptEncryption).toBe(false);
+  });
+
+  it("names the workouts and daily data the iPhone app reads and saves in Health", () => {
+    const { NSHealthShareUsageDescription: read, NSHealthUpdateUsageDescription: write } = info("App");
+    for (const word of ["strength workouts", "runs", "walks", "hikes", "rides", "rows", "swims", "distance", "heart rate", "effort",
+      "cardio fitness", "steps", "weight", "sleep", "resting heart rate", "HRV", "route"]) expect(read).toContain(word);
+    for (const word of ["weight", "food totals", "lifts", "effort rating"]) expect(write).toContain(word);
+  });
+
+  it("names the measurements the Watch reads during lifts and cardio", () => {
+    const { NSHealthShareUsageDescription: read, NSHealthUpdateUsageDescription: write } = info("WatchApp");
+    for (const word of ["heart rate", "active energy", "distance", "workouts", "lifts", "cardio"]) expect(read).toContain(word);
+    expect(write).toMatch(/lifts and cardio .* to Health/);
+  });
+
+  it("shows no beta labels on the Watch", () => {
+    for (const name of readdirSync(ios("WatchApp")).filter(file => file.endsWith(".swift"))) {
+      expect(readFileSync(ios("WatchApp/" + name), "utf8"), name).not.toMatch(/"[^"\n]*\bbeta\b[^"\n]*"/i);
+    }
+  });
+});
+
+// No Swift toolchain runs these HealthKit and WatchConnectivity classes in
+// CI, so pin the order of the calls that keep their state and records safe.
+describe("native Health and Watch session handling", () => {
+  const swift = path => stripComments(readFileSync(ios(path), "utf8"));
+  // The text between the first "{" at or after `from` and its matching "}".
+  const block = (source, from) => {
+    const open = source.indexOf("{", from);
+    let depth = 0;
+    for (let at = open; at < source.length; at++) {
+      if (source[at] === "{") depth++;
+      else if (source[at] === "}" && --depth === 0) return source.slice(open + 1, at);
+    }
+    throw new Error("unbalanced braces after offset " + from);
+  };
+  const body = (source, signature) => {
+    const at = source.search(signature);
+    expect(at, String(signature)).toBeGreaterThan(-1);
+    return block(source, at);
+  };
+
+  it("asks Health about read types added since runs were turned on, before reading them", () => {
+    const runs = swift("App/RunsPlugin.swift");
+    expect(body(runs, /private func requestNewReadTypes\(\) async/)).toMatch(
+      /getRequestStatusForAuthorization\(toShare: \[\], read: types\)[\s\S]*guard status == \.shouldRequest else \{ return \}\s+try\? await health\.requestAuthorization\(toShare: \[\], read: types\)/);
+    for (const [method, read] of [["recentRuns", "self.health.execute(query)"], ["runDetail", "await self.workout(id)"],
+      ["cardioFitness", "await self.quantitySamples("]]) {
+      const code = body(runs, new RegExp(`@objc func ${method}\\(`));
+      const ask = code.indexOf("await self.requestNewReadTypes()");
+      expect(ask, method).toBeGreaterThan(-1);
+      expect(ask, method).toBeLessThan(code.indexOf(read));
+    }
+  });
+
+  it.each(["WatchApp/CardioWorkoutView.swift", "WatchApp/WorkoutManager.swift", "App/PhoneLiftMirror.swift"])(
+    "touches %s state only on the main queue in HealthKit callbacks", path => {
+      const source = swift(path);
+      const callbacks = [...source.matchAll(/func workout(Session|Builder\w*)\(/g)];
+      expect(callbacks.length).toBeGreaterThan(0);
+      for (const callback of callbacks) {
+        let outside = block(source, callback.index);
+        for (let hop = outside.indexOf("DispatchQueue.main.async"); hop > -1; hop = outside.indexOf("DispatchQueue.main.async")) {
+          const inner = block(outside, hop);
+          outside = outside.slice(0, hop) + outside.slice(outside.indexOf(inner, hop) + inner.length + 1);
+        }
+        expect(outside, callback[0]).not.toMatch(/\bself\b|\b(session|builder|record)\b/);
+      }
+    });
+
+  it("cancels older week transfers once a newer week is on its way to the Watch", () => {
+    const flush = body(swift("App/WatchLink.swift"), /private func flushPlan\(\)/);
+    const stale = flush.indexOf("let stale = session.outstandingFileTransfers.filter { $0.file.metadata?[\"week\"] as? Bool == true }");
+    expect(stale).toBeGreaterThan(-1);
+    expect(stale).toBeLessThan(flush.indexOf("session.transferFile(url, metadata: [\"week\": true])"));
+    expect(flush).toMatch(/try session\.updateApplicationContext\(context\)\s+unsentPlan = nil\s+for transfer in stale \{\s+transfer\.cancel\(\)\s+try\? FileManager\.default\.removeItem\(at: transfer\.file\.fileURL\)/);
+  });
+
+  it("queues a planned lift's finish before Health closes its workout", () => {
+    const finish = body(swift("WatchApp/WorkoutManager.swift"), /func finishPlannedLift\(\) -> Bool/);
+    expect(finish).toMatch(/guard phase == \.running else \{ return false \}/);
+    expect(finish).toMatch(/end \{ _ in \}\s+if let summary \{ store\.finish\(summary\) \}\s+return true/);
+    const end = body(swift("WatchApp/TodayView.swift"), /private func endWorkout\(\)/);
+    expect(end).toContain("if workout.finishPlannedLift() { store.endRest() }");
+    expect(end).not.toMatch(/workout\.end\s*\{/);
+  });
+});

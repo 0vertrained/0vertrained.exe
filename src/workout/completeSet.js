@@ -20,6 +20,8 @@ export function completeSet({
   todayKey,
   performedName = exercise?.name,
   completedAt = new Date().toISOString(),
+  // The athlete's weight unit: next time's target steps in it.
+  unit = "lb",
 }) {
   const completed = { ...set, done: true, completedAt };
   const decision = buildProgressionDecision(prescription, completed, { acceptedAt: completedAt, setIndex, selectedSource });
@@ -38,7 +40,7 @@ export function completeSet({
     : chosen || decision;
   const exerciseComplete = nextSets.every((item) => item.done && validateSet(item, exercise).valid);
   const generatedNext = exerciseComplete && !exercise.adaptivePrescription
-    ? buildExercisePrescription({ data, exercise: progressionExercise, todayKey, currentSession: { date: todayKey, sets: nextSets, performedName } })
+    ? buildExercisePrescription({ data, exercise: progressionExercise, todayKey, currentSession: { date: todayKey, sets: nextSets, performedName }, unit })
     : undefined;
   return {
     completed,

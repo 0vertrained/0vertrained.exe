@@ -169,12 +169,13 @@ export function calcPlateMath(target, barWeight, unit = "lb") {
     }
   }
   const remainder = Math.round(perSideWeight * 100) / 100;
+  const short = `+${remainder}\u00a0${unit === "kg" ? "kg" : "lb"} short`;
   return {
     perSide,
     remainder: remainder > 0 ? remainder : 0,
     label: perSide.length
-      ? `${perSide.join(" + ")} / side${remainder > 0 ? ` (+${remainder} short)` : ""}`
-      : remainder > 0 ? `empty bar (+${remainder} short / side)` : "empty bar",
+      ? `${perSide.join(" + ")} / side${remainder > 0 ? ` (${short})` : ""}`
+      : remainder > 0 ? `empty bar (${short} / side)` : "empty bar",
   };
 }
 

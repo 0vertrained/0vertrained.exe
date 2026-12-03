@@ -149,20 +149,38 @@ function installFetchMock(opts = {}) {
         // legacy union, exercising the migration path end-to-end.
         return new Response(JSON.stringify([]), { status: 200 });
       }
+      // Decrypt with the test key so assertions speak plaintext while the
+      // wire stays ciphertext-only.
+      const notePatch = (record) => {
+        if (record.provider !== "whoop") return;
+        calls.whoopTokenPatches.push({
+          access_token: decryptSecret(record.access_token_ciphertext, ENV),
+          refresh_token: decryptSecret(record.refresh_token_ciphertext, ENV),
+          ciphertext: record.access_token_ciphertext,
+        });
+        calls.order.push("whoop_token_patch");
+      };
       if (method === "POST") {
         const record = init.body ? JSON.parse(init.body) : {};
         accountStore.set(`${record.user_id}:${record.provider}`, record);
-        if (record.provider === "whoop") {
-          // Decrypt with the test key so assertions speak plaintext while the
-          // wire stays ciphertext-only.
-          calls.whoopTokenPatches.push({
-            access_token: decryptSecret(record.access_token_ciphertext, ENV),
-            refresh_token: decryptSecret(record.refresh_token_ciphertext, ENV),
-            ciphertext: record.access_token_ciphertext,
-          });
-          calls.order.push("whoop_token_patch");
-        }
+        notePatch(record);
         return new Response(null, { status: 201 });
+      }
+      if (method === "PATCH") {
+        // A token refresh takes the link's refresh lease, then saves over the
+        // refresh token it spent (refresh_token_ciphertext=eq.<as read>).
+        const query = new URL(href).searchParams;
+        const provider = query.get("provider")?.replace(/^eq\./, "");
+        const key = `${userIdFrom(href)}:${provider}`;
+        const rec = accountStore.get(key);
+        if (!rec || query.get("refresh_token_ciphertext") !== `eq.${rec.refresh_token_ciphertext}`) {
+          return new Response(JSON.stringify([]), { status: 200 });
+        }
+        const patch = JSON.parse(init.body);
+        const updated = { ...rec, ...patch };
+        accountStore.set(key, updated);
+        if (patch.access_token_ciphertext) notePatch(updated);
+        return new Response(JSON.stringify([{ user_id: updated.user_id }]), { status: 200 });
       }
     }
     if (href.includes("/rest/v1/oura_tokens")) {

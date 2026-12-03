@@ -3,7 +3,7 @@ import { supabase } from "../supabaseClient";
 import { nativePlugin } from "../native";
 import { appApiFetch } from "../appApi";
 import { APP_FOREGROUND_EVENT } from "../integrations/appForeground";
-import { BILLING_ENABLED, createSubscription } from "./subscription";
+import { BILLING_ENABLED, OWNED_ELSEWHERE, createSubscription } from "./subscription";
 
 export const ProContext = createContext({ required: false, allowed: true });
 export const usePro = () => useContext(ProContext);
@@ -17,8 +17,10 @@ async function lookup(owner, transaction) {
   const response = await appApiFetch("/api/pro-subscription", options);
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const failure = new Error(body.error || "Couldn’t verify your subscription. Check your connection.");
+    const elsewhere = body.ownedByAnotherAccount === true;
+    const failure = new Error(elsewhere ? OWNED_ELSEWHERE : body.error || "Couldn’t verify your subscription. Check your connection.");
     failure.status = response.status;
+    failure.ownedByAnotherAccount = elsewhere;
     throw failure;
   }
   return body;
@@ -53,5 +55,12 @@ export function useProSubscription(owner, canVerify, demo) {
       Math.min(2_000_000_000, until - Date.now() + 1));
     return () => clearTimeout(timer);
   }, [until, controller, state.activeUntil, state]);
-  return { ...state, required, allowed: !required || state.active, native: Boolean(store), controller };
+  // allowed can rest on the device's last verified entitlement before the
+  // server answers. ready says whether it has: with billing required,
+  // !allowed && ready means locked. checking says an answer is on its way: a
+  // check is under way, or the first one hasn't finished. So !allowed &&
+  // !ready && checking means not known yet, and !allowed && !ready &&
+  // !checking means the check failed or couldn't run (message says why).
+  const checking = state.checking || !state.checked;
+  return { ...state, ready: state.ready, checking, required, allowed: !required || state.active, native: Boolean(store), controller };
 }

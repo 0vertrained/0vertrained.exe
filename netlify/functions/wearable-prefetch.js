@@ -22,7 +22,7 @@ import {
   SYNC_DAYS as WHOOP_SYNC_DAYS,
   TOKEN_NEAR_EXPIRY_MS as WHOOP_TOKEN_NEAR_EXPIRY_MS,
 } from "./whoop-auth.js";
-import { PROVIDERS, resolveProviderTokens, listProviderConnectedUserIds } from "./_provider-standard.js";
+import { PROVIDERS, recordProviderAccount, resolveProviderTokens, listProviderConnectedUserIds, purgeExpiredRawPayloads } from "./_provider-standard.js";
 
 const SECURITY_HEADERS = { "content-type": "application/json", "x-content-type-options": "nosniff" };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: SECURITY_HEADERS });
@@ -381,7 +381,10 @@ async function syncOuraUser(userId, origin) {
 // first, one-shot legacy migration). Refreshes an expired / near-expired access
 // token first; refreshAccessToken persists the rotated (Whoop rotates them)
 // refresh token encrypted, BEFORE any data fetch, so a rotated token is never
-// lost. Returns the shared classification for the event log. Throws only on an
+// lost. It saves only over the refresh token it spent, so when the athlete
+// disconnected (or the link was released) meanwhile it saves nothing and
+// answers no token, and no data is fetched for a link that is gone.
+// Returns the shared classification for the event log. Throws only on an
 // unexpected error so the caller counts a failure — it never fakes a success.
 async function syncWhoopUser(userId) {
   const url = process.env.SUPABASE_URL;
@@ -417,6 +420,10 @@ async function syncWhoopUser(userId) {
 
   // 14-day window (WHOOP_SYNC_DAYS) — the same conservative default as manual sync.
   const result = await syncUserData(url, key, userId, accessToken, WHOOP_SYNC_DAYS);
+  // A link saved without its member records it once the records name it.
+  await recordProviderAccount(url, key, {
+    provider: PROVIDERS.WHOOP, userId, providerUserId: result.memberId, recorded: resolved.providerUserId,
+  });
   return classifyWhoopSync(result, WHOOP_SYNC_DAYS);
 }
 
@@ -499,6 +506,10 @@ export default async (req) => {
     summary.ok = false;
     summary.whoop.error = e?.message || String(e);
   }
+
+  // Raw provider samples are short-retention troubleshooting copies. Delete
+  // every athlete's expired rows once an hour; a failure retries next hour.
+  summary.rawPayloadsPurged = await purgeExpiredRawPayloads(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 
   return json(summary, summary.ok ? 200 : 207);
 };

@@ -1,6 +1,10 @@
 import { finishNativeProvider } from "./_ios-provider.js";
+import { claimNativeGrant, confirmResponse, holdNativeGrant, wantsNativeClient } from "./_native-oauth.js";
+import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
+import { WHOOP_SCOPES, providerAuthorizeUrl } from "./_provider-authorize.js";
+import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/whoop-auth.js
-import { PROVIDERS, consumeProviderOAuthState, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
+import { PROVIDERS, claimTokenRefresh, consumeProviderOAuthState, freeTokenRefresh, recordProviderAccount, refreshRefusal, refuseProviderAccountLink, requestTokenRefresh, resolveProviderTokens, persistProviderTokens, saveRefreshedTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 
 // Whoop OAuth flow + manual sync handler
 //
@@ -10,15 +14,21 @@ import { PROVIDERS, consumeProviderOAuthState, resolveProviderTokens, persistPro
 //                                Whoop authorize URL.
 // • GET  /api/whoop/callback   — exchanges code for tokens. User ownership is
 //                                derived ONLY from the whoop_oauth_state row, never
-//                                from query params.
+//                                from query params. A connection the iPhone app
+//                                started (?client=native at /auth) isn't linked
+//                                here: its code waits for /confirm.
+// • POST /api/whoop/confirm    — the app confirms its connection with the
+//                                athlete's session (_native-oauth.js).
 // • GET  /api/whoop/status     — safe token/sync status, no tokens exposed.
 // • POST /api/whoop/sync       — caller-authenticated manual 14-day sync.
-// • POST /api/whoop/disconnect — deletes the caller's Whoop tokens + data.
+// • POST /api/whoop/disconnect — revokes access at WHOOP (best effort), then
+//                                deletes the caller's Whoop tokens + data.
 //
 // Security (mirrors netlify/functions/oura-auth.js):
 // • User ownership is derived from a verified Supabase Bearer token, never query
 //   params or request body, for auth/status/sync/disconnect.
-// • The callback trusts ONLY the whoop_oauth_state table for ownership.
+// • The callback trusts ONLY the whoop_oauth_state table for ownership, and
+//   links only in the browser that started the flow (_oauth-binding.js).
 // • Self-generated CSRF state is exactly 8 URL-safe chars (Whoop requirement),
 //   stored via service_role with a 10-minute TTL and atomically claimed at callback.
 // • WHOOP_CLIENT_SECRET lives only in Netlify env vars (never browser / never
@@ -26,13 +36,8 @@ import { PROVIDERS, consumeProviderOAuthState, resolveProviderTokens, persistPro
 // • We never log access_token, refresh_token, client_secret, Authorization
 //   headers, raw Whoop payloads, or full failing rows.
 
-const WHOOP_AUTH_URL = "https://api.prod.whoop.com/oauth/oauth2/auth";
 const WHOOP_TOKEN_URL = "https://api.prod.whoop.com/oauth/oauth2/token";
 const WHOOP_API_BASE = "https://api.prod.whoop.com/developer/v2";
-
-// Whoop user-data scopes for the Foundation sprint. `offline` is required to
-// receive a refresh token so manual sync can run after the access token expires.
-const WHOOP_SCOPES = "read:recovery read:sleep read:cycles read:workout offline";
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 const STATE_LEN = 8;
@@ -112,7 +117,7 @@ function serviceHeaders(serviceKey, extra = {}) {
   };
 }
 
-async function storeState(supabaseUrl, serviceKey, state, userId) {
+async function storeState(supabaseUrl, serviceKey, state, userId, native = false) {
   const expiresAt = new Date(Date.now() + STATE_TTL_MS).toISOString();
   const r = await fetch(`${supabaseUrl}/rest/v1/whoop_oauth_state`, {
     method: "POST",
@@ -120,7 +125,7 @@ async function storeState(supabaseUrl, serviceKey, state, userId) {
       "content-type": "application/json",
       "Prefer": "return=minimal",
     }),
-    body: JSON.stringify({ state, user_id: userId, expires_at: expiresAt }),
+    body: JSON.stringify({ state, user_id: userId, expires_at: expiresAt, ...(native ? { client: "native" } : {}) }),
   });
   return r.ok;
 }
@@ -141,21 +146,18 @@ async function handleAuth(req) {
   if (!userId) return json({ error: "Not authenticated" }, 401);
 
   const state = generateState();
-  const stored = await storeState(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, state, userId);
+  const native = wantsNativeClient(req);
+  const stored = await storeState(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, state, userId, native);
   if (!stored) {
     console.error("Whoop auth: failed to persist oauth state");
     return json({ error: "Could not start Whoop connection" }, 502);
   }
 
-  const authorizeUrl = new URL(WHOOP_AUTH_URL);
-  authorizeUrl.searchParams.set("client_id", WHOOP_CLIENT_ID);
-  authorizeUrl.searchParams.set("redirect_uri", WHOOP_REDIRECT_URI);
-  authorizeUrl.searchParams.set("response_type", "code");
-  authorizeUrl.searchParams.set("scope", WHOOP_SCOPES);
-  authorizeUrl.searchParams.set("state", state);
-
+  const authorizeUrl = providerAuthorizeUrl(PROVIDERS.WHOOP, state, req);
   const wantsJson = (req.headers.get("accept") || "").includes("application/json");
-  return wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString());
+  const response = wantsJson ? json({ url: authorizeUrl.toString() }) : redirect(authorizeUrl.toString());
+  // The app confirms a native connection itself, so only the web gets the binding cookie.
+  return native ? response : withCookie(response, oauthBindingCookie(PROVIDERS.WHOOP, state));
 }
 
 // Route: GET /api/whoop/callback
@@ -178,10 +180,62 @@ async function handleCallback(req) {
   if (error) return redirect(`/?whoop_error=${encodeURIComponent(error)}#/settings`);
   if (!code || !state) return json({ error: "Missing code or state" }, 400);
   if (state.length !== STATE_LEN) return json({ error: "Invalid state" }, 400);
+  if (!oauthBindingMatches(req, PROVIDERS.WHOOP, state)) {
+    // A connection the iPhone app started waits for the app to confirm it.
+    // A state started in another browser (or by someone else) never links.
+    return await holdNativeGrant(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.WHOOP, state, code })
+      || redirect(`/?whoop_error=state_token_mismatch#/settings`);
+  }
 
   // Ownership is derived ONLY from the server-side state table, never the query.
   const userId = await consumeProviderOAuthState(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.WHOOP, state });
   if (!userId) return json({ error: "Invalid or expired state" }, 400);
+
+  const result = await connectWhoop(userId, code);
+  return redirect(result.ok ? `/?whoop=connected#/settings` : `/?whoop_error=${result.error}#/settings`);
+}
+
+// Route: POST /api/whoop/confirm
+async function handleConfirm(req) {
+  if (!process.env.WHOOP_CLIENT_ID || !process.env.WHOOP_CLIENT_SECRET || !process.env.WHOOP_REDIRECT_URI ||
+      !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return json({ error: "Server not configured" }, 500);
+  }
+  const grant = await claimNativeGrant(req, PROVIDERS.WHOOP);
+  return grant.response || confirmResponse(await connectWhoop(grant.userId, grant.code, { native: true }));
+}
+
+// The WHOOP member a token belongs to. Every WHOOP record names its member, and
+// the app reads cycles already, so the latest cycle answers without asking for
+// the profile (name and email) scope. Resolves { id } when WHOOP names the
+// member, { id: null, empty: true } when WHOOP answers but the member has no
+// cycles yet (a new strap: nothing to protect and nothing linked elsewhere by
+// id), and { id: null } when WHOOP doesn't answer, for example because the
+// cycles scope was left out of the grant.
+async function whoopMember(accessToken) {
+  try {
+    const r = await fetch(`${WHOOP_API_BASE}/cycle?limit=1`, { headers: { "Authorization": `Bearer ${accessToken}` } });
+    if (!r.ok) return { id: null };
+    const records = (await r.json())?.records;
+    if (Array.isArray(records) && records.length === 0) return { id: null, empty: true };
+    const id = records?.[0]?.user_id;
+    return { id: id == null || id === "" ? null : String(id) };
+  } catch {
+    return { id: null };
+  }
+}
+
+// The last step of every connection, from the web callback or the app's
+// confirm: exchanges the code and saves the tokens for userId, unless that
+// WHOOP member is linked to another account here (refuseProviderAccountLink),
+// then syncs. Resolves { ok: true } or { error } with a code
+// src/oauthReturn.js reads.
+async function connectWhoop(userId, code, { native = false } = {}) {
+  const WHOOP_CLIENT_ID = process.env.WHOOP_CLIENT_ID;
+  const WHOOP_CLIENT_SECRET = process.env.WHOOP_CLIENT_SECRET;
+  const WHOOP_REDIRECT_URI = process.env.WHOOP_REDIRECT_URI;
+  const SUPABASE_URL = process.env.SUPABASE_URL;
+  const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   let tokenData;
   try {
@@ -199,21 +253,31 @@ async function handleCallback(req) {
     });
     if (!r.ok) {
       console.error("Whoop token exchange failed:", r.status);
-      return redirect(`/?whoop_error=token_exchange_failed_${r.status}#/settings`);
+      return { error: `token_exchange_failed_${r.status}` };
     }
     tokenData = await r.json();
   } catch (e) {
     console.error("Whoop token exchange error:", e?.message || "network error");
-    return redirect(`/?whoop_error=network_error#/settings`);
+    return { error: "network_error" };
   }
 
   const accessToken = tokenData.access_token;
   const refreshToken = tokenData.refresh_token;
   const expiresIn = tokenData.expires_in || 3600;
   const scope = tokenData.scope || WHOOP_SCOPES;
-  if (!accessToken || !refreshToken) {
-    return redirect(`/?whoop_error=invalid_token_response#/settings`);
-  }
+  if (!accessToken || !refreshToken) return { error: "invalid_token_response" };
+
+  const member = await whoopMember(accessToken);
+  const memberId = member.id;
+  // A member WHOOP confirms has no cycles yet can't be told apart by id, and
+  // has no data or link here to protect, so the app may connect them too.
+  // A WHOOP member linked to an account whose tokens WHOOP no longer
+  // accepts is released to this connection.
+  const refused = await refuseProviderAccountLink(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    provider: PROVIDERS.WHOOP, providerUserId: memberId, userId, native: native && !member.empty,
+    refreshHolder: holder => refreshWhoopCredentials(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, holder),
+  });
+  if (refused) return { error: refused };
 
   const expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
   // Encrypted-only persistence — same stance as Oura: connected_accounts
@@ -223,6 +287,8 @@ async function handleCallback(req) {
   const persisted = await persistProviderTokens(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     userId,
     provider: PROVIDERS.WHOOP,
+    providerUserId: memberId,
+    link: true,
     accessToken,
     refreshToken,
     expiresAt,
@@ -230,16 +296,18 @@ async function handleCallback(req) {
   });
   if (!persisted.ok) {
     console.error("Failed to store Whoop tokens:", persisted.reason);
-    return redirect(persisted.reason === "encryption_not_configured"
-      ? `/?whoop_error=token_storage_unconfigured#/settings`
-      : `/?whoop_error=storage_failed#/settings`);
+    return { error: persisted.reason === "encryption_not_configured" ? "token_storage_unconfigured" : "storage_failed" };
   }
 
   // Best-effort immediate 14-day sync so the UI is not empty right after OAuth.
   let immediateSyncOk = false;
   try {
-    await syncUserData(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId, accessToken);
+    const summary = await syncUserData(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId, accessToken);
     immediateSyncOk = true;
+    // A link saved without its member records it once the records name it.
+    await recordProviderAccount(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      provider: PROVIDERS.WHOOP, userId, providerUserId: summary.memberId, recorded: memberId,
+    });
   } catch (e) {
     console.warn("Immediate Whoop sync failed:", e?.message || "error");
   }
@@ -252,7 +320,7 @@ async function handleCallback(req) {
     message: immediateSyncOk ? "Whoop connected and initial sync completed." : "Whoop connected, but initial sync failed — try syncing manually.",
   });
 
-  return redirect(`/?whoop=connected#/settings`);
+  return { ok: true };
 }
 
 // Route: GET /api/whoop/status
@@ -363,6 +431,10 @@ async function handleDisconnect(req) {
   catch { userId = null; }
   if (!userId) return json({ error: "Not authenticated" }, 401);
 
+  // Withdraw this app's access at WHOOP while the token still exists. Best
+  // effort and bounded: the deletion below runs whatever WHOOP answers.
+  await revokeProviderGrants(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId, { provider: PROVIDERS.WHOOP });
+
   try {
     for (const table of ["whoop_data", "whoop_tokens", "whoop_oauth_state"]) {
       const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}?user_id=eq.${encodeURIComponent(userId)}`, {
@@ -441,8 +513,8 @@ async function handleSync(req) {
     return json({ error: "Whoop not connected" }, 404);
   }
 
-  // Refresh once if the access token is expired; persist the rotated token
-  // immediately (Whoop rotates refresh tokens — avoid concurrent refreshes).
+  // Refresh once if the access token is expired; the refresh saves the rotated
+  // token immediately, over the one it spent (Whoop rotates refresh tokens).
   let accessToken = resolved.accessToken;
   if (!accessToken || new Date(resolved.expiresAt || 0) <= new Date()) {
     const refreshed = await refreshAccessToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId);
@@ -461,6 +533,9 @@ async function handleSync(req) {
     });
     return json({ error: "Sync failed" }, 502);
   }
+  await recordProviderAccount(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    provider: PROVIDERS.WHOOP, userId, providerUserId: summary.memberId, recorded: resolved.providerUserId,
+  });
 
   // Determine sync status for the event log: success, partial (some failures
   // or cycle-only), or failed. This drives the debug timeline in Settings.
@@ -562,6 +637,12 @@ export async function refreshAccessToken(supabaseUrl, serviceKey, userId) {
   return result.accessToken ? result : null;
 }
 
+// Refreshes userId's WHOOP tokens and saves them over the ones it spent,
+// holding the link's refresh lease from before it spends the refresh token
+// until it has saved or given up (claimTokenRefresh). Resolves { accessToken,
+// expiresAt } or { retryable, rejected, grantRejected } (refreshRefusal); a
+// refusal also carries `spent`, the link as this refresh read it and whether
+// it held the lease, for refuseProviderAccountLink to match.
 async function refreshWhoopCredentials(supabaseUrl, serviceKey, userId) {
   const WHOOP_CLIENT_ID = process.env.WHOOP_CLIENT_ID;
   const WHOOP_CLIENT_SECRET = process.env.WHOOP_CLIENT_SECRET;
@@ -583,47 +664,70 @@ async function refreshWhoopCredentials(supabaseUrl, serviceKey, userId) {
     });
     return { retryable: !resolved.ok };
   }
+  // Spend only a refresh token the answer can be saved over: a legacy row
+  // that couldn't be moved into connected_accounts has nothing to save onto.
+  if (!resolved.refreshTokenCiphertext) {
+    await logSyncEvent(supabaseUrl, serviceKey, {
+      userId, source: "whoop", eventType: "token_refresh", status: "failed",
+      message: "Token refresh skipped: the stored connection couldn't be updated.",
+    });
+    return { retryable: true };
+  }
   const refreshToken = resolved.refreshToken;
+  // One refresh at a time spends the link's refresh token: WHOOP refuses the
+  // second of two sent with one token.
+  const claim = await claimTokenRefresh(supabaseUrl, serviceKey, { userId, provider: PROVIDERS.WHOOP, spent: resolved.refreshTokenCiphertext });
+  if (!claim.ok) {
+    await logSyncEvent(supabaseUrl, serviceKey, {
+      userId, source: "whoop", eventType: "token_refresh", status: claim.busy ? "info" : "failed",
+      message: claim.busy
+        ? "Token refresh skipped: another refresh of this connection is under way."
+        : "Token refresh skipped: the stored connection couldn't be read.",
+    });
+    return { retryable: true };
+  }
+  const spent = { refreshTokenCiphertext: resolved.refreshTokenCiphertext, updatedAt: resolved.updatedAt, leased: Boolean(claim.lease) };
+  let saved = null;
   try {
-    const body = new URLSearchParams({
+    const answer = await requestTokenRefresh(WHOOP_TOKEN_URL, {
       grant_type: "refresh_token",
       refresh_token: refreshToken,
       client_id: WHOOP_CLIENT_ID,
       client_secret: WHOOP_CLIENT_SECRET,
       scope: WHOOP_SCOPES,
     });
-    const r = await fetch(WHOOP_TOKEN_URL, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
-      body,
-    });
-    if (!r.ok) {
-      console.error("Whoop token refresh failed:", r.status);
-      return { retryable: ![400, 401, 403].includes(r.status) };
+    if (!answer.ok) {
+      console.error("Whoop token refresh failed:", answer.status);
+      // WHOOP refused the refresh token: only a reconnect recovers.
+      return { ...refreshRefusal(answer), spent };
     }
-    const data = await r.json();
+    const data = answer.data || {};
     const newAccess = data.access_token;
     // Whoop rotates the refresh token on refresh; persist the new one if given.
     const newRefresh = data.refresh_token || refreshToken;
     const expiresAt = new Date(Date.now() + (data.expires_in || 3600) * 1000).toISOString();
     if (!newAccess) return { retryable: true };
 
-    // Persist immediately before using it so a rotated refresh token is never lost.
-    // Encrypted-only. A failed store after a Whoop rotation means the
-    // stored refresh token is now stale — report failure so the UI surfaces a
-    // reconnect rather than pretending health.
-    const persisted = await persistProviderTokens(supabaseUrl, serviceKey, {
+    // Persist immediately before using it so a rotated refresh token is never
+    // lost, over the link this refresh read and only while it still holds the
+    // refresh token spent. A failed store means the stored refresh token is
+    // now stale — report failure rather than pretending health.
+    saved = await saveRefreshedTokens(supabaseUrl, serviceKey, {
       userId,
       provider: PROVIDERS.WHOOP,
+      spent: spent.refreshTokenCiphertext,
+      lease: claim.lease,
       accessToken: newAccess,
       refreshToken: newRefresh,
       expiresAt,
       scopes: String(data.scope || WHOOP_SCOPES).split(/\s+/).filter(Boolean),
     });
-    if (!persisted.ok) {
+    if (!saved.ok) {
       await logSyncEvent(supabaseUrl, serviceKey, {
         userId, source: "whoop", eventType: "token_refresh", status: "failed",
-        message: `Refreshed but storage failed (${persisted.reason}).`,
+        message: saved.reason === "superseded"
+          ? "Refreshed, but the connection was disconnected or replaced meanwhile, so the tokens weren't saved."
+          : `Refreshed but storage failed (${saved.reason}).`,
       });
       return { retryable: true };
     }
@@ -636,12 +740,16 @@ async function refreshWhoopCredentials(supabaseUrl, serviceKey, userId) {
     // token itself is never returned — it lives only encrypted in connected_accounts.
     return { accessToken: newAccess, expiresAt };
   } catch (e) {
+    // Includes a provider that didn't answer within TOKEN_REFRESH_TIMEOUT_MS.
     console.error("Whoop token refresh error:", e?.message || "error");
     await logSyncEvent(supabaseUrl, serviceKey, {
       userId, source: "whoop", eventType: "token_refresh", status: "failed",
       message: e?.message || "Token refresh failed.",
     });
     return { retryable: true };
+  } finally {
+    // A save frees the lease with the tokens it writes.
+    if (!saved?.ok) await freeTokenRefresh(supabaseUrl, serviceKey, { userId, provider: PROVIDERS.WHOOP, lease: claim.lease });
   }
 }
 
@@ -900,7 +1008,20 @@ export async function syncUserData(supabaseUrl, serviceKey, userId, accessToken,
     counts,
     failures: [...fetchFailures, ...storeFailures],
     lastSynced: syncedAt,
+    memberId: whoopMemberOf(recordsByType),
   };
+}
+
+// The WHOOP member the fetched records belong to (every v2 record names it),
+// or null when none came back.
+function whoopMemberOf(recordsByType) {
+  for (const records of recordsByType.values()) {
+    for (const rec of records) {
+      const id = rec?.user_id;
+      if (id != null && id !== "") return String(id);
+    }
+  }
+  return null;
 }
 
 // Classify a syncUserData() summary into a wearable_sync_events status + message.
@@ -980,7 +1101,9 @@ export default async (req) => {
   if (url.pathname.endsWith("/api/whoop/auth")) {
     return await handleAuth(req);
   } else if (url.pathname.endsWith("/api/whoop/callback")) {
-    return finishNativeProvider(req, await handleCallback(req), "whoop");
+    return finishNativeProvider(req, withCookie(await handleCallback(req), clearOAuthBindingCookie(PROVIDERS.WHOOP)), "whoop");
+  } else if (url.pathname.endsWith("/api/whoop/confirm")) {
+    return await handleConfirm(req);
   } else if (url.pathname.endsWith("/api/whoop/status")) {
     return await handleStatus(req);
   } else if (url.pathname.endsWith("/api/whoop/sync")) {

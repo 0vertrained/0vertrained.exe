@@ -1,6 +1,7 @@
 // Aggregate-only, read-only operator report. Never request usernames, full daily
 // payloads, workout types, exercises, loads, notes, locations or health data.
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const HOUR = 3_600_000;
 const SHOWN = "first_workout_choice_shown";
@@ -129,6 +130,18 @@ async function main() {
     recommendations: previewReport(previews, since, until) }, null, 2));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Run as a command, not imported. Node loads the script at its real path, so
+// compare real paths: through a symlink (macOS /tmp and /var are symlinks)
+// argv[1] names the link and the report would silently not run.
+function invokedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (invokedDirectly()) {
   main().catch(error => { console.error(error.message); process.exitCode = 1; });
 }

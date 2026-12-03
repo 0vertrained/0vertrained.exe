@@ -1,4 +1,4 @@
-import { openProvider } from "../integrations/openProvider";
+import { connectsInApp, openProvider } from "../integrations/openProvider";
 // src/sections/OuraSignals.jsx
 // What Oura measures beyond sleep and readiness (src/oura/extras.js):
 // daytime stress on Today, which also fills an unanswered check-in stress;
@@ -93,8 +93,9 @@ function TagsCard({ tags }) {
   const reconnect = async () => {
     setOpening(true);
     forgetOuraExtras();
-    const url = await getOuraAuthUrl().catch(() => null);
-    if (url) await openProvider(url, "oura").catch(() => setOpening(false));
+    const inApp = connectsInApp("oura");
+    const url = inApp ? null : await getOuraAuthUrl().catch(() => null);
+    if (inApp || url) await openProvider(url, "oura").catch(() => setOpening(false));
     else setOpening(false);
   };
   const { effects, few, needed } = tagEffects(tags);

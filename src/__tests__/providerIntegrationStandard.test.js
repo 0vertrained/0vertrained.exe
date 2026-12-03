@@ -67,6 +67,17 @@ describe("provider integration standard", () => {
     });
     expect(row.access_token_ciphertext).not.toContain("access-token");
     expect(row.refresh_token_ciphertext).not.toContain("refresh-token");
+    // A token refresh names no provider account, so its upsert keeps the one
+    // the connection recorded; a connection records it.
+    expect(row).not.toHaveProperty("provider_user_id");
+    expect(buildConnectedAccountRecord({ userId: "user-1", provider: PROVIDERS.WHOOP, providerUserId: 12345, env }))
+      .toMatchObject({ provider_user_id: "12345" });
+    // A connection the provider named no account for records that it named
+    // none, rather than keeping the account an earlier connection named.
+    expect(buildConnectedAccountRecord({ userId: "user-1", provider: PROVIDERS.WHOOP, link: true, env }))
+      .toHaveProperty("provider_user_id", null);
+    expect(buildConnectedAccountRecord({ userId: "user-1", provider: PROVIDERS.WHOOP, providerUserId: 12345, link: true, env }))
+      .toHaveProperty("provider_user_id", "12345");
   });
 
   test("server and client policy agree on Strava AI exclusion", () => {

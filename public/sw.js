@@ -10,6 +10,9 @@ const BUILD_REVISION = "";
 const SHELL_CACHE = CACHE_NAME + BUILD_REVISION;
 const NAV_TIMEOUT_MS = 3000;
 const TRAINING_GUIDE = "/training-guide.html";
+// Netlify also serves the guide at its extensionless pretty URL, with or
+// without a trailing slash.
+const GUIDE_PATH = /^\/training-guide(?:\.html|\/)?$/;
 const CORE_URLS = [
   "/",
   TRAINING_GUIDE,
@@ -83,8 +86,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/.netlify/")) return;
 
   if (request.mode === "navigate") {
-    // Netlify also serves the guide at its extensionless pretty URL.
-    const pageKey = /^\/training-guide(?:\.html|\/)?$/.test(url.pathname) ? TRAINING_GUIDE : "/";
+    const pageKey = GUIDE_PATH.test(url.pathname) ? TRAINING_GUIDE : "/";
     event.respondWith((async () => {
       const cache = await caches.open(SHELL_CACHE);
       try {
@@ -108,6 +110,12 @@ self.addEventListener("fetch", (event) => {
       const cached = await caches.match(request);
       if (cached) return cached;
       const response = await fetch(request);
+      // A hashed file a deploy removed comes back as the app's HTML (the
+      // SPA fallback answers 200). Never keep that under a script's name;
+      // answer 404 so the page's chunk-error handling reloads it.
+      if (response.headers.get("content-type")?.includes("text/html")) {
+        return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+      }
       if (response.ok) {
         const cache = await caches.open(SHELL_CACHE);
         await cache.put(request, response.clone());
@@ -115,6 +123,13 @@ self.addEventListener("fetch", (event) => {
       return response;
     })());
   }
+});
+
+// The page asks which build this worker serves (src/pwa.js), so it offers a
+// reload only when it runs an older one.
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "ovt:build") return;
+  event.ports?.[0]?.postMessage({ build: SHELL_CACHE, assets: OFFLINE_ASSETS });
 });
 
 self.addEventListener("push", (event) => {
@@ -140,19 +155,49 @@ self.addEventListener("notificationclick", (event) => {
   // V13.6 · Only ever open a same-origin path. Push payloads are VAPID-signed
   // (server-controlled), so this is defense-in-depth: a malformed or unexpected
   // data.url can never send a tapped notification to a foreign origin.
+  // openWindow() and navigate() resolve the path again, and one that starts
+  // with "//" would name another host there. A same-origin link can parse to
+  // one ("/.//host/", "/a/..//host/", "https://<this origin>//host/"), so the
+  // parsed path keeps a single leading slash.
   let target = "/";
   try {
     const resolved = new URL(event.notification.data?.url || "/", self.location.origin);
-    if (resolved.origin === self.location.origin) target = resolved.pathname + resolved.search;
+    if (resolved.origin === self.location.origin) target = resolved.pathname.replace(/^[/\\]+/, "/") + resolved.search;
   } catch {
     target = "/";
   }
+  // A window running the app is told where to go (src/pwa.js passes it to
+  // the app, which reads ?tab=) and brought forward. A window on a static
+  // page (the legal pages, the training guide) can't act on that message, so
+  // it is taken to the link instead; otherwise a new window opens there.
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
-      for (const client of clientList) {
-        if ("focus" in client) return client.focus();
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clientList) => {
+      const app = clientList.find((client) => runsApp(client) && "focus" in client);
+      if (app) {
+        app.postMessage({ type: "ovt:open", url: target });
+        return app.focus();
+      }
+      const other = clientList.find((client) => "navigate" in client);
+      if (other) {
+        try {
+          const opened = await other.navigate(target);
+          return opened ? opened.focus() : undefined;
+        } catch {
+          // Not this worker's window: open a new one below.
+        }
       }
       return self.clients.openWindow(target);
     }),
   );
 });
+
+// The static pages served beside the app (/legal/*.html, and the training
+// guide at any of its addresses) don't load it, so they can't act on ovt:open.
+function runsApp(client) {
+  try {
+    const { pathname } = new URL(client.url);
+    return !pathname.startsWith("/legal/") && !pathname.endsWith(".html") && !GUIDE_PATH.test(pathname);
+  } catch {
+    return false;
+  }
+}

@@ -6,7 +6,12 @@
 // `events` table hasn't been created yet (supabase/migration_add_events.sql), this
 // endpoint no-ops with 200 — telemetry must never precede the product.
 //
+// Only admitted accounts (with a profile row) may write: an auth user created
+// outside the app's signup has a valid JWT but no profile.
+//
 // Required env: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
+
+import { hasProfile } from "./_profile.js";
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -48,6 +53,12 @@ export default async (req) => {
   const workoutStep = workoutSteps.has(name);
   if (workoutStep && !(typeof body.at === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(body.at) && Number.isFinite(Date.parse(body.at)))) {
     return json({ error: "Invalid workout step time" }, 400);
+  }
+
+  try {
+    if (!await hasProfile(SUPABASE_URL, SERVICE_ROLE_KEY, userId)) return json({ error: "Finish creating your account first." }, 403);
+  } catch {
+    return json({ error: "Account check failed" }, 502);
   }
 
   const svc = {
