@@ -2,8 +2,8 @@ import {
   forgetServerDays, mergeEntryDay, rememberServerDays, restoreServerDays, sameValue, serverDayRecords, settleServerDay,
 } from "./entrySync";
 import {
-  noteSendingEdit, pendingCopy as copyOf, pendingEdits as pairsOf, readPendingBases, readPendingEdits, readPendingSaves,
-  setPendingEdits as setPairs, writePendingEdits,
+  newEditId as pairId, noteSendingEdit, pendingCopy as copyOf, pendingEdits as pairsOf, readPendingBases, readPendingEdits,
+  readPendingSaves, setPendingEdits as setPairs, writePendingEdits,
 } from "./pendingSavesStore";
 
 const DEBOUNCE_MS = 700;
@@ -17,11 +17,9 @@ const pickDays = (map, days) => Object.fromEntries((Array.isArray(days) ? days :
   .filter(day => Object.hasOwn(map, day)).map(day => [day, map[day]]));
 const omitDay = (map, day) => Object.fromEntries(Object.entries(map).filter(([key]) => key !== day));
 
-// An id for each waiting edit of a day (pendingSavesStore keeps a day's
+// Each waiting edit of a day has an id (pendingSavesStore keeps a day's
 // edits: usually one, more when windows of one browser each waited on their
 // own view of the day).
-let pairs = 0;
-const pairId = () => `${Date.now().toString(36)}-${(++pairs).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 // Journal first, throttle the network second. Keep each day's request in order;
 // an acknowledgement belongs to the exact payload and account that sent it.
@@ -184,9 +182,12 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       .finally(() => noteSendingEdit(sendingOwner, day, null));
   };
 
-  // Whether `edit` (stored) is this window's waiting day as it shows it. The
-  // journaled edit's id goes with its copy when the copies can't be stored.
-  const isMine = (day, edit, view) => (edit.id === mine.get(day) || edit.id === "journaled") && sameValue(edit.payload, view);
+  // Whether `edit`, one of the day's stored edits (`list`), is this window's
+  // waiting day as it shows it: the edit with this window's id, or, when no
+  // stored edit has it (its id couldn't be stored, or was given when the
+  // edit had none), the edit with the same content.
+  const isMine = (day, edit, view, list) => sameValue(edit.payload, view) &&
+    (edit.id === mine.get(day) || !list.some(each => each.id === mine.get(day)));
 
   // Runs under the day's lock.
   async function uploadDay(day) {
@@ -209,7 +210,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       else forgetServerDays(owner, [day]);
     };
     let waiting = pairsOf(readPendingEdits(owner), day);
-    if (!waiting.some(edit => isMine(day, edit, view))) {
+    if (!waiting.some(edit => isMine(day, edit, view, waiting))) {
       // Another window saved this window's edit of the day, or carried it in
       // its own. Its next edit is built on the day the server takes it in from.
       forget(day);
@@ -219,7 +220,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     }
     while (waiting.length) {
       const pair = waiting[0];
-      const own = isMine(day, pair, view);
+      const own = isMine(day, pair, view, waiting);
       if (pair.copy) restoreServerDays(owner, { [day]: pair.copy }, { replace: true });
       else forgetServerDays(owner, [day]);
       // Each change to the copy (a send noted, an answer settled) is stored
@@ -269,7 +270,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
         if (index < 0) return false;
         const stored = list[index];
         if (sameValue(stored.payload, view)) list.splice(index, 1);
-        else if (current !== view && isMine(day, stored, current)) {
+        else if (current !== view && isMine(day, stored, current, list)) {
           carried = carry();
           stored.payload = carried;
           stored.copy = serverDayRecords(owner, [day])[day];
@@ -314,7 +315,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       const view = entries[day];
       const list = pairsOf(stored, day);
       const newest = list[list.length - 1];
-      if (newest && view && (storageRisk || isMine(day, newest, view))) {
+      if (newest && view && (storageRisk || isMine(day, newest, view, list))) {
         // This window's waiting edit, built on the same copy.
         newest.payload = edit;
         ids.set(day, newest.id);

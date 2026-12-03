@@ -1,4 +1,5 @@
 import { cachedOwners, trimCachedHistory } from "./appDataCache";
+import { sameValue } from "./entrySync";
 
 // Pending workouts are owner-scoped and survive logout. Acknowledgement or
 // explicit account deletion removes them; a size limit must never evict the
@@ -73,7 +74,8 @@ function storeWithRoom(key, serialized, userId) {
 // record, with any send whose answer never came), so a relaunch still merges
 // another device's changes into the day instead of replacing them. A day
 // without one is saved as this device's day, as before; a stale one would be
-// worse than none, so a write that fails keeps none.
+// worse than none, so a write that fails keeps none. Each also holds the id
+// of its day's journaled edit (`pair`), which is kept even then.
 const basesKeyFor = (userId) => `ovt-pending-bases-v${STORE_VERSION}-${userId}`;
 
 // The copies keep each send still waiting for an answer with the day it sent,
@@ -95,21 +97,37 @@ export function readPendingBases(userId) {
   }
 }
 
+// A stored record without its copy: only its edit's id.
+const idOnly = record => typeof record?.pair === "string" ? { pair: record.pair } : null;
+
 /**
- * Replace the stored copies.
- * @returns {boolean} whether they were stored (when not, none are kept)
+ * Replace the stored copies. Over the ceiling, the largest give way first;
+ * when they can't be stored at all, none are kept. Either way each edit's
+ * id stays: an edit is told from another by it, not by where it's stored.
+ * @returns {boolean} whether every copy was stored
  */
 export function writePendingBases(userId, map) {
   if (!userId) return false;
   const key = basesKeyFor(userId);
   try {
-    const entries = Object.entries(map || {}).filter(([, copy]) => copy && typeof copy === "object");
-    if (!entries.length) {
+    const records = Object.fromEntries(Object.entries(map || {}).filter(([, copy]) => isRecord(copy)));
+    if (!Object.keys(records).length) {
       localStorage.removeItem(key);
       return true;
     }
-    const serialized = JSON.stringify(Object.fromEntries(entries));
-    if (serialized.length <= MAX_SIDE_BYTES && storeWithRoom(key, serialized, userId)) return true;
+    let serialized = JSON.stringify(records);
+    let whole = true;
+    const largestFirst = Object.keys(records).map(day => [day, JSON.stringify(records[day]).length]).sort((a, b) => b[1] - a[1]);
+    for (const [day] of largestFirst) {
+      if (serialized.length <= MAX_SIDE_BYTES) break;
+      whole = false;
+      if (idOnly(records[day])) records[day] = idOnly(records[day]);
+      else delete records[day];
+      serialized = JSON.stringify(records);
+    }
+    if (serialized.length <= MAX_SIDE_BYTES && storeWithRoom(key, serialized, userId)) return whole;
+    const ids = Object.fromEntries(Object.entries(records).map(([day, record]) => [day, idOnly(record)]).filter(([, record]) => record));
+    if (Object.keys(ids).length && storeWithRoom(key, JSON.stringify(ids), userId)) return false;
   } catch {
     // Not stored: keep none.
   }
@@ -128,6 +146,14 @@ export function writePendingBases(userId, map) {
 // in their own key, as durably as the journal. copy is null when unknown.
 const queuedKeyFor = (userId) => `ovt-pending-queued-v${STORE_VERSION}-${userId}`;
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+
+// The id of a journaled edit whose own id isn't stored (it was journaled
+// before edits had ids, or even its id couldn't be stored). Never the id of
+// an earlier edit: one moving there gets an id of its own.
+const NO_ID = "journaled";
+let editIds = 0;
+/** A new id for a waiting edit. */
+export const newEditId = () => `${Date.now().toString(36)}-${(++editIds).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const validEdit = edit => isRecord(edit) && typeof edit.id === "string" && isRecord(edit.payload) && (edit.copy === null || isRecord(edit.copy));
 
 /** @returns {Record<string, object[]>} entryDate → the edits waiting before the journaled one ({} on any failure) */
@@ -172,19 +198,25 @@ export function readPendingEdits(userId) {
 
 /**
  * A day's waiting edits in what readPendingEdits read.
- * @returns {{ id: string, payload: object, copy: object|null }[]} oldest first (an edit stored
- *   before edits had ids is "journaled")
+ * @returns {{ id: string, payload: object, copy: object|null }[]} oldest first (a journaled
+ *   edit whose id isn't stored is "journaled")
  */
 export function pendingEdits({ journal, bases, queued }, date) {
   if (!isRecord(journal?.[date])) return [];
   const earlier = Array.isArray(queued?.[date]) ? queued[date].filter(validEdit) : [];
   const record = isRecord(bases?.[date]) ? bases[date] : {};
-  const newest = { id: record.pair ?? "journaled", payload: journal[date], copy: pendingCopy(record) };
+  const newest = { id: record.pair ?? NO_ID, payload: journal[date], copy: pendingCopy(record) };
   // Stored both ways (a write that stopped halfway): the earlier one is it.
-  return earlier.some(edit => edit.id === newest.id) ? earlier : [...earlier, newest];
+  // That one has the same content, and the same id unless the journaled
+  // one's was lost; two edits of the same content are two edits otherwise.
+  const twice = earlier.some(edit => sameValue(edit.payload, newest.payload) && (edit.id === newest.id || newest.id === NO_ID));
+  return twice ? earlier : [...earlier, newest];
 }
 
-/** Put a day's waiting edits into what readPendingEdits read (none: the day leaves it). */
+/**
+ * Put a day's waiting edits into what readPendingEdits read (none: the day
+ * leaves it). An edit without an id that becomes an earlier one is given one.
+ */
 export function setPendingEdits({ journal, bases, queued }, date, edits) {
   if (!edits.length) {
     delete journal[date];
@@ -195,8 +227,12 @@ export function setPendingEdits({ journal, bases, queued }, date, edits) {
   const newest = edits[edits.length - 1];
   journal[date] = newest.payload;
   bases[date] = { ...(newest.copy || {}), pair: newest.id };
-  if (edits.length > 1) queued[date] = edits.slice(0, -1);
-  else delete queued[date];
+  if (edits.length > 1) {
+    for (const edit of edits.slice(0, -1)) {
+      if (edit.id === NO_ID) edit.id = newEditId();
+    }
+    queued[date] = edits.slice(0, -1);
+  } else delete queued[date];
 }
 
 /**

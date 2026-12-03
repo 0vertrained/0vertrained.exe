@@ -147,3 +147,124 @@ describe("the browser's locks", () => {
     expect(queue.pending()).toEqual({ [day]: water });
   });
 });
+
+// Each window has its own copy of the modules, as each tab does; they share
+// storage.
+async function openWindow(upload, options = {}) {
+  vi.resetModules();
+  const { createEntrySaveQueue: create } = await import("../entrySaveQueue");
+  const queue = create({ upload, notify: () => {}, online: () => true, locks: () => undefined, ...options });
+  queue.open("alice");
+  return queue;
+}
+const store = () => import("../pendingSavesStore");
+function failWrites(test) {
+  const setItem = Storage.prototype.setItem;
+  return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (key, value) {
+    if (test(key, value)) throw new DOMException("full", "QuotaExceededError");
+    return setItem.call(this, key, value);
+  });
+}
+const flush = async (...queues) => {
+  for (const queue of queues) {
+    queue.start("alice");
+    await tick(700);
+    await queue.whenIdle();
+  }
+};
+
+describe("edits whose copies can't be stored", () => {
+  const banana = { nutrition: { meals: [{ id: "banana" }] } };
+  const apple = { nutrition: { meals: [{ id: "apple" }] } };
+  const failBases = () => failWrites(key => key.startsWith("ovt-pending-bases"));
+
+  it.each([["the window that staged last"], ["the window that staged first"]])("keeps both windows' edits of a day, %s uploading first", async first => {
+    const upload = vi.fn(async () => ({ ok: true }));
+    const w1 = await openWindow(upload);
+    const w2 = await openWindow(upload);
+    failBases();
+    // W2 logs a banana; W1, not showing it, logs an apple on its own view.
+    expect(w2.stage("alice", { [day]: banana }, { requireDurable: true })).toBe(true);
+    expect(w1.stage("alice", { [day]: apple }, { requireDurable: true })).toBe(true);
+    const s = await store();
+    expect(s.pendingEdits(s.readPendingEdits("alice"), day).map(edit => edit.payload)).toEqual([banana, apple]);
+    expect(Object.values(s.readQueuedEdits("alice")).flat().map(edit => edit.id)).not.toContain("journaled");
+    await (first === "the window that staged last" ? flush(w1, w2) : flush(w2, w1));
+    expect(upload.mock.calls.map(call => call[1])).toEqual([banana, apple]);
+    expect(s.readPendingSaves("alice")).toEqual({});
+    expect(w1.pending()).toEqual({});
+    expect(w2.pending()).toEqual({});
+  });
+
+  it("keeps both after a later write of another day loses the copies", async () => {
+    const upload = vi.fn(async () => ({ ok: true }));
+    const w1 = await openWindow(upload);
+    const w2 = await openWindow(upload);
+    const once = failBases();
+    expect(w2.stage("alice", { [day]: banana })).toBe(true);
+    once.mockRestore();
+    expect(w1.stage("alice", { [day]: apple })).toBe(true);
+    failBases();
+    expect(w2.stage("alice", { "2026-10-27": water })).toBe(true);
+    const s = await store();
+    expect(s.pendingEdits(s.readPendingEdits("alice"), day).map(edit => edit.payload)).toEqual([banana, apple]);
+    await flush(w1, w2);
+    expect(upload.mock.calls.filter(call => call[0] === day).map(call => call[1])).toEqual([banana, apple]);
+    expect(s.readPendingSaves("alice")).toEqual({});
+  });
+
+  it("keeps both on a day journaled before edits had ids", async () => {
+    // As the version before ids wrote it: the journal and a copy with no id.
+    const oats = { nutrition: { meals: [{ id: "banana" }, { id: "oats" }] } };
+    localStorage.setItem("ovt-pending-saves-v1-alice", JSON.stringify({ [day]: banana }));
+    localStorage.setItem("ovt-pending-bases-v1-alice", JSON.stringify({ [day]: { payload: null, version: null } }));
+    const upload = vi.fn(async () => ({ ok: true }));
+    const w1 = await openWindow(upload);
+    const w2 = await openWindow(upload);
+    // Both show the banana; W2 adds oats to it, then W1 an apple to its own view.
+    expect(w2.stage("alice", { [day]: oats })).toBe(true);
+    expect(w1.stage("alice", { [day]: apple }, { requireDurable: true })).toBe(true);
+    const s = await store();
+    expect(s.readQueuedEdits("alice")[day].map(edit => edit.id)).not.toContain("journaled");
+    failBases();
+    expect(w2.stage("alice", { "2026-10-27": water })).toBe(true);
+    expect(s.pendingEdits(s.readPendingEdits("alice"), day).map(edit => edit.payload)).toEqual([oats, apple]);
+    await flush(w2, w1);
+    expect(upload.mock.calls.filter(call => call[0] === day).map(call => call[1])).toEqual([oats, apple]);
+    expect(s.readPendingSaves("alice")).toEqual({});
+    expect(w1.pending()).toEqual({});
+  });
+
+  it("keeps each edit's id, and the other days' copies, when one day's copy is too big", async () => {
+    const s = await store();
+    const big = { meals: [{ name: "x".repeat(12_000) }] };
+    const attempts = Array.from({ length: 64 }, (_, i) => ({ id: "a" + i, expected: "v1", saving: big, local: { ...big, n: i } }));
+    const small = { payload: null, version: null, pair: "p2" };
+    expect(s.writePendingBases("alice", { [day]: small, "2026-10-20": { payload: big, version: "v1", attempts, pair: "pE" } })).toBe(false);
+    expect(s.readPendingBases("alice")).toEqual({ [day]: small, "2026-10-20": { pair: "pE" } });
+    // No copy is kept for the big day: it is saved as this device's day.
+    expect(s.pendingCopy(s.readPendingBases("alice")["2026-10-20"])).toBeNull();
+  });
+
+  it("keeps each edit's id when storage has no room for the copies", async () => {
+    const s = await store();
+    const copy = { payload: { meals: [{ name: "x".repeat(2_000) }] }, version: "v1", pair: "p1" };
+    failWrites((key, value) => key.startsWith("ovt-pending-bases") && value.length > 100);
+    expect(s.writePendingBases("alice", { [day]: copy })).toBe(false);
+    expect(s.readPendingBases("alice")).toEqual({ [day]: { pair: "p1" } });
+  });
+
+  it("takes an edit stored both ways for one, but never two different edits", async () => {
+    const s = await store();
+    const read = (queued, pair, payload = banana) => s.pendingEdits({ journal: { [day]: payload }, bases: pair ? { [day]: { pair } } : {}, queued: { [day]: queued } }, day);
+    // Moving between the journal and the earlier edits.
+    expect(read([{ id: "a", payload: banana, copy: null }], "a").map(edit => edit.id)).toEqual(["a"]);
+    // The same, its id lost with the copies.
+    expect(read([{ id: "a", payload: banana, copy: null }], null).map(edit => edit.id)).toEqual(["a"]);
+    // Two edits without ids, or with only one, are two edits.
+    expect(read([{ id: "journaled", payload: banana, copy: null }], null, apple).map(edit => edit.payload)).toEqual([banana, apple]);
+    expect(read([{ id: "a", payload: banana, copy: null }], null, apple).map(edit => edit.payload)).toEqual([banana, apple]);
+    // Two windows' edits with the same content are two edits.
+    expect(read([{ id: "a", payload: banana, copy: null }], "b").map(edit => edit.id)).toEqual(["a", "b"]);
+  });
+});
