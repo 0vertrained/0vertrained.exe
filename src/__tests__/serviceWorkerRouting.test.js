@@ -120,7 +120,63 @@ it("opens a window at the link when none is open, and never leaves the origin", 
   const { handlers } = loadWorker({ fetch: async () => new Response(""), clients });
   await tap(handlers, "/?tab=Recovery");
   await tap(handlers, "https://elsewhere.test/?tab=Recovery");
-  expect(clients.openWindow.mock.calls.map(([url]) => url)).toEqual(["/?tab=Recovery", "/"]);
+  await tap(handlers, "//elsewhere.test/");
+  await tap(handlers, "/\\elsewhere.test/");
+  expect(clients.openWindow.mock.calls.map(([url]) => url)).toEqual(["/?tab=Recovery", "/", "/", "/"]);
+});
+
+// Links on this origin whose path, once dot segments are removed, starts with
+// "//". openWindow() and navigate() resolve the string they're given against
+// the worker's address, where "//elsewhere.test/" means another host.
+const doubleSlashLinks = ["/.//elsewhere.test/", "/a/..//elsewhere.test/", "/./\\elsewhere.test", "/%2e//elsewhere.test/", origin + "//elsewhere.test/"];
+const landsOn = (target) => new URL(target, origin + "/sw.js").origin;
+
+it.each(doubleSlashLinks)("opens a window on this origin for %j when none is open", async (link) => {
+  const clients = { matchAll: vi.fn(async () => []), openWindow: vi.fn(async () => null) };
+  const { handlers } = loadWorker({ fetch: async () => new Response(""), clients });
+  await tap(handlers, link);
+  const [target] = clients.openWindow.mock.calls[0];
+  expect(landsOn(target)).toBe(origin);
+  expect(target).toMatch(/^\/elsewhere\.test\/?$/);
+});
+
+it.each(["/training-guide", "/training-guide/", "/training-guide.html", "/legal/terms.html"])(
+  "keeps a window only on %s on this origin for a link whose path starts with //", async (path) => {
+    for (const link of doubleSlashLinks) {
+      const navigated = { focus: vi.fn(async () => navigated) };
+      const page = staticPage(path, vi.fn(async () => navigated));
+      const clients = { matchAll: vi.fn(async () => [page]), openWindow: vi.fn() };
+      const { handlers } = loadWorker({ fetch: async () => new Response(""), clients });
+      await tap(handlers, link);
+      expect(page.postMessage).not.toHaveBeenCalled();
+      const [target] = page.navigate.mock.calls[0];
+      expect(landsOn(target)).toBe(origin);
+      expect(clients.openWindow).not.toHaveBeenCalled();
+    }
+  });
+
+it("opens a window on this origin when a static page can't be taken to a link whose path starts with //", async () => {
+  const guide = staticPage("/training-guide", vi.fn(async () => { throw new TypeError("not controlled"); }));
+  const clients = { matchAll: vi.fn(async () => [guide]), openWindow: vi.fn(async () => null) };
+  const { handlers } = loadWorker({ fetch: async () => new Response(""), clients });
+  for (const link of doubleSlashLinks) await tap(handlers, link);
+  expect(clients.openWindow).toHaveBeenCalledTimes(doubleSlashLinks.length);
+  for (const [target] of clients.openWindow.mock.calls) expect(landsOn(target)).toBe(origin);
+});
+
+it("still only messages a window running the app about a link whose path starts with //", async () => {
+  const app = staticPage("/", vi.fn());
+  const clients = { matchAll: vi.fn(async () => [app]), openWindow: vi.fn() };
+  const { handlers } = loadWorker({ fetch: async () => new Response(""), clients });
+  for (const link of doubleSlashLinks) await tap(handlers, link);
+  expect(app.postMessage).toHaveBeenCalledTimes(doubleSlashLinks.length);
+  for (const [message] of app.postMessage.mock.calls) {
+    expect(message.type).toBe("ovt:open");
+    expect(landsOn(message.url)).toBe(origin);
+  }
+  expect(app.focus).toHaveBeenCalledTimes(doubleSlashLinks.length);
+  expect(app.navigate).not.toHaveBeenCalled();
+  expect(clients.openWindow).not.toHaveBeenCalled();
 });
 
 // Netlify serves the guide at /training-guide and /training-guide/ too, as

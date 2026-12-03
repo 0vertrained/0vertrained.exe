@@ -155,10 +155,14 @@ self.addEventListener("notificationclick", (event) => {
   // V13.6 · Only ever open a same-origin path. Push payloads are VAPID-signed
   // (server-controlled), so this is defense-in-depth: a malformed or unexpected
   // data.url can never send a tapped notification to a foreign origin.
+  // openWindow() and navigate() resolve the path again, and one that starts
+  // with "//" would name another host there. A same-origin link can parse to
+  // one ("/.//host/", "/a/..//host/", "https://<this origin>//host/"), so the
+  // parsed path keeps a single leading slash.
   let target = "/";
   try {
     const resolved = new URL(event.notification.data?.url || "/", self.location.origin);
-    if (resolved.origin === self.location.origin) target = resolved.pathname + resolved.search;
+    if (resolved.origin === self.location.origin) target = resolved.pathname.replace(/^[/\\]+/, "/") + resolved.search;
   } catch {
     target = "/";
   }
