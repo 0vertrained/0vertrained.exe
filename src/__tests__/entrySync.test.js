@@ -94,11 +94,97 @@ describe("mergeEntryDay", () => {
     expect(mergeEntryDay(base, both, { ...both, nutrition: { ...both.nutrition, water: "8" } }).nutrition).toMatchObject({ calories: "1100", water: "8" });
   });
 
-  it("keeps this device's list when items have no ids", () => {
-    const base = day({ workout: { exercises: { Bench: { sets: [{ reps: "5" }] } } } });
-    const phone = day({ workout: { exercises: { Bench: { sets: [{ reps: "5" }, { reps: "6" }] } } } });
-    const web = day({ workout: { exercises: { Bench: { sets: [{ reps: "7" }] } } } });
-    expect(mergeEntryDay(base, phone, web).workout.exercises.Bench.sets).toEqual([{ reps: "5" }, { reps: "6" }]);
+  describe("a lift's sets, which have no ids, merge set by set in their places", () => {
+    const set = (weight, reps, done = true) => ({ done, weight: String(weight), reps: String(reps) });
+    const bench = sets => day({ workout: { exercises: { Bench: { sets } } } });
+    const merged = (base, phone, web) => mergeEntryDay(base && bench(base), bench(phone), bench(web)).workout.exercises.Bench.sets;
+
+    it("keeps the sets both devices added, the server's first", () => {
+      expect(merged([set(100, 5)], [set(100, 5), set(110, 3)], [set(100, 5), set(105, 5)])).toEqual([set(100, 5), set(105, 5), set(110, 3)]);
+    });
+
+    it("keeps changes each device made to different sets, and to different fields of one set", () => {
+      const open = set(100, 5, false);
+      expect(merged([open, open], [set(100, 5), open], [open, set(100, 6)])).toEqual([set(100, 5), set(100, 6)]);
+      // One ticked it done, the other typed its reps.
+      expect(merged([set(100, "", false)], [set(100, "", true)], [set(100, 8, false)])).toEqual([set(100, 8, true)]);
+      // Both typed the weight: this device's is the newer intent.
+      expect(merged([set(100, 5)], [set(110, 5)], [set(105, 5)])).toEqual([set(110, 5)]);
+    });
+
+    it("takes off a set one device took off, unless the other changed it", () => {
+      expect(merged([set(100, 5), set(105, 5)], [set(100, 5)], [set(100, 5), set(105, 5), set(110, 3)])).toEqual([set(100, 5), set(110, 3)]);
+      expect(merged([set(100, 5), set(105, 5, false)], [set(100, 5)], [set(100, 5), set(105, 5)])).toEqual([set(100, 5), set(105, 5)]);
+      expect(merged([set(100, 5), set(105, 5)], [set(100, 5), set(105, 5), set(110, 3)], [set(100, 5)])).toEqual([set(100, 5), set(110, 3)]);
+    });
+
+    it("never takes off a set the edited view didn't show", () => {
+      // An older view of the day: the server has a set saved since.
+      expect(merged([set(100, 5)], [], [set(100, 5), set(105, 5)])).toEqual([set(105, 5)]);
+      expect(merged([set(100, 5, false)], [set(100, 5)], [set(100, 5, false), set(105, 5)])).toEqual([set(100, 5), set(105, 5)]);
+      // A day edited without having it on screen: built on an empty day.
+      expect(merged(null, [set(110, 3)], [set(100, 5), set(105, 5)])).toEqual([set(100, 5), set(105, 5), set(110, 3)]);
+      expect(merged([], [set(110, 3)], [set(100, 5)])).toEqual([set(100, 5), set(110, 3)]);
+    });
+
+    it("counts a set both devices added in the same place once", () => {
+      expect(merged([set(100, 5)], [set(100, 5), set(105, 5)], [set(100, 5), set(105, 5)])).toEqual([set(100, 5), set(105, 5)]);
+      // Each grew the grid by open sets: the longer grid, not both.
+      const open = set("", "", false);
+      expect(merged([set(100, 5)], [set(100, 5), open], [set(100, 5), open, open])).toEqual([set(100, 5), open, open]);
+    });
+
+    it("finds a set by its content when sets before it were taken off or added", () => {
+      // The other device took off the first set; this one, the second.
+      expect(merged([set(100, 5), set(105, 5)], [set(100, 5)], [set(105, 5)])).toEqual([]);
+      // A set added before this device's sets doesn't move its change.
+      expect(merged([set(100, 5), set(105, 5, false)], [set(100, 5), set(105, 5)], [set(100, 5), set(60, 10), set(105, 5, false)]))
+        .toEqual([set(100, 5), set(60, 10), set(105, 5)]);
+      expect(merged([set(100, 5), set(105, 5)], [set(100, 5)], [set(100, 5), set(60, 10), set(105, 5)])).toEqual([set(100, 5), set(60, 10)]);
+    });
+
+    // The logging screens show a grid of the prescribed sets and edit it in place.
+    describe("in a grid of open slots", () => {
+      const open = set("", "", false);
+      const at = (weight, reps, completedAt) => ({ ...set(weight, reps), completedAt });
+
+      it("keeps both sets when each device logged one in the same open slot", () => {
+        // This device's view showed the slot open; the other had ticked its set there.
+        expect(merged([at(100, 5, "t1"), open, open], [at(100, 5, "t1"), at(110, 3, "t3"), open], [at(100, 5, "t1"), at(105, 5, "t2"), open]))
+          .toEqual([at(100, 5, "t1"), at(105, 5, "t2"), at(110, 3, "t3"), open]);
+        // Typing into the slot, before ticking it, doesn't change the other's set either.
+        expect(merged([at(100, 5, "t1"), open], [at(100, 5, "t1"), set(110, "", false)], [at(100, 5, "t1"), at(105, 5, "t2")]))
+          .toEqual([at(100, 5, "t1"), at(105, 5, "t2"), set(110, "", false)]);
+        // A set reopened on one device (its stamp taken off) and retyped on the other is one set.
+        expect(merged([at(100, 5, "t1")], [at(100, 6, "t1")], [set(100, 5, false)])).toEqual([set(100, 6, false)]);
+      });
+
+      it("keeps a set once, by its stamp, when the two sides have it in different places", () => {
+        // The server's list lost the open slots and gained a set before this
+        // one, whose reps the other device changed; this device logged a set
+        // in the next open slot and changed the same set's reps.
+        expect(merged([at(105, 5, "t20"), open, open], [at(105, 9, "t20"), at(110, 8, "t36"), open], [at(275, 12, "t3"), at(105, 4, "t20")]))
+          .toEqual([at(275, 12, "t3"), at(105, 9, "t20"), at(110, 8, "t36")]);
+        // Both took the same set (from a day saved since) into different open slots.
+        expect(merged([open, open], [at(100, 9, "t7"), open], [open, at(100, 5, "t7")])).toEqual([at(100, 9, "t7")]);
+        // Both added it, with different reps.
+        expect(merged([], [at(100, 9, "t7")], [at(100, 5, "t7")])).toEqual([at(100, 9, "t7")]);
+      });
+
+      it("fills the other device's open slots with this device's sets when both filled in a grid from an empty day", () => {
+        expect(merged(null, [set(110, 3), open, open], [set(100, 5), set(105, 5), open])).toEqual([set(100, 5), set(105, 5), set(110, 3)]);
+        expect(merged(null, [open, set(110, 3), open], [set(100, 5), open, open])).toEqual([set(100, 5), set(110, 3), open]);
+        expect(merged([], [set(110, 3), open], [open])).toEqual([set(110, 3), open]);
+      });
+    });
+
+    it("takes a set ticked again (a new stamp) for another set, not the same one changed", () => {
+      const at = (weight, reps, completedAt) => ({ ...set(weight, reps), completedAt });
+      // Both took off the copy's set and logged their own in its place.
+      expect(merged([at(100, 5, "t1")], [at(110, 3, "t3")], [at(105, 5, "t2")])).toEqual([at(105, 5, "t2"), at(110, 3, "t3")]);
+      // Typing in a ticked set keeps its stamp: the same set, changed.
+      expect(merged([at(100, 5, "t1")], [at(100, 6, "t1")], [at(105, 5, "t1")])).toEqual([at(105, 6, "t1")]);
+    });
   });
 
   it("treats a missing copy as the empty day both devices start from", () => {

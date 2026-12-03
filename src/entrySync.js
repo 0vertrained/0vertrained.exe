@@ -45,8 +45,9 @@ function mergeValue(base, local, server, path) {
   // moved by the same amount (a glass of water on each): both count.
   if (sameValue(local, server) && !movedTotals(base, local, path)) return local;
   if (isRecord(local) && isRecord(server)) return mergeRecords(isRecord(base) ? base : {}, local, server, path);
-  if (Array.isArray(local) && Array.isArray(server) && keyedRows(local) && keyedRows(server)) {
-    return mergeRows(Array.isArray(base) && keyedRows(base) ? base : [], local, server, path);
+  if (Array.isArray(local) && Array.isArray(server)) {
+    if (keyedRows(local) && keyedRows(server)) return mergeRows(Array.isArray(base) && keyedRows(base) ? base : [], local, server, path);
+    return mergeList(Array.isArray(base) ? base : [], local, server, path);
   }
   // Both devices changed the same value: this device's edit is the newer intent.
   return local;
@@ -114,6 +115,134 @@ function mergeRows(base, local, server, path) {
   return result;
 }
 
+// A set is stamped (completedAt) when ticked done and keeps its stamp
+// through edits, so a stamp names one set wherever it stands.
+const stampOf = item => isRecord(item) && item.completedAt ? item.completedAt : undefined;
+
+// How `list` came from `base`: for each item of base, kept, changed in place
+// (value) or taken off; and the items added before each of base's places
+// (added[base.length]: after the last). Of the ways with the fewest changes,
+// an item changed in place counts less than one taken off and another added,
+// so a grid of sets edited where it stands pairs place by place, and items
+// added or taken off elsewhere in the list don't move the rest. A set is
+// only ever paired with its own stamp: a set with the same stamp is the
+// cheapest change, and one with another stamp, or with a stamp found
+// elsewhere in base, is a different set.
+function alignList(base, list) {
+  const [n, m] = [base.length, list.length];
+  const stamps = new Set(base.map(stampOf).filter(Boolean));
+  const change = (before, after) => {
+    if (!isRecord(before) || !isRecord(after)) return Infinity;
+    const [was, now] = [stampOf(before), stampOf(after)];
+    if (was && now) return was === now ? 1 : Infinity;
+    return now && stamps.has(now) ? Infinity : 3;
+  };
+  const pair = base.map(item => list.map(other => sameValue(item, other) ? 0 : change(item, other)));
+  // cost[i][j]: the least cost of turning base from i on into list from j on.
+  const cost = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n; i >= 0; i--) {
+    for (let j = m; j >= 0; j--) {
+      if (i === n || j === m) cost[i][j] = 2 * (n - i + m - j);
+      else cost[i][j] = Math.min(cost[i + 1][j + 1] + pair[i][j], cost[i + 1][j] + 2, cost[i][j + 1] + 2);
+    }
+  }
+  const places = [];
+  const added = Array.from({ length: n + 1 }, () => []);
+  let [i, j] = [0, 0];
+  while (i < n || j < m) {
+    if (i < n && j < m && pair[i][j] !== Infinity && cost[i][j] === cost[i + 1][j + 1] + pair[i][j]) {
+      places.push(pair[i][j] === 0 ? { kept: true } : { value: list[j] });
+      [i, j] = [i + 1, j + 1];
+    } else if (i < n && cost[i][j] === cost[i + 1][j] + 2) {
+      places.push({ dropped: true });
+      i += 1;
+    } else {
+      added[i].push(list[j]);
+      j += 1;
+    }
+  }
+  return { places, added };
+}
+
+// An open slot of a set grid: nothing typed in it, not ticked done.
+const isBlank = item => isRecord(item) && Object.values(item).every(value => value === "" || value === false || value == null);
+
+// The items both sides added in one place, each { value, side }: the
+// server's, with this device's sets in its open slots (a grid both filled in
+// from an empty day: the logging screens show only as many slots as the
+// lift prescribes), then the rest after them. An item added on both (the
+// same, or a set with the same stamp) is there once, and this device's own
+// open slots only make up the length of its grid.
+function mergeAdded(theirs, ours, path) {
+  const result = theirs.map(value => ({ value, side: "server" }));
+  const taken = result.map(() => false);
+  const find = fits => result.findIndex((entry, i) => !taken[i] && fits(entry.value));
+  for (const item of ours) {
+    if (isBlank(item)) continue;
+    const twin = find(other => sameValue(other, item) || (Boolean(stampOf(item)) && stampOf(item) === stampOf(other)));
+    const slot = twin >= 0 ? twin : find(isBlank);
+    if (slot < 0) {
+      result.push({ value: item, side: "local" });
+      taken.push(true);
+    } else {
+      result[slot] = twin >= 0 ? { value: mergeValue(undefined, item, result[slot].value, path), side: "both" } : { value: item, side: "local" };
+      taken[slot] = true;
+    }
+  }
+  const blanks = ours.filter(isBlank);
+  while (result.length < ours.length && blanks.length) result.push({ value: blanks.shift(), side: "local" });
+  return result;
+}
+
+// Lists of items without ids (a lift's sets, a grid the logging screens edit
+// in place) merge item by item, each found in the other lists by its place
+// and content. An item one device changed and the other left keeps the
+// change; one both changed merges field by field, unless one side ticked a
+// set done there (a stamp its place didn't have) and the other has a
+// different set: then both stay, the server's first. An item a device took
+// off stays off unless the other changed it. Items added in a place come
+// after it (mergeAdded). So an edit from a view older than the server's day
+// (or from none, an empty day) takes off only sets it showed, and a set
+// logged in a slot it showed open doesn't take the place of one the other
+// device logged there.
+function mergeList(base, local, server, path) {
+  const ours = alignList(base, local);
+  const theirs = alignList(base, server);
+  const entries = [];
+  const put = (value, side) => entries.push({ value, side });
+  for (let k = 0; k <= base.length; k++) {
+    entries.push(...mergeAdded(theirs.added[k], ours.added[k], path));
+    if (k === base.length) break;
+    const [mine, other] = [ours.places[k], theirs.places[k]];
+    const ticked = item => Boolean(stampOf(item)) && stampOf(item) !== stampOf(base[k]);
+    if (mine.kept) { if (!other.dropped) put(other.kept ? base[k] : other.value, other.kept ? "both" : "server"); }
+    else if (other.kept) { if (!mine.dropped) put(mine.value, "local"); }
+    else if (mine.dropped) { if (!other.dropped) put(other.value, "server"); }
+    else if (other.dropped) put(mine.value, "local");
+    else if ((ticked(mine.value) || ticked(other.value)) && stampOf(mine.value) !== stampOf(other.value)) {
+      put(other.value, "server");
+      put(mine.value, "local");
+    } else put(mergeValue(base[k], mine.value, other.value, path), "both");
+  }
+  // A set both sides have in different places (one took it for an open
+  // slot, the other kept it where it stood) stays once, where it comes
+  // first, with both sides' changes to it.
+  const result = [];
+  const first = new Map();
+  for (const { value, side } of entries) {
+    const stamp = stampOf(value);
+    if (!stamp || !first.has(stamp)) {
+      if (stamp) first.set(stamp, result.length);
+      result.push(value);
+      continue;
+    }
+    const at = first.get(stamp);
+    const [mineValue, theirValue] = side === "local" ? [value, result[at]] : [result[at], value];
+    result[at] = mergeValue(base.find(item => stampOf(item) === stamp), mineValue, theirValue, path);
+  }
+  return result;
+}
+
 const filledDay = payload => hydrateEntryDays({ day: payload ?? defaultDay() }).day;
 
 /**
@@ -123,8 +252,9 @@ const filledDay = payload => hydrateEntryDays({ day: payload ?? defaultDay() }).
  * @param {object|null} server the server's day now (null: no row)
  * @returns {object} the day with both sides' changes. Per field, the side that
  *   changed it wins; when both did, records merge field by field, lists with
- *   ids merge by id, nutrition totals add both amounts, and otherwise this
- *   device's value is kept.
+ *   ids merge by id, other lists place by place with both sides' added items
+ *   kept, nutrition totals add both amounts, and otherwise this device's
+ *   value is kept.
  */
 export function mergeEntryDay(base, local, server) {
   return mergeValue(filledDay(base), filledDay(local), filledDay(server), "");

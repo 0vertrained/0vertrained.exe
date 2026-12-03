@@ -444,6 +444,166 @@ describe("cases the two-device simulation found", () => {
   });
 });
 
+// Sets have no ids and merge in their places. A view of the day older than
+// the server's (a cache write lost when the app closed) or none at all (a day
+// edited without having it) once lost every set it didn't show; a set added
+// by this device's own earlier send must not come back twice.
+describe("a lift's sets edited from an older view, or from none", () => {
+  const set = (weight, reps) => ({ done: true, weight: String(weight), reps: String(reps) });
+  const lift = (day, ...sets) => ({ ...day, workout: { ...day.workout, exercises: { ...day.workout.exercises, Bench: { sets } } } });
+  const addSet = (day, added) => lift(day, ...(day.workout.exercises.Bench?.sets || []), added);
+  const benchOf = day => (day?.workout.exercises.Bench?.sets || []).map(each => `${each.weight}x${each.reps}`);
+  // Two sets saved, then the app closed before the cache took the second.
+  const relaunchedOnOlderCache = async () => {
+    const phone = device();
+    phone.open({});
+    phone.queue.start(OWNER);
+    phone.edit(D, day => addSet(day, set(100, 5)));
+    await settle(phone.queue);
+    phone.edit(D, day => addSet(day, set(105, 5)));
+    await settle(phone.queue);
+    expect(benchOf(serverDay())).toEqual(["100x5", "105x5"]);
+    relaunch();
+    const reopened = device();
+    reopened.open({ [D]: lift(defaultDay(), set(100, 5)) });
+    reopened.queue.start(OWNER);
+    return reopened;
+  };
+
+  it("keeps a set saved after the cached day when a set is added to that day", async () => {
+    const phone = await relaunchedOnOlderCache();
+    phone.edit(D, day => addSet(day, set(110, 3)));
+    await settle(phone.queue);
+    expect(benchOf(serverDay())).toEqual(["100x5", "105x5", "110x3"]);
+    expect(benchOf(phone.shown.current[D])).toEqual(["100x5", "105x5", "110x3"]);
+  });
+
+  it("takes off only the set it showed when the last set of the cached day is taken off", async () => {
+    const phone = await relaunchedOnOlderCache();
+    phone.edit(D, day => lift(day));
+    await settle(phone.queue);
+    expect(benchOf(serverDay())).toEqual(["105x5"]);
+    expect(benchOf(phone.shown.current[D])).toEqual(["105x5"]);
+  });
+
+  it("keeps the other device's sets when a set is logged to a day this device never loaded", async () => {
+    db.rows.set(D, { payload: lift(defaultDay(), set(100, 5), set(105, 5)), updated_at: "v1" });
+    const phone = device();
+    phone.open({});
+    phone.queue.start(OWNER);
+    phone.edit(D, day => addSet(day, set(110, 3)));
+    await settle(phone.queue);
+    expect(benchOf(serverDay())).toEqual(["100x5", "105x5", "110x3"]);
+  });
+
+  // The logging screens edit a grid of the prescribed sets in place.
+  const open = { done: false, weight: "", reps: "" };
+  const at = (weight, reps, completedAt) => ({ ...set(weight, reps), completedAt });
+
+  it("keeps the other device's set in a slot the cached day showed open when a set is ticked there", async () => {
+    const cached = lift(defaultDay(), at(100, 5, "t1"), open, open);
+    db.rows.set(D, { payload: lift(defaultDay(), at(100, 5, "t1"), at(105, 5, "t2"), open), updated_at: "v2" });
+    const phone = device();
+    phone.open({ [D]: cached });
+    rememberServerDays(OWNER, { [D]: cached }, { [D]: "v1" });
+    phone.queue.start(OWNER);
+    phone.edit(D, day => lift(day, at(100, 5, "t1"), at(110, 3, "t3"), open));
+    await settle(phone.queue);
+    expect(benchOf(serverDay())).toEqual(["100x5", "105x5", "110x3", "x"]);
+    expect(benchOf(phone.shown.current[D])).toEqual(["100x5", "105x5", "110x3", "x"]);
+  });
+
+  it("keeps a set once when the server's day has it in another place", async () => {
+    const cached = lift(defaultDay(), at(105, 5, "t20"), open, open);
+    db.rows.set(D, { payload: lift(defaultDay(), at(275, 12, "t3"), at(105, 4, "t20")), updated_at: "v2" });
+    const phone = device();
+    phone.open({ [D]: cached });
+    rememberServerDays(OWNER, { [D]: cached }, { [D]: "v1" });
+    phone.queue.start(OWNER);
+    // Its reps typed again, and a set ticked in the next open slot.
+    phone.edit(D, day => lift(day, at(105, 9, "t20"), at(110, 8, "t36"), open));
+    await settle(phone.queue);
+    expect(benchOf(serverDay())).toEqual(["275x12", "105x9", "110x8"]);
+  });
+
+  it("logs a set to a day this device never loaded in the other device's first open slot", async () => {
+    db.rows.set(D, { payload: lift(defaultDay(), set(100, 5), set(105, 5), open), updated_at: "v1" });
+    const phone = device();
+    phone.open({});
+    phone.queue.start(OWNER);
+    phone.edit(D, day => lift(day, set(110, 3), open, open));
+    await settle(phone.queue);
+    expect(benchOf(serverDay())).toEqual(["100x5", "105x5", "110x3"]);
+  });
+
+  it("adds a set once when the send that added it was saved but its answer was lost", async () => {
+    const base = lift(defaultDay(), set(100, 5));
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    db.loseAnswers = 1;
+    const second = addSet(base, set(105, 5));
+    expect((await saveEntry(D, second, OWNER)).error).toBeTruthy();
+    // The web logs a set on top of it; the phone then logs a third.
+    db.rows.set(D, { payload: addSet(serverDay(), set(60, 10)), updated_at: "v20" });
+    const result = await saveEntry(D, addSet(second, set(110, 3)), OWNER);
+    expect(result.ok).toBe(true);
+    expect(benchOf(serverDay())).toEqual(["100x5", "105x5", "60x10", "110x3"]);
+    expect(benchOf(result.payload)).toEqual(["100x5", "105x5", "60x10", "110x3"]);
+  });
+
+  it("adds a set once when its send was saved after a read of the day without it", async () => {
+    const base = lift(defaultDay(), set(100, 5));
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    rememberServerDays(OWNER, { [D]: base });
+    const second = addSet(base, set(105, 5));
+    db.holdSends = 1;
+    expect((await saveEntry(D, second, OWNER)).error).toBeTruthy();
+    db.beforeRpc = commitHeld;
+    expect((await saveEntry(D, addSet(second, set(110, 3)), OWNER)).ok).toBe(true);
+    expect(benchOf(serverDay())).toEqual(["100x5", "105x5", "110x3"]);
+  });
+
+  it("adds a set once after the app closes before the answer, and relaunches on the older cache", async () => {
+    const base = lift(defaultDay(), set(100, 5));
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    const phone = device();
+    phone.open({ [D]: base });
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    phone.queue.start(OWNER);
+    phone.edit(D, day => addSet(day, set(105, 5)));
+    db.loseAnswers = 1;
+    await vi.advanceTimersByTimeAsync(800);
+    await phone.queue.whenIdle();
+    phone.queue.suspend();
+    expect(benchOf(serverDay())).toEqual(["100x5", "105x5"]);
+    relaunch();
+    const reopened = device();
+    reopened.open({ [D]: base });
+    reopened.queue.start(OWNER);
+    reopened.edit(D, day => addSet(day, set(110, 3)));
+    await settle(reopened.queue);
+    expect(benchOf(serverDay())).toEqual(["100x5", "105x5", "110x3"]);
+    expect(benchOf(reopened.shown.current[D])).toEqual(["100x5", "105x5", "110x3"]);
+    expect(readPendingSaves(OWNER)).toEqual({});
+  });
+
+  it("carries a set logged while a merging save was out onto the saved day once", async () => {
+    const base = lift(defaultDay(), set(100, 5));
+    db.rows.set(D, { payload: addSet(base, set(60, 10)), updated_at: "v2" });
+    const phone = device();
+    phone.open({ [D]: base });
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    phone.queue.start(OWNER);
+    phone.edit(D, day => addSet(day, set(105, 5)));
+    // A third set is logged while the save meets the web's set.
+    db.beforeRpc = () => phone.edit(D, day => addSet(day, set(110, 3)));
+    await settle(phone.queue);
+    expect(benchOf(serverDay())).toEqual(["100x5", "60x10", "105x5", "110x3"]);
+    expect(benchOf(phone.shown.current[D])).toEqual(["100x5", "60x10", "105x5", "110x3"]);
+    expect(readPendingSaves(OWNER)).toEqual({});
+  });
+});
+
 // A send can reach the server and wait there (behind the row's lock) while a
 // later answer about the day comes back. That answer can't say it was never
 // saved: it was sent over the version the answer reports, so it still can be.
