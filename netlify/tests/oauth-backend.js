@@ -16,6 +16,17 @@
 // record each, and are empty when the test doesn't say.
 // A token refresh (refresh token "refresh-<code>") answers `refreshStatus[code]`,
 // 200 when the test doesn't say, with the same tokens, and `refreshes` logs it.
+// A refused refresh answers { error: "invalid_grant" }, or `refreshBodies[code]`
+// (an object as JSON, a string as text).
+// With `singleUseRefresh`, as at Oura and WHOOP, a refresh token works once: a
+// refresh spends it and issues "<token>~<n>", and a spent or unknown one is
+// refused with 400 invalid_grant. `onRefresh({ provider, token, next })` runs
+// once the provider has spent the token and before its answer reaches the
+// caller, so a test can hold that answer; a caller that gives up (its abort
+// signal fires) gets an AbortError, as from fetch.
+// connected_accounts takes an upsert only with resolution=merge-duplicates;
+// any other POST is an insert, refused with 409 when the row exists. A PATCH
+// or DELETE answers the rows it matched when asked for return=representation.
 import { vi } from "vitest";
 
 export const WHOOP_NO_CYCLES = "whoop:no-cycles";
@@ -66,7 +77,18 @@ function violatesChecks(row) {
   return holds && !(row.client === "native" && row.code_ciphertext != null && row.confirm_hash != null);
 }
 
-export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = {}, whoopRecords = {}, refreshStatus = {} } = {}) {
+// Settles with `work`, or rejects as fetch does when `signal` aborts first.
+function unlessAborted(work, signal) {
+  if (!signal) return work;
+  if (signal.aborted) return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+    signal.addEventListener("abort", abort, { once: true });
+    Promise.resolve(work).then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = {}, whoopRecords = {}, refreshStatus = {}, refreshBodies = {}, singleUseRefresh = false, onRefresh = null } = {}) {
   const tables = Object.fromEntries(STATE_TABLES.map(name => [name, new Map()]));
   // connected_accounts, one row per athlete and provider (its unique key).
   const connected = new Map();
@@ -74,6 +96,9 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
   const exchanges = [];
   const revocations = [];
   const refreshes = [];
+  // singleUseRefresh: the refresh tokens the provider still accepts.
+  const validRefreshTokens = new Set();
+  let issued = 0;
   const identityReads = [];
   const pendingStatuses = Object.fromEntries(Object.entries(identityStatuses).map(([code, list]) => [code, [...list]]));
   const accountFor = code => Object.hasOwn(accounts, code) ? accounts[code] : "account-" + code;
@@ -92,13 +117,23 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
     if (provider) {
       const body = typeof init.body === "string" && init.body.startsWith("{") ? JSON.parse(init.body) : Object.fromEntries(new URLSearchParams(init.body));
       if (body.grant_type === "refresh_token") {
-        const code = String(body.refresh_token || "").replace(/^refresh-/, "");
+        const token = String(body.refresh_token || "");
+        const code = token.replace(/^refresh-/, "").split("~")[0];
         refreshes.push({ provider, code });
         const status = refreshStatus[code] ?? 200;
-        if (status !== 200) return Response.json({ error: "invalid_grant" }, { status });
-        return Response.json({ access_token: "access-" + code, refresh_token: "refresh-" + code, expires_in: 3600 });
+        if (status !== 200) {
+          const refusal = Object.hasOwn(refreshBodies, code) ? refreshBodies[code] : { error: "invalid_grant" };
+          return typeof refusal === "string" ? new Response(refusal, { status }) : Response.json(refusal, { status });
+        }
+        if (!singleUseRefresh) return Response.json({ access_token: "access-" + code, refresh_token: "refresh-" + code, expires_in: 3600 });
+        if (!validRefreshTokens.delete(token)) return Response.json({ error: "invalid_grant" }, { status: 400 });
+        const next = token.split("~")[0] + "~" + (++issued);
+        validRefreshTokens.add(next);
+        if (onRefresh) await unlessAborted(onRefresh({ provider, token, next }), init.signal);
+        return Response.json({ access_token: "access-" + code, refresh_token: next, expires_in: 3600 });
       }
       exchanges.push({ provider, code: body.code, redirectUri: body.redirect_uri });
+      validRefreshTokens.add("refresh-" + body.code);
       const athlete = accountFor(body.code);
       return Response.json({
         access_token: "access-" + body.code, refresh_token: "refresh-" + body.code, expires_in: 3600,
@@ -150,11 +185,14 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
     }
     if (table === "connected_accounts") {
       const params = [...url.searchParams];
+      const prefer = headers.get("prefer") || "";
+      const representation = prefer.includes("return=representation");
       if (method === "POST") {
         // An upsert on (user_id, provider): columns the record leaves out keep their value.
         const record = JSON.parse(init.body);
-        linked.push(record);
         const key = record.user_id + "|" + record.provider;
+        if (!prefer.includes("resolution=merge-duplicates") && connected.has(key)) return Response.json({ code: "23505" }, { status: 409 });
+        linked.push(record);
         connected.set(key, { ...connected.get(key), ...record });
         return new Response(null, { status: 201 });
       }
@@ -162,11 +200,10 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
       if (method === "GET") return Response.json(found.map(([, row]) => ({ ...row })));
       if (method === "PATCH") {
         for (const [, row] of found) Object.assign(row, JSON.parse(init.body));
-        return new Response(null, { status: 204 });
+        return representation ? Response.json(found.map(([, row]) => ({ ...row }))) : new Response(null, { status: 204 });
       }
       if (method === "DELETE") {
         for (const [key] of found) connected.delete(key);
-        const representation = (headers.get("prefer") || "").includes("return=representation");
         return representation ? Response.json(found.map(([, row]) => row)) : new Response(null, { status: 204 });
       }
     }
@@ -176,5 +213,5 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
 
   const row = state => [...STATE_TABLES].map(name => tables[name].get(state)).find(Boolean) || null;
   const account = (userId, provider) => connected.get(userId + "|" + provider) || null;
-  return { fetch, tables, connected, linked, exchanges, revocations, refreshes, identityReads, row, account };
+  return { fetch, tables, connected, linked, exchanges, revocations, refreshes, validRefreshTokens, identityReads, row, account };
 }

@@ -14,6 +14,7 @@ import {
   tokenEncryptionConfigured,
   persistProviderTokens,
   resolveProviderTokens,
+  saveRefreshedTokens,
   getProviderConnectionSummary,
   listProviderConnectedUserIds,
 } from "../functions/_provider-standard.js";
@@ -95,6 +96,61 @@ describe("token cutover helpers", () => {
     expect(record.access_token_ciphertext).toMatch(/^v1\./);
     expect(JSON.stringify(record)).not.toContain("legacy-access");
     expect(calls.some(c => c.url.includes("oura_tokens") && c.method === "DELETE")).toBe(true);
+  });
+
+  it("legacy fallback inserts without overwriting, and takes the insert back when a disconnect removed the legacy row meanwhile", async () => {
+    const env = makeEnv(true);
+    const legacyRow = { access_token: "legacy-access", refresh_token: "legacy-refresh", expires_at: "2026-08-01T00:00:00.000Z" };
+    const calls = mockRest([
+      { match: "/rest/v1/connected_accounts", method: "GET", respond: () => new Response(JSON.stringify([]), { status: 200 }) },
+      { match: "/rest/v1/connected_accounts", method: "POST", respond: () => new Response(null, { status: 201 }) },
+      { match: "/rest/v1/oura_tokens", method: "GET", respond: () => new Response(JSON.stringify([legacyRow]), { status: 200 }) },
+      // The disconnect deleted the legacy row (and the link) after it was read.
+      { match: "/rest/v1/oura_tokens", method: "DELETE", respond: () => new Response(JSON.stringify([]), { status: 200 }) },
+    ]);
+
+    const res = await resolveProviderTokens(URL_BASE, KEY, { userId: USER, provider: PROVIDERS.OURA, env });
+    expect(res).toEqual({ ok: false, reason: "not_connected" });
+    const insert = calls.find(c => c.url.includes("connected_accounts") && c.method === "POST");
+    expect(insert.url).not.toContain("on_conflict");
+    const undo = calls.find(c => c.url.includes("connected_accounts") && c.method === "DELETE");
+    expect(new URL(undo.url).searchParams.get("refresh_token_ciphertext")).toBe("eq." + JSON.parse(insert.body).refresh_token_ciphertext);
+  });
+
+  it("legacy fallback onto a link that no longer decrypts writes only while the link holds what was read", async () => {
+    const env = makeEnv(true);
+    const account = { user_id: USER, provider: PROVIDERS.WHOOP, access_token_ciphertext: "v1.old.key.access", refresh_token_ciphertext: "v1.old.key.refresh", status: "connected" };
+    const calls = mockRest([
+      { match: "/rest/v1/connected_accounts", method: "GET", respond: () => new Response(JSON.stringify([account]), { status: 200 }) },
+      // Released or disconnected meanwhile: nothing matches.
+      { match: "/rest/v1/connected_accounts", method: "PATCH", respond: () => new Response(JSON.stringify([]), { status: 200 }) },
+      { match: "/rest/v1/whoop_tokens", method: "GET", respond: () => new Response(JSON.stringify([{ access_token: "a", refresh_token: "r" }]), { status: 200 }) },
+    ]);
+    const res = await resolveProviderTokens(URL_BASE, KEY, { userId: USER, provider: PROVIDERS.WHOOP, env });
+    expect(res).toMatchObject({ ok: true, source: "legacy", refreshTokenCiphertext: null });
+    const patch = calls.find(c => c.method === "PATCH");
+    expect(new URL(patch.url).searchParams.get("refresh_token_ciphertext")).toBe("eq.v1.old.key.refresh");
+    expect(calls.some(c => c.url.includes("connected_accounts") && c.method === "POST")).toBe(false);
+    expect(calls.some(c => c.url.includes("whoop_tokens") && c.method === "DELETE")).toBe(false);
+  });
+
+  it("a refresh's save updates only the link it read, over the refresh token it spent, and never inserts", async () => {
+    const env = makeEnv(true);
+    let matched = [{ user_id: USER }];
+    const calls = mockRest([
+      { match: "/rest/v1/connected_accounts", method: "PATCH", respond: () => new Response(JSON.stringify(matched), { status: 200 }) },
+    ]);
+    const save = () => saveRefreshedTokens(URL_BASE, KEY, {
+      userId: USER, provider: PROVIDERS.OURA, spent: "v1.spent.as.stored", accessToken: "a2", refreshToken: "r2", env,
+    });
+    expect(await save()).toEqual({ ok: true });
+    const patch = new URL(calls.find(c => c.method === "PATCH").url).searchParams;
+    expect(patch.get("user_id")).toBe("eq." + USER);
+    expect(patch.get("refresh_token_ciphertext")).toBe("eq.v1.spent.as.stored");
+    // The link was disconnected, released or reconnected meanwhile.
+    matched = [];
+    expect(await save()).toEqual({ ok: false, reason: "superseded" });
+    expect(calls.some(c => c.method === "POST")).toBe(false);
   });
 
   it("refuses to resolve without the encryption key — and does not read the legacy table", async () => {

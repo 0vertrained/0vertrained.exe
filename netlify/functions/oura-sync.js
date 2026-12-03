@@ -4,15 +4,15 @@
 // POST /api/oura/sync
 // • Fetches yesterday's data from Oura API (sleep, readiness, activity, HR, SpO2)
 // • Stores normalized data in Supabase oura_data table
-// • Persists rotated tokens encrypted in connected_accounts
+// • Persists rotated tokens encrypted in connected_accounts (refreshOuraAccessToken)
 // • Protected by OURA_SYNC_SECRET header (scheduler authentication)
 //
 // Env vars:
 // • OURA_SYNC_SECRET — secret key for scheduler (Authorization: Bearer header)
 // • SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY — server-to-server Supabase access
 
-import { resolveProviderTokens, persistProviderTokens, PROVIDERS, secretsMatch } from "./_provider-standard.js";
-import { recordOuraUser } from "./oura-auth.js";
+import { resolveProviderTokens, PROVIDERS, secretsMatch } from "./_provider-standard.js";
+import { recordOuraUser, refreshOuraAccessToken } from "./oura-auth.js";
 
 const OURA_API_BASE = "https://api.ouraring.com/v2/usercollection";
 
@@ -154,57 +154,18 @@ export default async (req) => {
     return json({ error: "No refresh token found" }, 404);
   }
 
-  // Refresh access token if needed
+  // Refresh access token if needed. refreshOuraAccessToken saves the rotated
+  // tokens encrypted-only, immediately, before any data fetch, and only over
+  // the ones it spent, so it never re-creates a link disconnected meanwhile.
+  // resolveProviderTokens already refused when the key was missing.
   let accessToken = resolved.accessToken;
   if (!accessToken || new Date(resolved.expiresAt || 0) <= new Date()) {
-    const OURA_CLIENT_ID = process.env.OURA_CLIENT_ID;
-    const OURA_CLIENT_SECRET = process.env.OURA_CLIENT_SECRET;
-    if (!OURA_CLIENT_ID || !OURA_CLIENT_SECRET) {
+    if (!process.env.OURA_CLIENT_ID || !process.env.OURA_CLIENT_SECRET) {
       return json({ error: "Oura credentials not configured" }, 500);
     }
-
-    try {
-      const body = new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token: resolved.refreshToken,
-        client_id: OURA_CLIENT_ID,
-        client_secret: OURA_CLIENT_SECRET,
-      });
-
-      const r = await fetch("https://api.ouraring.com/oauth/token", {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
-        body,
-      });
-      if (!r.ok) {
-        console.error("Token refresh failed:", r.status);
-        return json({ error: "Token refresh failed" }, 502);
-      }
-      const newTokenData = await r.json();
-      accessToken = newTokenData.access_token;
-      const newRefreshToken = newTokenData.refresh_token;
-      const expiresAt = new Date(Date.now() + (newTokenData.expires_in || 3600) * 1000).toISOString();
-
-      // Persist the rotation encrypted-only, immediately, before any data
-      // fetch. resolveProviderTokens already refused when the key was missing,
-      // so this persist cannot fail for that reason.
-      const persisted = await persistProviderTokens(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-        userId,
-        provider: PROVIDERS.OURA,
-        accessToken,
-        refreshToken: newRefreshToken || resolved.refreshToken,
-        expiresAt,
-        // A refresh keeps what was granted when the account connected.
-        scopes: resolved.scopes?.length ? resolved.scopes : ["personal", "daily", "heartrate", "spo2"],
-      });
-      if (!persisted.ok) {
-        console.error("Token storage failed after refresh:", persisted.reason);
-        return json({ error: "Token storage failed" }, 502);
-      }
-    } catch (e) {
-      console.error("Token refresh error:", e);
-      return json({ error: "Token refresh failed" }, 502);
-    }
+    const refreshed = await refreshOuraAccessToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId);
+    if (!refreshed.accessToken) return json({ error: "Token refresh failed" }, 502);
+    accessToken = refreshed.accessToken;
   }
 
   // Fetch a 14-day range from Oura. Daily summaries can lag, and sleep docs

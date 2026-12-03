@@ -4,7 +4,7 @@ import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withC
 import { WHOOP_SCOPES, providerAuthorizeUrl } from "./_provider-authorize.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/whoop-auth.js
-import { PROVIDERS, consumeProviderOAuthState, recordProviderAccount, refuseProviderAccountLink, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
+import { PROVIDERS, consumeProviderOAuthState, recordProviderAccount, refreshRefusal, refuseProviderAccountLink, requestTokenRefresh, resolveProviderTokens, persistProviderTokens, saveRefreshedTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 
 // Whoop OAuth flow + manual sync handler
 //
@@ -513,8 +513,8 @@ async function handleSync(req) {
     return json({ error: "Whoop not connected" }, 404);
   }
 
-  // Refresh once if the access token is expired; persist the rotated token
-  // immediately (Whoop rotates refresh tokens — avoid concurrent refreshes).
+  // Refresh once if the access token is expired; the refresh saves the rotated
+  // token immediately, over the one it spent (Whoop rotates refresh tokens).
   let accessToken = resolved.accessToken;
   if (!accessToken || new Date(resolved.expiresAt || 0) <= new Date()) {
     const refreshed = await refreshAccessToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId);
@@ -637,6 +637,10 @@ export async function refreshAccessToken(supabaseUrl, serviceKey, userId) {
   return result.accessToken ? result : null;
 }
 
+// Refreshes userId's WHOOP tokens and saves them over the ones it spent.
+// Resolves { accessToken, expiresAt } or { retryable, rejected, grantRejected }
+// (refreshRefusal); a refusal also carries `spent`, the link as this refresh
+// read it, for refuseProviderAccountLink to match.
 async function refreshWhoopCredentials(supabaseUrl, serviceKey, userId) {
   const WHOOP_CLIENT_ID = process.env.WHOOP_CLIENT_ID;
   const WHOOP_CLIENT_SECRET = process.env.WHOOP_CLIENT_SECRET;
@@ -658,49 +662,56 @@ async function refreshWhoopCredentials(supabaseUrl, serviceKey, userId) {
     });
     return { retryable: !resolved.ok };
   }
+  // Spend only a refresh token the answer can be saved over: a legacy row
+  // that couldn't be moved into connected_accounts has nothing to save onto.
+  if (!resolved.refreshTokenCiphertext) {
+    await logSyncEvent(supabaseUrl, serviceKey, {
+      userId, source: "whoop", eventType: "token_refresh", status: "failed",
+      message: "Token refresh skipped: the stored connection couldn't be updated.",
+    });
+    return { retryable: true };
+  }
   const refreshToken = resolved.refreshToken;
+  const spent = { refreshTokenCiphertext: resolved.refreshTokenCiphertext, updatedAt: resolved.updatedAt };
   try {
-    const body = new URLSearchParams({
+    const answer = await requestTokenRefresh(WHOOP_TOKEN_URL, {
       grant_type: "refresh_token",
       refresh_token: refreshToken,
       client_id: WHOOP_CLIENT_ID,
       client_secret: WHOOP_CLIENT_SECRET,
       scope: WHOOP_SCOPES,
     });
-    const r = await fetch(WHOOP_TOKEN_URL, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
-      body,
-    });
-    if (!r.ok) {
-      console.error("Whoop token refresh failed:", r.status);
+    if (!answer.ok) {
+      console.error("Whoop token refresh failed:", answer.status);
       // WHOOP refused the refresh token: only a reconnect recovers.
-      const rejected = [400, 401, 403].includes(r.status);
-      return { retryable: !rejected, rejected };
+      return { ...refreshRefusal(answer), spent };
     }
-    const data = await r.json();
+    const data = answer.data || {};
     const newAccess = data.access_token;
     // Whoop rotates the refresh token on refresh; persist the new one if given.
     const newRefresh = data.refresh_token || refreshToken;
     const expiresAt = new Date(Date.now() + (data.expires_in || 3600) * 1000).toISOString();
     if (!newAccess) return { retryable: true };
 
-    // Persist immediately before using it so a rotated refresh token is never lost.
-    // Encrypted-only. A failed store after a Whoop rotation means the
-    // stored refresh token is now stale — report failure so the UI surfaces a
-    // reconnect rather than pretending health.
-    const persisted = await persistProviderTokens(supabaseUrl, serviceKey, {
+    // Persist immediately before using it so a rotated refresh token is never
+    // lost, over the link this refresh read and only while it still holds the
+    // refresh token spent. A failed store means the stored refresh token is
+    // now stale — report failure rather than pretending health.
+    const saved = await saveRefreshedTokens(supabaseUrl, serviceKey, {
       userId,
       provider: PROVIDERS.WHOOP,
+      spent: spent.refreshTokenCiphertext,
       accessToken: newAccess,
       refreshToken: newRefresh,
       expiresAt,
       scopes: String(data.scope || WHOOP_SCOPES).split(/\s+/).filter(Boolean),
     });
-    if (!persisted.ok) {
+    if (!saved.ok) {
       await logSyncEvent(supabaseUrl, serviceKey, {
         userId, source: "whoop", eventType: "token_refresh", status: "failed",
-        message: `Refreshed but storage failed (${persisted.reason}).`,
+        message: saved.reason === "superseded"
+          ? "Refreshed, but the connection was disconnected or replaced meanwhile, so the tokens weren't saved."
+          : `Refreshed but storage failed (${saved.reason}).`,
       });
       return { retryable: true };
     }
@@ -713,6 +724,7 @@ async function refreshWhoopCredentials(supabaseUrl, serviceKey, userId) {
     // token itself is never returned — it lives only encrypted in connected_accounts.
     return { accessToken: newAccess, expiresAt };
   } catch (e) {
+    // Includes a provider that didn't answer within TOKEN_REFRESH_TIMEOUT_MS.
     console.error("Whoop token refresh error:", e?.message || "error");
     await logSyncEvent(supabaseUrl, serviceKey, {
       userId, source: "whoop", eventType: "token_refresh", status: "failed",

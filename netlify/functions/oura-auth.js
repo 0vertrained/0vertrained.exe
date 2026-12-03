@@ -4,7 +4,7 @@ import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withC
 import { OURA_SCOPES, providerAuthorizeUrl, resolveOuraRedirectUri } from "./_provider-authorize.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/oura-auth.js
-import { PROVIDERS, storeProviderOAuthState, consumeProviderOAuthState, randomState, recordProviderAccount, refuseProviderAccountLink, resolveProviderTokens, persistProviderTokens, getProviderConnectionSummary } from "./_provider-standard.js";
+import { PROVIDERS, storeProviderOAuthState, consumeProviderOAuthState, randomState, recordProviderAccount, refreshRefusal, refuseProviderAccountLink, requestTokenRefresh, resolveProviderTokens, persistProviderTokens, saveRefreshedTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 import { shapeBedtime, shapeMornings, shapeResilience, shapeStress, shapeTags } from "./_oura-extras.js";
 
 // Oura OAuth flow handler (PHASE 2)
@@ -473,16 +473,20 @@ async function buildOuraUpserts({ userId, accessToken, days = 14 }) {
 
 // Exchange the stored refresh token for a new access token, persist the rotated
 // tokens immediately, and log a token_refresh event. Returns { accessToken,
-// expiresAt } on success or { retryable } on failure. The refresh token itself is never
-// returned. Shared by /status (self-heal) and the manual-sync path
-// (getUsableOuraAccessToken).
+// expiresAt } on success or { retryable, rejected, grantRejected } on failure
+// (refreshRefusal); a refusal also carries `spent`, the link as this refresh
+// read it, for refuseProviderAccountLink to match. The refresh token itself is
+// never returned. Shared by /status (self-heal), the sync paths
+// (getUsableOuraAccessToken, oura-sync.js) and the one-account check.
 //
 // Resolves its own refresh token from the encrypted store (with one-shot
-// legacy migration) and persists the rotation encrypted-only. The resolve step
-// fails up front when the encryption key is missing, so we never rotate a
-// token at Oura that we'd then be unable to store — that ordering is what
-// keeps a misconfigured deploy from silently severing connections.
-async function refreshOuraAccessToken(supabaseUrl, serviceKey, userId) {
+// legacy migration) and persists the rotation encrypted-only, over the link it
+// read and only while that link still holds the refresh token it spent
+// (saveRefreshedTokens). The resolve step fails up front when the encryption
+// key is missing, so we never rotate a token at Oura that we'd then be unable
+// to store — that ordering is what keeps a misconfigured deploy from silently
+// severing connections.
+export async function refreshOuraAccessToken(supabaseUrl, serviceKey, userId) {
   const OURA_CLIENT_ID = process.env.OURA_CLIENT_ID;
   const OURA_CLIENT_SECRET = process.env.OURA_CLIENT_SECRET;
   if (!OURA_CLIENT_ID || !OURA_CLIENT_SECRET) {
@@ -499,50 +503,59 @@ async function refreshOuraAccessToken(supabaseUrl, serviceKey, userId) {
     });
     return { retryable: !resolved.ok };
   }
+  // Spend only a refresh token the answer can be saved over: a legacy row
+  // that couldn't be moved into connected_accounts has nothing to save onto.
+  if (!resolved.refreshTokenCiphertext) {
+    await logSyncEvent(supabaseUrl, serviceKey, { userId, source: "oura", eventType: "token_refresh", status: "failed", message: "Token refresh skipped: the stored connection couldn't be updated." });
+    return { retryable: true };
+  }
+  const spent = { refreshTokenCiphertext: resolved.refreshTokenCiphertext, updatedAt: resolved.updatedAt };
   try {
-    const body = new URLSearchParams({
+    const answer = await requestTokenRefresh(OURA_TOKEN_URL, {
       grant_type: "refresh_token",
       refresh_token: resolved.refreshToken,
       client_id: OURA_CLIENT_ID,
       client_secret: OURA_CLIENT_SECRET,
     });
-    const refreshRes = await fetch(OURA_TOKEN_URL, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
-      body,
-    });
-    if (!refreshRes.ok) {
-      console.error("Oura token refresh failed:", refreshRes.status);
+    if (!answer.ok) {
+      console.error("Oura token refresh failed:", answer.status);
       // Oura refused the refresh token: only a reconnect recovers.
-      const rejected = [400, 401, 403].includes(refreshRes.status);
-      return { retryable: !rejected, rejected };
+      return { ...refreshRefusal(answer), spent };
     }
-    const refreshed = await refreshRes.json();
+    const refreshed = answer.data || {};
     const accessToken = refreshed.access_token;
     const newRefresh = refreshed.refresh_token || resolved.refreshToken;
     if (!accessToken) return { retryable: true };
     const expiresIn = refreshed.expires_in || 3600;
     const expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
     // Persist immediately before using it so a rotated refresh token is never lost.
-    const persisted = await persistProviderTokens(supabaseUrl, serviceKey, {
+    const saved = await saveRefreshedTokens(supabaseUrl, serviceKey, {
       userId,
       provider: PROVIDERS.OURA,
+      spent: spent.refreshTokenCiphertext,
       accessToken,
       refreshToken: newRefresh,
       expiresAt,
       // A refresh keeps what was granted; only a new connection changes it.
       scopes: resolved.scopes?.length ? resolved.scopes : OURA_SCOPES,
     });
-    if (!persisted.ok) {
+    if (!saved.ok) {
       // The rotation already happened at Oura; a failed store means the stored
       // refresh token is now stale. Report failure so the UI surfaces a
-      // reconnect rather than pretending health.
-      await logSyncEvent(supabaseUrl, serviceKey, { userId, source: "oura", eventType: "token_refresh", status: "failed", message: `Refreshed but storage failed (${persisted.reason}).` });
+      // reconnect rather than pretending health. A link disconnected or
+      // replaced meanwhile stays as it is.
+      await logSyncEvent(supabaseUrl, serviceKey, {
+        userId, source: "oura", eventType: "token_refresh", status: "failed",
+        message: saved.reason === "superseded"
+          ? "Refreshed, but the connection was disconnected or replaced meanwhile, so the tokens weren't saved."
+          : `Refreshed but storage failed (${saved.reason}).`,
+      });
       return { retryable: true };
     }
     await logSyncEvent(supabaseUrl, serviceKey, { userId, source: "oura", eventType: "token_refresh", status: "success", message: "Oura access token refreshed." });
     return { accessToken, expiresAt };
   } catch (e) {
+    // Includes an Oura that didn't answer within TOKEN_REFRESH_TIMEOUT_MS.
     console.error("Oura token refresh error:", e?.message || "error");
     await logSyncEvent(supabaseUrl, serviceKey, { userId, source: "oura", eventType: "token_refresh", status: "failed", message: e?.message || "Token refresh failed." });
     return { retryable: true };

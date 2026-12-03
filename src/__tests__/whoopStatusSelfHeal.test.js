@@ -68,7 +68,12 @@ function installFetch({ accountRow, refreshOk = true, lastSynced = null }) {
     }
     if (String(url).includes("/rest/v1/connected_accounts")) {
       if (method === "GET") return res(accountRow ? [accountRow] : []);
-      return res(null, { status: 201 }); // encrypted persist upsert
+      // A refresh saves with a PATCH that matches the refresh token it spent.
+      if (method === "PATCH") {
+        const spent = new URL(String(url)).searchParams.get("refresh_token_ciphertext");
+        return res(accountRow && spent === "eq." + accountRow.refresh_token_ciphertext ? [{ user_id: USER_ID }] : []);
+      }
+      return res(null, { status: 201 });
     }
     if (String(url).includes("/rest/v1/whoop_tokens")) {
       if (method === "GET") return res([]); // legacy drained — nothing to fall back to
@@ -94,7 +99,10 @@ function statusRequest() {
   });
 }
 
+// A refresh updates the stored link and never inserts one.
 const persistCalls = (calls) =>
+  calls.filter((c) => c.url.includes("/rest/v1/connected_accounts") && c.method === "PATCH");
+const insertCalls = (calls) =>
   calls.filter((c) => c.url.includes("/rest/v1/connected_accounts") && c.method === "POST");
 const legacyWriteCalls = (calls) =>
   calls.filter((c) => c.url.includes("/rest/v1/whoop_tokens") && (c.method === "PATCH" || c.method === "POST"));
@@ -130,6 +138,7 @@ describe("V12.1 /api/whoop/status self-healing (V14 encrypted store)", () => {
     // Refresh endpoint was hit and the rotated token was persisted ENCRYPTED.
     expect(refreshCalls(calls)).toHaveLength(1);
     expect(persistCalls(calls)).toHaveLength(1);
+    expect(insertCalls(calls)).toHaveLength(0);
     const persisted = JSON.parse(persistCalls(calls)[0].body);
     expect(persisted.access_token_ciphertext).toMatch(/^v1\./);
     expect(JSON.stringify(persisted)).not.toContain("new-access-token");

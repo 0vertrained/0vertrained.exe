@@ -381,7 +381,10 @@ async function syncOuraUser(userId, origin) {
 // first, one-shot legacy migration). Refreshes an expired / near-expired access
 // token first; refreshAccessToken persists the rotated (Whoop rotates them)
 // refresh token encrypted, BEFORE any data fetch, so a rotated token is never
-// lost. Returns the shared classification for the event log. Throws only on an
+// lost. It saves only over the refresh token it spent, so when the athlete
+// disconnected (or the link was released) meanwhile it saves nothing and
+// answers no token, and no data is fetched for a link that is gone.
+// Returns the shared classification for the event log. Throws only on an
 // unexpected error so the caller counts a failure — it never fakes a success.
 async function syncWhoopUser(userId) {
   const url = process.env.SUPABASE_URL;
