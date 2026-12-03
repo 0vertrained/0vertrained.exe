@@ -296,7 +296,7 @@ describe("serverless security guards", () => {
     const binding = createHash("sha256").update("state-xyz").digest("hex");
     const makeCallback = () => ouraAuth(new Request("https://example.test/api/oura/callback?code=abc&state=state-xyz", {
       method: "GET",
-      headers: { cookie: `ot_oauth_oura=${binding}` },
+      headers: { cookie: `__Host-ot_oauth_oura=${binding}` },
     }));
 
     const first = await makeCallback();

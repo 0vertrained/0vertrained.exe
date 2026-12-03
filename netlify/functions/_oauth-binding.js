@@ -5,8 +5,19 @@
 // which browser. Without this, anyone could send an athlete the authorize link
 // for a state they minted themselves, and the athlete's approval would connect
 // the athlete's provider account to theirs. Starting a connection now also
-// leaves a short-lived cookie holding a hash of the state, scoped to the
-// callback path, and the callback refuses to link without a matching one.
+// leaves a short-lived cookie holding a hash of the state, and the callback
+// refuses to link without a matching one.
+//
+// The cookie's name starts with __Host-, so a browser keeps it only when this
+// origin sets it over HTTPS, with Path=/ and no Domain. No other host can plant
+// one with the hash of its own state: not a subdomain of 0vertrained.com
+// setting Domain=0vertrained.com, and not a forged plain-HTTP answer for
+// 0vertrained.com. 0vertrained.netlify.app is out of their reach anyway
+// (netlify.app is a public suffix and .app is HSTS-preloaded), but
+// 0vertrained.com isn't, and its cookie jar decides Oura connections started
+// there and relayed Strava and WHOOP callbacks (below). The prefix requires
+// Path=/, so the cookie goes with every request to its origin for its ten
+// minutes; only the callbacks read it.
 //
 // The cookie must be set in the same cookie jar that later reaches the
 // callback, so only the authenticated web start response sets it (a
@@ -31,16 +42,16 @@ import crypto from "node:crypto";
 import { PROVIDERS, serviceHeaders } from "./_provider-standard.js";
 
 const MAX_AGE_SECONDS = 600; // the state rows' 10-minute lifetime
-const cookieName = provider => "ot_oauth_" + provider;
+const cookieName = provider => "__Host-ot_oauth_" + provider;
 const callbackPath = provider => "/api/" + provider + "/callback";
 const digest = state => crypto.createHash("sha256").update(String(state)).digest("hex");
 
 export function oauthBindingCookie(provider, state) {
-  return `${cookieName(provider)}=${digest(state)}; Path=${callbackPath(provider)}; Max-Age=${MAX_AGE_SECONDS}; HttpOnly; Secure; SameSite=Lax`;
+  return `${cookieName(provider)}=${digest(state)}; Path=/; Max-Age=${MAX_AGE_SECONDS}; HttpOnly; Secure; SameSite=Lax`;
 }
 
 export function clearOAuthBindingCookie(provider) {
-  return `${cookieName(provider)}=; Path=${callbackPath(provider)}; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+  return `${cookieName(provider)}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 }
 
 /** True only when the request carries the cookie set for exactly this state. */

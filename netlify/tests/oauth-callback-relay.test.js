@@ -43,7 +43,7 @@ async function start(provider, origin, { native = false } = {}) {
   const { url } = await response.json();
   const authorize = new URL(url);
   const state = authorize.searchParams.get("state");
-  return { authorize, state, cookie: `ot_oauth_${provider}=${hash(state)}` };
+  return { authorize, state, cookie: `__Host-ot_oauth_${provider}=${hash(state)}` };
 }
 
 const callback = (origin, provider, query, cookie) => handlers[provider](new Request(
@@ -52,6 +52,18 @@ const callback = (origin, provider, query, cookie) => handlers[provider](new Req
 ));
 const codeFor = (state, extra = "") => `code=provider-code&state=${encodeURIComponent(state)}${extra}`;
 const location = response => response.headers.get("location") || "";
+// The lookups a relay makes: an open web state (isOpenWebState).
+const relayLookups = () => backend.fetch.mock.calls.filter(([input]) => String(input).includes("client=eq.web")).length;
+
+// Gives a stored state another first character, as a random state can have.
+function renameState(state, first) {
+  const table = [backend.tables.whoop_oauth_state, backend.tables.provider_oauth_state].find(rows => rows.has(state));
+  const renamed = first + state.slice(1);
+  const row = table.get(state);
+  table.delete(state);
+  table.set(renamed, { ...row, state: renamed });
+  return renamed;
+}
 
 describe.each(["whoop", "strava"])("%s callback relay", provider => {
   it("marks the production origin a web connection started on, keeping the state's shape", async () => {
@@ -147,11 +159,45 @@ describe.each(["whoop", "strava"])("%s callback relay", provider => {
   });
 
   it("never relays from an origin the provider doesn't call back to", async () => {
-    const { state } = await start(provider, site);
-    for (const origin of [site, preview]) {
+    const fromSite = await start(provider, site);
+    const fromApp = await start(provider, app);
+    // A state started on 0vertrained.netlify.app, arriving on 0vertrained.com
+    // without its cookie, names the other production origin: only the check on
+    // the callback's own origin keeps it from being sent there.
+    for (const [origin, state] of [[site, fromApp.state], [site, fromSite.state], [preview, fromApp.state], [preview, fromSite.state]]) {
       expect(location(await callback(origin, provider, codeFor(state)))).toBe(`/?${provider}_error=state_token_mismatch#/settings`);
     }
-    expect(backend.row(state)).toMatchObject({ client: "web" });
+    expect(relayLookups()).toBe(0);
+    expect(backend.row(fromSite.state)).toMatchObject({ client: "web" });
+    expect(backend.row(fromApp.state)).toMatchObject({ client: "web" });
+  });
+
+  it("never relays a state the iPhone app started, even one that names 0vertrained.com", async () => {
+    // Native states aren't marked, so half of them name 0vertrained.com by chance.
+    const state = renameState((await start(provider, app, { native: true })).state, "z");
+    expect(startingOrigin(state)).toBe(site);
+    // The first callback keeps the code for the app. A replay finds it kept and
+    // gets no further, and neither does a refusal for that state.
+    expect(location(await callback(app, provider, codeFor(state))).startsWith(APP_RETURN)).toBe(true);
+    expect(location(await callback(app, provider, codeFor(state)))).toBe(`/?${provider}_error=state_token_mismatch#/settings`);
+    expect(location(await callback(app, provider, `error=access_denied&state=${encodeURIComponent(state)}`)))
+      .toBe(`/?${provider}_error=access_denied#/settings`);
+    expect(backend.row(state)).toMatchObject({ client: "native" });
+    expect(backend.exchanges).toEqual([]);
+  });
+
+  it("doesn't relay when the state can't be looked up", async () => {
+    const { state } = await start(provider, site);
+    for (const failure of [
+      () => Response.json({ message: "unavailable" }, { status: 503 }),
+      // A failed answer never relays, whatever its body says.
+      () => Response.json([{ state }], { status: 500 }),
+      () => Promise.reject(new TypeError("fetch failed")),
+    ]) {
+      vi.stubGlobal("fetch", (input, init) => String(input).includes("client=eq.web") ? failure() : backend.fetch(input, init));
+      expect(location(await callback(app, provider, codeFor(state)))).toBe(`/?${provider}_error=state_token_mismatch#/settings`);
+    }
+    expect(backend.row(state)).toMatchObject({ client: "web", code_ciphertext: null });
   });
 
   it("relays the other way when the registered redirect URI is on 0vertrained.com", async () => {
@@ -203,6 +249,32 @@ describe("markStartingOrigin", () => {
       expect(markStartingOrigin(state, new Request(preview + "/api/strava/auth"))).toBe(state);
     }
   });
+});
+
+it("never relays another provider's state to the Strava callback", async () => {
+  // Oura shares Strava's state table, and its states aren't marked.
+  const state = renameState((await start("oura", site)).state, "z");
+  expect(startingOrigin(state)).toBe(site);
+  expect(location(await callback(app, "strava", codeFor(state)))).toBe("/?strava_error=state_token_mismatch#/settings");
+  expect(backend.row(state)).toMatchObject({ client: "web" });
+  expect(backend.exchanges).toEqual([]);
+});
+
+it("relays only the exact state, though WHOOP's fixed-width state column also matches it padded", async () => {
+  const { state } = await start("whoop", site);
+  // character(8) ignores trailing spaces, so the lookup finds the stored state
+  // for one with a space added. A refusal's state skips the length check.
+  vi.stubGlobal("fetch", (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/whoop_oauth_state") && url.searchParams.get("client") === "eq.web") {
+      url.searchParams.set("state", url.searchParams.get("state").replace(/ +$/, ""));
+      return backend.fetch(url.href, init);
+    }
+    return backend.fetch(input, init);
+  });
+  const response = await callback(app, "whoop", `error=access_denied&state=${encodeURIComponent(state + " ")}`);
+  expect(location(response)).toBe("/?whoop_error=access_denied#/settings");
+  expect(relayLookups()).toBe(1);
 });
 
 it("leaves Oura alone: its redirect follows the origin that started the connection", async () => {

@@ -43,26 +43,28 @@ const callback = (provider, state, cookie) => handlers[provider](new Request(
 ));
 
 describe.each(["whoop", "oura", "strava"])("%s account linking", provider => {
-  it("starts with an HttpOnly cookie that binds the state to this browser", async () => {
+  it("starts with an HttpOnly __Host- cookie that binds the state to this browser", async () => {
     const { state, cookie } = await start(provider);
     expect(backend.row(state)).toMatchObject({ user_id: "athlete-1", client: "web" });
-    expect(cookie).toBe(`ot_oauth_${provider}=${hash(state)}; Path=/api/${provider}/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax`);
+    expect(cookie).toBe(`__Host-ot_oauth_${provider}=${hash(state)}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`);
   });
 
   it("links in the browser that started the connection and clears the cookie", async () => {
     const { state } = await start(provider);
-    const response = await callback(provider, state, `other=1; ot_oauth_${provider}=${hash(state)}`);
+    const response = await callback(provider, state, `other=1; __Host-ot_oauth_${provider}=${hash(state)}`);
     expect(backend.exchanges).toEqual([expect.objectContaining({ provider, code: "provider-code" })]);
     expect(backend.linked).toEqual([expect.objectContaining({ user_id: "athlete-1", provider })]);
     expect(backend.row(state)).toBeNull();
     expect(response.headers.get("location")).not.toMatch(/_error=/);
-    expect(response.headers.get("set-cookie")).toContain(`ot_oauth_${provider}=; Path=/api/${provider}/callback; Max-Age=0`);
+    expect(response.headers.get("set-cookie")).toContain(`__Host-ot_oauth_${provider}=; Path=/; Max-Age=0`);
   });
 
   it.each([
     ["missing", () => ""],
-    ["for another state", () => `ot_oauth_${provider}=${hash("someone-elses-state")}`],
-    ["malformed", state => `ot_oauth_${provider}=${state}`],
+    ["for another state", () => `__Host-ot_oauth_${provider}=${hash("someone-elses-state")}`],
+    ["malformed", state => `__Host-ot_oauth_${provider}=${state}`],
+    // Another host can plant a cookie without the prefix, so it binds nothing.
+    ["named without the __Host- prefix", state => `ot_oauth_${provider}=${hash(state)}`],
   ])("refuses to link when the cookie is %s", async (_case, cookieFor) => {
     const { state } = await start(provider);
     const response = await callback(provider, state, cookieFor(state));
