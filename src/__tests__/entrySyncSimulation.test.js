@@ -19,18 +19,28 @@
 // (1) every food either device logged and neither took off is on the server
 //     and on both devices, (2) nothing taken off comes back, (3) calories and
 //     protein are what the foods add up to plus what was typed in, and water
-//     is every glass either device logged, and (4) both devices show the
-//     server's day.
+//     is every glass either device logged, (4) both devices show the
+//     server's day, and (5) every lift set either device logged and neither
+//     took off is on the server once, as logged but for the reps, which are
+//     ones either device typed into it, and no set taken off comes back
+//     (open slots of a grid don't count).
 //
 // The intended rules where both devices changed the same thing:
-// - Lift sets have no ids. A list of sets both devices changed keeps the list
-//   of the device that saved last, so a shared exercise ends as one of the
-//   lists a device wrote. An exercise only one device logs is exact, unless
-//   that device changed it starting from an older list than its own last one
-//   (it showed the day from a cache write lost when the app closed, or
-//   another window's, and edited it while the launch read was out). Such a
-//   change says nothing about the sets it didn't show, so they stay: the
-//   exercise then ends as one of the lists the device wrote.
+// - Lift sets have no ids. Here each one is logged in the first open slot
+//   of the lift's grid shown (as the logging screens show the prescribed
+//   sets; a lift with none gets a grid of three half the time) or else at
+//   the end, stamped as the app stamps a set ticked done (completedAt), and
+//   is either removable (taken off when it is the last one shown) or
+//   adjustable (its reps typed again where it stands, on either device),
+//   never both. Lists merge set by set, each found by its place and
+//   content: a stale edit keeps every set of the device's last saved list
+//   it did not remove; shared-day merges keep both sides' appended sets,
+//   and both sets when each device logged one in the same open slot. A
+//   stale edit is one made from an older view of the day than the device's
+//   own last save (a cache write lost when the app closed, or another
+//   window's, shown again while the launch read was out) or from none (a
+//   day edited without having it). Reps both devices typed into one set:
+//   either may stand.
 // - A food one device took off while the other changed its servings stays
 //   (an edit made on another device wins over a removal). Foods here are
 //   either removable or adjustable, never both, so removals are exact.
@@ -42,10 +52,10 @@
 // server or never will by the time the reopened app's requests are answered.
 //
 // What ran when this was written: the default budget below (versioned 120,
-// windows 80 and fallback 50 runs of 160 steps, about 15 s), the named seeds,
-// and seeds 1 to 3000 of 500 steps in each kind of run, all passing (run in
-// parts with the knobs below: 250 seeds at a time, windows 60, so each part
-// stays under the test timeout).
+// windows 80 and fallback 50 runs of 160 steps, about 13 s), the named seeds,
+// and seeds 1 to 1000 of 500 steps in each kind of run, all passing (run in
+// parts with the knobs below, 60 seeds at a time, so each part stays under
+// the test timeout).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultDay } from "../constants";
 import { hydrateEntryDays } from "../entryBackup";
@@ -59,6 +69,9 @@ const failed = () => ({ data: null, error: { message: "Failed to fetch" } });
 const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const filled = payload => hydrateEntryDays({ day: payload ?? defaultDay() }).day;
+// An open slot of a lift's grid, as the logging screens show the prescribed sets.
+const OPEN_SET = { done: false, weight: "", reps: "" };
+const isOpenSet = set => isRecord(set) && Object.values(set).every(value => value === "" || value === false || value == null);
 
 function prng(seed) {
   let a = seed >>> 0;
@@ -168,27 +181,34 @@ function createLocks() {
 async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
   vi.setSystemTime(NOW);
   const rand = prng(seed);
+  const setRand = prng(seed ^ 0x5e75);
   const server = createServer(mode);
   const net = [];
   const log = [];
   // SIM_SEED=n runs one seed and prints what happened.
   const tracing = Boolean(process.env.SIM_SEED);
-  const brief = day => !day ? "-" : `ex{${Object.entries(day.workout?.exercises || {}).map(([name, ex]) => `${name}:${ex.sets?.length}`)}} m[${(day.nutrition?.meals || []).map(item => item.id + (item.qty === 2 ? "x2" : ""))}] w${day.nutrition?.water || 0} c${day.nutrition?.calories || 0}`;
+  const brief = day => !day ? "-" : `ex{${Object.entries(day.workout?.exercises || {}).map(([name, ex]) => `${name}:[${(ex.sets || []).map(set => isOpenSet(set) ? "o" : Number(String(set?.completedAt).slice(14, 16)) * 60 + Number(String(set?.completedAt).slice(17, 19)))}]`)}} m[${(day.nutrition?.meals || []).map(item => item.id + (item.qty === 2 ? "x2" : ""))}] w${day.nutrition?.water || 0} c${day.nutrition?.calories || 0}`;
   const trace = text => { if (tracing) log.push("    " + text); };
   // What the athlete did, for the checks at the end.
   const foods = new Map(); // id → { date, removable }
   const removed = new Set();
   const water = Object.fromEntries(DATES.map(date => [date, 0]));
   const typed = Object.fromEntries(DATES.map(date => [date, 0]));
-  const setLists = new Map(); // `${date}/${exercise}` → Set of JSON lists written
-  const lastSets = new Map(); // `${date}/${exercise}` → the list its only device wrote last
-  // Exercises whose only device changed a list it showed from an older view
-  // of the day than its own last write (see the rules above).
-  const staleSets = new Set();
+  // Each set logged, by its completedAt (unique): `${date}/${exercise}` → Map
+  // of completedAt → the set; and the sets taken off. Sets are either
+  // removable or adjustable, never both, as foods are: completedAt →
+  // { adjustable, reps: every reps typed into it }.
+  const loggedSets = new Map();
+  const takenOff = new Set();
+  const setKinds = new Map();
+  let setCount = 0;
+  // The list each device last wrote for its own exercise, to count edits
+  // made from an older view of it.
+  const ownSets = new Map();
   // How often the situations worth checking came up.
   const stats = {
     conflicts: 0, merged: 0, lostSaves: 0, overtaken: 0, relaunchedWithEdits: 0, adopted: 0, unshownEdits: 0,
-    buried: 0, failedRetries: 0, sharedJournal: 0,
+    buried: 0, failedRetries: 0, sharedJournal: 0, staleSets: 0,
   };
   // Saves whose answer was lost, until that device saves the day again:
   // "overtaken" when the other device saves the day first, "buried" when it
@@ -449,24 +469,59 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
       if (mode === "fallback") return;
       if (dev.edit(date, day => ({ ...day, nutrition: { ...day.nutrition, calories: String(Number(day.nutrition.calories || 0) + 100) } }))) typed[date] += 100;
     },
+    // A set logged in the first open slot of the lift's grid (a new grid of
+    // three for a lift with none, half the time), or at the end; or the last
+    // set taken off, if removable, or the reps typed again into an
+    // adjustable set where it stands.
     sets(dev, date) {
       const exercise = rand() < 0.5 ? `Bench ${dev.name}` : "Row";
       const add = rand() < 0.7;
+      // Which sets are adjustable, the edits made to them and the grids come
+      // from a stream of their own: the main one is drawn as it was before
+      // sets had them, so the seeds named below still play out as they did
+      // when they were found.
+      const adjust = !add && setRand() < 0.4;
       const key = `${date}/${exercise}`;
-      let list;
+      let added = null;
+      let taken = null;
+      let adjusted = null;
       const changed = dev.edit(date, day => {
         const sets = day.workout.exercises[exercise]?.sets || [];
-        if (!add && !sets.length) return null;
+        const lastAt = sets.findLastIndex(set => !isOpenSet(set));
+        if (!add && lastAt < 0) return null;
+        const last = sets[lastAt];
+        const places = sets.flatMap((set, i) => setKinds.get(set?.completedAt)?.adjustable ? [i] : []);
+        const removable = !setKinds.get(last?.completedAt)?.adjustable;
+        let list;
+        if (add) {
+          // Ticked done: the app stamps the set's completedAt.
+          added = { done: true, weight: String(rand.int(20, 60) * 5), reps: String(rand.int(3, 12)), completedAt: new Date(NOW.getTime() + ++setCount * 1000).toISOString() };
+          setKinds.set(added.completedAt, { adjustable: setRand() < 0.3, reps: new Set([added.reps]) });
+          const grid = !sets.length && setRand() < 0.5 ? [OPEN_SET, OPEN_SET, OPEN_SET] : sets;
+          const slot = grid.findIndex(isOpenSet);
+          list = slot < 0 ? [...grid, added] : grid.map((set, i) => i === slot ? added : set);
+        } else if (removable && (!adjust || !places.length)) {
+          taken = last;
+          list = sets.filter((_, i) => i !== lastAt);
+        } else {
+          const place = setRand.pick(places);
+          let reps = setRand.int(3, 12);
+          if (String(reps) === sets[place].reps) reps = reps === 12 ? 3 : reps + 1;
+          adjusted = { ...sets[place], reps: String(reps) };
+          list = sets.map((set, i) => i === place ? adjusted : set);
+        }
         // The device shows an older list than it last wrote (a cache write
-        // lost when the app closed, shown again while the launch read was out).
-        if (lastSets.has(key) && !sameValue(sets, lastSets.get(key))) staleSets.add(key);
-        list = add ? [...sets, { done: true, weight: String(rand.int(20, 60) * 5), reps: String(rand.int(3, 12)) }] : sets.slice(0, -1);
+        // lost when the app closed, shown again while the launch read was
+        // out) or none (a day edited without having it).
+        if (ownSets.has(key) && !sameValue(sets, ownSets.get(key))) stats.staleSets += 1;
+        if (exercise !== "Row") ownSets.set(key, list);
         return { ...day, workout: { ...day.workout, exercises: { ...day.workout.exercises, [exercise]: { ...day.workout.exercises[exercise], sets: list } } } };
       });
       if (!changed) return;
-      if (!setLists.has(key)) setLists.set(key, new Set());
-      setLists.get(key).add(JSON.stringify(list));
-      if (exercise !== "Row") lastSets.set(key, list);
+      if (!loggedSets.has(key)) loggedSets.set(key, new Map());
+      if (added) loggedSets.get(key).set(added.completedAt, added);
+      if (taken) takenOff.add(taken.completedAt);
+      if (adjusted) setKinds.get(adjusted.completedAt).reps.add(adjusted.reps);
     },
   };
   const editKinds = Object.entries({ addFood: 30, removeFood: 12, servings: 10, water: 14, typed: 8, sets: 26 });
@@ -582,12 +637,12 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
     await drain();
   }
 
-  return { server, devices, foods, removed, water, typed, setLists, lastSets, staleSets, stats, log, mode };
+  return { server, devices, foods, removed, water, typed, loggedSets, takenOff, setKinds, stats, log, mode };
 }
 
 // ── The checks ──────────────────────────────────────────────────────────────
 function check(run) {
-  const { server, devices, foods, removed, water, typed, setLists, lastSets, staleSets, mode } = run;
+  const { server, devices, foods, removed, water, typed, loggedSets, takenOff, setKinds, mode } = run;
   const problems = [];
   const fail = message => problems.push(message);
   for (const dev of devices) {
@@ -631,13 +686,28 @@ function check(run) {
       if (calories !== shares + typed[date]) fail(`${date}: calories ${calories} but foods ${shares} + typed ${typed[date]}`);
       if (drank !== water[date]) fail(`${date}: water ${drank} but ${water[date]} was logged`);
     }
-    // Sets: an exercise one device logs is exact; a shared one is a list a device wrote.
-    for (const [key, lists] of mode !== "fallback" ? setLists : []) {
+    // (5) Sets: every set logged and not taken off is there once, as logged
+    // (with reps typed into it, if adjustable), and none taken off comes back.
+    // Open slots of a grid don't count.
+    for (const [key, logged] of mode !== "fallback" ? loggedSets : []) {
       const [keyDate, exercise] = key.split("/");
       if (keyDate !== date) continue;
-      const sets = day.workout.exercises[exercise]?.sets || [];
-      if (lastSets.has(key) && !staleSets.has(key)) { if (!sameValue(sets, lastSets.get(key))) fail(`${key}: sets ${JSON.stringify(sets)}, last logged ${JSON.stringify(lastSets.get(key))}`); }
-      else if (!lists.has(JSON.stringify(sets)) && sets.length) fail(`${key}: sets ${JSON.stringify(sets)} no device wrote`);
+      const sets = (day.workout.exercises[exercise]?.sets || []).filter(set => !isOpenSet(set));
+      const stamps = sets.map(set => set?.completedAt);
+      const shown = JSON.stringify(sets.map(set => `${set?.weight}x${set?.reps}@${String(set?.completedAt).slice(14, 19)}`));
+      for (const set of sets) {
+        const kind = setKinds.get(set?.completedAt);
+        const asLogged = logged.get(set?.completedAt);
+        if (!asLogged) fail(`${key}: a set nobody logged ${JSON.stringify(set)} in ${shown}`);
+        else if (!sameValue({ ...set, reps: undefined }, { ...asLogged, reps: undefined }) || !kind.reps.has(set.reps)) {
+          fail(`${key}: set ${set.completedAt} changed to ${JSON.stringify(set)} in ${shown}`);
+        }
+        if (takenOff.has(set?.completedAt)) fail(`${key}: set ${set?.completedAt} came back after it was taken off, in ${shown}`);
+      }
+      if (new Set(stamps).size !== stamps.length) fail(`${key}: a set is listed twice in ${shown}`);
+      for (const stamp of logged.keys()) {
+        if (!takenOff.has(stamp) && !stamps.includes(stamp)) fail(`${key}: set ${stamp} was lost from ${shown}`);
+      }
     }
   }
   return problems;
@@ -669,8 +739,7 @@ async function runSeeds(seeds, { mode, steps }) {
     if (problems.length) failures.push({ seed, problems: problems.slice(0, 4), tail: run.log.slice(-12).join(" ") });
     for (const [name, count] of Object.entries(run.stats)) totals[name] = (totals[name] || 0) + (count > 0 ? 1 : 0);
   }
-  if (process.env.SIM_STATS) console.log(mode, seeds.length, "runs, runs with each:", JSON.stringify(totals));
-  return { failures, totals };
+  if (process.env.SIM_STATS) console.log(mode, seeds.length, "runs, runs with each:", JSON.stringify(totals));  return { failures, totals };
 }
 
 // SIM_SEED=n runs (and prints) one seed; SIM_FROM, SIM_COUNT, SIM_STEPS and
@@ -703,7 +772,11 @@ describe("two devices against one server", () => {
       expect(totals.buried).toBeGreaterThan(runs / 40);
       expect(totals.failedRetries).toBeGreaterThan(runs / 40);
     }
-    if (mode === "windows") expect(totals.sharedJournal).toBeGreaterThan(runs / 4);
+    if (mode === "windows") {
+      expect(totals.sharedJournal).toBeGreaterThan(runs / 4);
+      // A lift edited from an older view than the window's own last save.
+      expect(totals.staleSets).toBeGreaterThan(runs / 40);
+    }
   }, 120_000);
 
   // Seeds that once failed, with what they found (each also has a plain
@@ -720,10 +793,13 @@ describe("two devices against one server", () => {
     [1157, 260, "a refresh during the launch read adopted a day the read then showed from its stale snapshot"],
     [5514, 400, "later sends pushed a lost send that was saved out of the eight kept: calories typed in counted twice"],
     [21074, 500, "later sends pushed a lost send that was saved out of the eight kept: a food taken off came back, water counted twice"],
-    [21413, 500, "a set list edited from a cached day older than the device's own last write (see the rules above)"],
-  ])("still keeps every change in seed %i (%i steps): %s", async (seed, steps) => {
-    if (env.SIM_SEED || (env.SIM_MODE && env.SIM_MODE !== "versioned")) return;
-    const { failures } = await runSeeds([seed], { mode: "versioned", steps });
+    [21413, 500, "a set list edited from a cached day older than the device's own last write took off the sets that day did not show"],
+    [7, 160, "both devices logged sets of one lift: the second to save had never shown the first's set and saved its list over it"],
+    [102, 160, "both devices logged a set in the same open slot of a lift's grid, and the merge kept only one"],
+    [76, 500, "in two windows, a set one window had taken into an open slot and the other kept in its place was listed twice", "windows"],
+  ])("still keeps every change in seed %i (%i steps): %s", async (seed, steps, _found, mode = "versioned") => {
+    if (env.SIM_SEED || (env.SIM_MODE && env.SIM_MODE !== mode)) return;
+    const { failures } = await runSeeds([seed], { mode, steps });
     expect(failures).toEqual([]);
   });
 });
