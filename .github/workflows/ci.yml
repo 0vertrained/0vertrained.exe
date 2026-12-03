@@ -15,7 +15,10 @@ jobs:
   verify:
     name: Test, lint, build, secret scan
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The gate takes about 6 minutes, but the ~150 MB of system packages
+    # WebKit needs come from Ubuntu's mirror, which some days is slow enough
+    # to take 15 to 30 minutes. A slow mirror shouldn't cancel a passing run.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
