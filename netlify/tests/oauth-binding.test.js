@@ -1,6 +1,6 @@
 // A provider callback links an account only in the browser that started the
-// connection: the start leaves a cookie with a hash of the state, scoped to the
-// callback path, and the callback refuses a state without its cookie.
+// connection: the start leaves a __Host- cookie (Path=/) with a hash of the
+// state, and the callback refuses a state without its cookie.
 // Connections the iPhone app starts work differently (native-oauth.test.js).
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,8 +63,10 @@ describe.each(["whoop", "oura", "strava"])("%s account linking", provider => {
     ["missing", () => ""],
     ["for another state", () => `__Host-ot_oauth_${provider}=${hash("someone-elses-state")}`],
     ["malformed", state => `__Host-ot_oauth_${provider}=${state}`],
-    // Another host can plant a cookie without the prefix, so it binds nothing.
+    // Another host can plant a cookie whose name only looks like it, so those bind nothing.
     ["named without the __Host- prefix", state => `ot_oauth_${provider}=${hash(state)}`],
+    ["named after a no-break space", state => `\u00a0__Host-ot_oauth_${provider}=${hash(state)}`],
+    ["named in another case", state => `__HOST-ot_oauth_${provider}=${hash(state)}`],
   ])("refuses to link when the cookie is %s", async (_case, cookieFor) => {
     const { state } = await start(provider);
     const response = await callback(provider, state, cookieFor(state));

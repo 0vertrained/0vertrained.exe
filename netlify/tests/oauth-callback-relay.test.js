@@ -189,9 +189,9 @@ describe.each(["whoop", "strava"])("%s callback relay", provider => {
   it("doesn't relay when the state can't be looked up", async () => {
     const { state } = await start(provider, site);
     for (const failure of [
-      () => Response.json({ message: "unavailable" }, { status: 503 }),
+      async () => Response.json({ message: "unavailable" }, { status: 503 }),
       // A failed answer never relays, whatever its body says.
-      () => Response.json([{ state }], { status: 500 }),
+      async () => Response.json([{ state }], { status: 500 }),
       () => Promise.reject(new TypeError("fetch failed")),
     ]) {
       vi.stubGlobal("fetch", (input, init) => String(input).includes("client=eq.web") ? failure() : backend.fetch(input, init));

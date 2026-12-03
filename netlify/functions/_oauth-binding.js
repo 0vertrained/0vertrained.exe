@@ -59,8 +59,13 @@ export function oauthBindingMatches(req, provider, state) {
   if (typeof state !== "string" || !state) return false;
   const prefix = cookieName(provider) + "=";
   const expected = Buffer.from(digest(state));
+  // Names are read as browsers send them, with only spaces and tabs around
+  // each pair. trim() would also strip a no-break space, so a cookie named
+  // "\u00a0__Host-...", which browsers keep without the prefix's rules, would
+  // pass for this one. (Browsers following RFC 6265bis also refuse a nameless
+  // cookie whose value starts with __Host-, which would read the same here.)
   return (req.headers.get("cookie") || "").split(";")
-    .map(part => part.trim())
+    .map(part => part.replace(/^[ \t]+|[ \t]+$/g, ""))
     .filter(part => part.startsWith(prefix))
     .map(part => part.slice(prefix.length))
     .some(value => /^[0-9a-f]{64}$/.test(value) && crypto.timingSafeEqual(Buffer.from(value), expected));
