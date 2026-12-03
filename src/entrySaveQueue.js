@@ -11,6 +11,9 @@ const RETRY_MAX_MS = 60_000;
 // Refusals of a lock that may pass (a document not fully active, an aborted
 // request): the day backs off and asks again.
 const PASSING_REFUSALS = ["InvalidStateError", "AbortError"];
+// What a send of an edit that isn't stored is noted with: no stored edit has
+// this id, so its sends are noted with none.
+const UNSTORED = "unstored";
 
 // The entries of `map` for these days (a list, or the keys of a map).
 const pickDays = (map, days) => Object.fromEntries((Array.isArray(days) ? days : Object.keys(days || {}))
@@ -46,8 +49,12 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
   let entries = {};
   // day → id of the stored edit this window's waiting day is.
   let mine = new Map();
+  // day → the copy this window's waiting day is built on, for each day whose
+  // edit couldn't be stored as this window shows it (null: this page's copy).
+  // What is stored of the day, this window's edit as last stored among it,
+  // is saved first.
+  const unstored = new Map();
   let bootEdits = null;
-  let storageRisk = false;
   let failed = false;
   const timers = new Map();
   const pauses = new Set();
@@ -59,7 +66,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
   let locksRefused = false;
 
   function status() {
-    notify({ owner, pending: entries, uploading: [...flights.values()].some(f => f.owner === owner), storageRisk, failed });
+    notify({ owner, pending: entries, uploading: [...flights.values()].some(f => f.owner === owner), storageRisk: unstored.size > 0, failed });
   }
 
   function suspend() {
@@ -71,6 +78,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
   function forget(day) {
     entries = omitDay(entries, day);
     mine.delete(day);
+    unstored.delete(day);
   }
 
   function open(nextOwner) {
@@ -82,7 +90,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       const stored = readPendingEdits(owner);
       mine = new Map(Object.keys(entries).map(day => [day, pairsOf(stored, day).at(-1)?.id]));
       failed = false;
-      storageRisk = false;
+      unstored.clear();
       attempts.clear();
       resends.clear();
     }
@@ -97,11 +105,12 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     return entries;
   }
 
-  // Change one day's waiting edits as stored now.
+  // Change one day's waiting edits as stored now. Whether they are stored
+  // as changed (so they are when nothing changes).
   function updatePairs(day, change) {
     const stored = readPendingEdits(owner);
     const list = pairsOf(stored, day);
-    if (change(list) === false) return !storageRisk;
+    if (change(list) === false) return true;
     setPairs(stored, day, list);
     return writePendingEdits(owner, stored);
   }
@@ -175,9 +184,9 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     status();
   }
 
-  // A save notes its sends with the copy of the edit it sends (pair).
-  const attempt = (day, payload, sendingOwner, pair) => {
-    noteSendingEdit(sendingOwner, day, pair?.id ?? null);
+  // A save notes its sends with the copy of the stored edit it sends (by id).
+  const attempt = (day, payload, sendingOwner, id) => {
+    noteSendingEdit(sendingOwner, day, id);
     return Promise.resolve().then(() => upload(day, payload, sendingOwner)).catch(() => ({ error: "Save failed" }))
       .finally(() => noteSendingEdit(sendingOwner, day, null));
   };
@@ -194,14 +203,6 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     const view = entries[day];
     if (!view) return;
     const sendingOwner = owner;
-    if (storageRisk) {
-      // This window's journal writes fail: its own days are all there is.
-      const result = await attempt(day, view, sendingOwner);
-      if (owner !== sendingOwner) return;
-      if (result?.ok) savedOwn(day, view, result, null);
-      else if (entries[day] === view) backOff(day);
-      return;
-    }
     // This page's copy of the day, for what it shows: saving another window's
     // edit doesn't change it.
     const shownCopy = serverDayRecords(owner, [day])[day] ?? null;
@@ -209,8 +210,17 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       if (shownCopy) restoreServerDays(owner, { [day]: shownCopy }, { replace: true });
       else forgetServerDays(owner, [day]);
     };
-    let waiting = pairsOf(readPendingEdits(owner), day);
-    if (!waiting.some(edit => isMine(day, edit, view, waiting))) {
+    // This window's day isn't stored as it shows it: every edit stored of
+    // the day is saved first (this window's as last stored among them, if
+    // any), then this window's day from memory.
+    const notStored = unstored.has(day);
+    // The edits saved here: one that a failed write left stored isn't sent
+    // again.
+    const saved = [];
+    const read = () => pairsOf(readPendingEdits(owner), day)
+      .filter(edit => !saved.some(each => each.id === edit.id && sameValue(each.payload, edit.payload)));
+    let waiting = read();
+    if (!notStored && !waiting.some(edit => isMine(day, edit, view, waiting))) {
       // Another window saved this window's edit of the day, or carried it in
       // its own. Its next edit is built on the day the server takes it in from.
       forget(day);
@@ -218,14 +228,17 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       settled(day);
       return;
     }
-    while (waiting.length) {
-      const pair = waiting[0];
-      const own = isMine(day, pair, view, waiting);
+    for (;;) {
+      // A newer edit this window stored meanwhile is built on this one: it
+      // isn't sent before it.
+      const pair = notStored ? waiting.find(edit => edit.id !== mine.get(day)) : waiting[0];
+      if (!pair) break;
+      const own = !notStored && isMine(day, pair, view, waiting);
       if (pair.copy) restoreServerDays(owner, { [day]: pair.copy }, { replace: true });
       else forgetServerDays(owner, [day]);
       // Each change to the copy (a send noted, an answer settled) is stored
       // with this edit before anything goes out.
-      const result = await attempt(day, pair.payload, sendingOwner, pair);
+      const result = await attempt(day, pair.payload, sendingOwner, pair.id);
       if (owner !== sendingOwner) return;
       if (!result?.ok) {
         if (!own) keepShownCopy();
@@ -239,19 +252,35 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       // Another window's earlier edit is saved. Its window, if still open,
       // finds it gone and builds on the day it showed.
       const sent = serverDayRecords(owner, [day])[day];
-      storageRisk = !updatePairs(day, list => {
+      saved.push(pair);
+      updatePairs(day, list => {
         const index = list.findIndex(each => each.id === pair.id);
         if (index < 0) return false;
         if (sameValue(list[index].payload, pair.payload)) list.splice(index, 1);
         else list[index].copy = sent;
       });
       keepShownCopy();
-      waiting = pairsOf(readPendingEdits(owner), day);
+      waiting = read();
     }
+    // This window's edit wasn't among them as this run began with it (it
+    // changed meanwhile, or another window took it), or this window stored
+    // a newer edit built on its unstored one: the next run sends what's left.
+    if (!notStored || !unstored.has(day)) return;
+    const base = unstored.get(day);
+    if (base) {
+      // Built on its edit as last stored, saved by now: from here on that is
+      // the copy it is built on.
+      restoreServerDays(owner, { [day]: base }, { replace: true });
+      unstored.set(day, null);
+    }
+    const result = await attempt(day, view, sendingOwner, UNSTORED);
+    if (owner !== sendingOwner) return;
+    if (result?.ok) savedOwn(day, view, result, null);
+    else if (entries[day] === view) backOff(day);
   }
 
-  // The server saved this window's edit `view` (stored as `pair`, or null
-  // while this window's writes fail).
+  // The server saved this window's edit `view` (stored as `pair`, or null:
+  // not stored).
   function savedOwn(day, view, result, pair) {
     const savedDay = result.payload ?? view;
     // The copy as saved: an edit staged on `view` meanwhile is built on it.
@@ -264,27 +293,37 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     // server's day into it, or its upload would undo the other changes.
     const carry = () => changed ? mergeEntryDay(view, current, savedDay) : current;
     let carried = null;
+    let stored = true;
     if (pair) {
-      storageRisk = !updatePairs(day, list => {
+      stored = updatePairs(day, list => {
         const index = list.findIndex(each => each.id === pair.id);
         if (index < 0) return false;
-        const stored = list[index];
-        if (sameValue(stored.payload, view)) list.splice(index, 1);
-        else if (current !== view && isMine(day, stored, current, list)) {
+        const edit = list[index];
+        if (sameValue(edit.payload, view)) list.splice(index, 1);
+        else if (current !== view && isMine(day, edit, current, list)) {
           carried = carry();
-          stored.payload = carried;
-          stored.copy = serverDayRecords(owner, [day])[day];
-        } else stored.copy = sent;
+          edit.payload = carried;
+          edit.copy = serverDayRecords(owner, [day])[day];
+        } else edit.copy = sent;
       });
-    } else {
-      // Without storage this window's days are all there is: its edit is
-      // the newest one stored, if any.
-      if (current !== view) carried = carry();
-      storageRisk = !updatePairs(day, list => {
-        if (!carried) list.pop();
-        else if (list.length) Object.assign(list[list.length - 1], { payload: carried, copy: serverDayRecords(owner, [day])[day] });
-        else list.push({ id: mine.get(day) ?? pairId(), payload: carried, copy: serverDayRecords(owner, [day])[day] });
-      });
+    } else if (current !== view) {
+      // Nothing stored is this edit; a newer one is carried, and so is the
+      // one this window stored meanwhile, if it did (built on this one).
+      carried = carry();
+      if (!unstored.has(day)) {
+        stored = updatePairs(day, list => {
+          const edit = list.find(each => each.id === mine.get(day) && sameValue(each.payload, current));
+          if (!edit) return false;
+          edit.payload = carried;
+          edit.copy = serverDayRecords(owner, [day])[day];
+        });
+      }
+    }
+    if (carried && !stored) {
+      // The carried edit couldn't be stored: the one it was carried from is
+      // saved first, and it is built on that.
+      unstored.set(day, { payload: carried, version: undefined });
+      mine.delete(day);
     }
     settled(day);
     if (current !== view && !carried) {
@@ -315,27 +354,37 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       const view = entries[day];
       const list = pairsOf(stored, day);
       const newest = list[list.length - 1];
-      if (newest && view && (storageRisk || isMine(day, newest, view, list))) {
+      if (!unstored.has(day) && newest && view && isMine(day, newest, view, list)) {
         // This window's waiting edit, built on the same copy.
         newest.payload = edit;
         ids.set(day, newest.id);
       } else {
         // This window's waiting edit waits before another window's, or was
         // saved: it reaches the server first, so this edit is built on the
-        // day as this window shows it. (This page's copy may be in use by a
-        // save of the day under way: it stays as it is.)
-        const copy = view ? { payload: view, version: undefined } : serverDayRecords(owner, [day])[day] ?? null;
+        // day as this window shows it. One that couldn't be stored is built
+        // on what it was. (This page's copy may be in use by a save of the
+        // day under way: it stays as it is.)
+        const base = unstored.has(day) ? unstored.get(day) : view && { payload: view, version: undefined };
         const id = pairId();
-        list.push({ id, payload: edit, copy });
+        list.push({ id, payload: edit, copy: base ?? serverDayRecords(owner, [day])[day] ?? null });
         ids.set(day, id);
       }
       setPairs(stored, day, list);
     }
     const written = writePendingEdits(owner, stored);
     if (!written && requireDurable) return false;
+    for (const [day, id] of ids) {
+      if (written) {
+        mine.set(day, id);
+        unstored.delete(day);
+      } else if (!unstored.has(day)) {
+        // What is stored of the day (this window's edit as it showed it, if
+        // it was stored) is saved first; this edit is built on it.
+        unstored.set(day, entries[day] ? { payload: entries[day], version: undefined } : null);
+        mine.delete(day);
+      }
+    }
     entries = { ...entries, ...days };
-    for (const [day, id] of ids) mine.set(day, id);
-    storageRisk = !written;
     if (bootEdits) Object.assign(bootEdits, days);
     for (const day of Object.keys(days)) {
       resends.delete(day);
