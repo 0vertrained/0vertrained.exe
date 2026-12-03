@@ -215,7 +215,10 @@ const sendId = () => `${Date.now().toString(36)}-${(++sends).toString(36)}-${Mat
 // earlier version than the answer's never will be saved; one sent over that
 // version may still be on its way to the server, so it keeps waiting and the
 // next send names it. So a change is never merged in a second time: water
-// would count twice and a food taken off after the send would come back.
+// would count twice and a food taken off after the send would come back. The
+// receipts are read after the day, so an answer can list a send saved just
+// after its day was read: that day is never merged, or the send's changes
+// would look taken off.
 //
 // The save queue is the only caller. It calls settleServerDay once it has
 // carried the day's waiting edit onto the saved copy.
@@ -250,6 +253,8 @@ export async function saveEntry(entryDate, payload, expectedOwner) {
   if (!versionedSaves) return replace(local);
 
   let expected = copy?.version;
+  // Whether the server's day last reported was read before a send it saved.
+  let behind = false;
   // The server's day now, and which of this device's waiting sends it saved.
   // Built on the saved one, if any; otherwise another device's changes to
   // merge with.
@@ -266,13 +271,18 @@ export async function saveEntry(entryDate, payload, expectedOwner) {
     copy = serverCopy(userId, entryDate);
     keep();
     local = onServerCopy(copy, payload);
-    if (sent?.exact) return local;
+    // Or the day was read before that send was saved (its receipt read
+    // after): it lacks that send's changes, so it isn't merged, or they'd
+    // look taken off. This day goes over the version read, where it can't
+    // be saved any more, and the answer has the server's day now.
+    behind = Boolean(sent?.behind);
+    if (sent?.exact || behind) return local;
     return copy && server ? mergeEntryDay(copy.payload, local, server) : local;
   };
   let saving = local;
   // The server already has the day to save, and no earlier send of it can
   // still be saved over it (else this one goes out, so that one can't be).
-  const alreadySaved = day => Boolean(day) && sameValue(saving, day) && !waitingSends(serverCopy(userId, entryDate)).length;
+  const alreadySaved = day => !behind && Boolean(day) && sameValue(saving, day) && !waitingSends(serverCopy(userId, entryDate)).length;
   const waiting = waitingSends(copy);
   if (expected === undefined || waiting.length >= MAX_WAITING_SENDS) {
     // Only the content this day was built on is known, or nothing, or too
@@ -287,9 +297,11 @@ export async function saveEntry(entryDate, payload, expectedOwner) {
     // send's receipt is written in the transaction that saves it, so they
     // list every send the row holds; one they don't list was never saved, or
     // was saved after the row was read, over the version read, and keeps
-    // waiting. Sent at the same time, the receipts read could run first and
-    // miss a send the row holds, which would then be taken for one never
-    // saved. With no send waiting, it only finds whether the table is there.
+    // waiting. One saved between the two reads is listed though the row
+    // doesn't hold it (meet). Sent at the same time, the receipts read could
+    // run first and miss a send the row holds, which would then be taken for
+    // one never saved. With no send waiting, it only finds whether the table
+    // is there.
     const [row, receipted] = waiting.length
       ? [await readRow(), await readReceipts()]
       : await Promise.all([readRow(), readReceipts()]);

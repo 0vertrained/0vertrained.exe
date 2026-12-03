@@ -4,7 +4,7 @@
 // ovt_save_entry. Each case once lost or duplicated another device's work.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, holdSends: 0, held: [], beforeRpc: null, afterRpc: null, rowReadDelay: 0, afterReceiptRead: null, receiptReads: [], rpcCalls: [], upserts: [], offline: false }));
+const db = vi.hoisted(() => ({ rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, holdSends: 0, held: [], beforeRpc: null, afterRpc: null, rowReadDelay: 0, afterRowRead: null, afterReceiptRead: null, afterConflictRowRead: null, receiptReads: [], rpcCalls: [], upserts: [], offline: false }));
 
 // The server as migration_v42 answers: ovt_save_entry and its save receipts.
 vi.mock("../supabaseClient", () => {
@@ -26,6 +26,7 @@ vi.mock("../supabaseClient", () => {
       if (db.rowReadDelay) await new Promise(resolve => setTimeout(resolve, db.rowReadDelay));
       if (db.offline) return { data: null, error: { message: "Failed to fetch" } };
       const row = db.rows.get(q.filters.entry_date);
+      if (db.afterRowRead) { const hook = db.afterRowRead; db.afterRowRead = null; hook(); }
       return { data: row ? { payload: row.payload, updated_at: row.updated_at } : null, error: null };
     };
     q.upsert = async (row) => {
@@ -58,6 +59,8 @@ vi.mock("../supabaseClient", () => {
     const retry = args.p_save != null && receipted(date, args.p_save);
     const current = !retry && (args.p_expected_updated_at === null ? !row : row?.updated_at === args.p_expected_updated_at);
     if (!current) {
+      // Its row read and its receipts read are two statements.
+      if (db.afterConflictRowRead) { const hook = db.afterConflictRowRead; db.afterConflictRowRead = null; hook(); }
       const asked = [...(args.p_pending || []).slice(0, 64), ...(args.p_save == null ? [] : [args.p_save])];
       return { data: { saved: false, conflict: true, payload: row?.payload ?? null, updated_at: row?.updated_at ?? null, saved_ids: [...new Set(asked.filter(id => receipted(date, id)))] }, error: null };
     }
@@ -173,7 +176,7 @@ function device() {
 const relaunch = () => forgetOtherAccounts(null);
 
 beforeEach(() => {
-  Object.assign(db, { rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, holdSends: 0, held: [], beforeRpc: null, afterRpc: null, rowReadDelay: 0, afterReceiptRead: null, receiptReads: [], rpcCalls: [], upserts: [], offline: false });
+  Object.assign(db, { rows: new Map(), receipts: new Set(), seq: 10, rpcMissing: false, loseAnswers: 0, loseConflicts: 0, failSends: 0, holdSends: 0, held: [], beforeRpc: null, afterRpc: null, rowReadDelay: 0, afterRowRead: null, afterReceiptRead: null, afterConflictRowRead: null, receiptReads: [], rpcCalls: [], upserts: [], offline: false });
   localStorage.clear();
   setCachedUserId(OWNER);
   forgetOtherAccounts(null);
@@ -673,6 +676,59 @@ describe("a send still on its way when the next answer comes", () => {
     expect((await retry).ok).toBe(true);
     expect(db.held).toHaveLength(0);
     expect(serverDay().nutrition.water).toBe("24");
+    expect(serverCopy(OWNER, D)).toMatchObject({ payload: serverDay(), version: db.rows.get(D).updated_at });
+  });
+
+  // The receipts read after the row can list a send the row doesn't hold yet:
+  // the row was read before it was saved, over that very version.
+  it("still shows the glass when the send is saved after the retry read the day and before it read the receipts", async () => {
+    const base = withWater(defaultDay(), 16);
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    rememberServerDays(OWNER, { [D]: base });
+    const local = withWater(base, 8);
+    db.holdSends = 1;
+    expect(await saveEntry(D, local, OWNER)).toEqual({ error: "Failed to fetch" });
+    db.afterRowRead = commitHeld;
+    expect(await saveEntry(D, local, OWNER)).toEqual({ ok: true });
+    expect(db.receiptReads.at(-1)).toHaveLength(1);
+    expect(serverDay().nutrition.water).toBe("24");
+    expect(serverCopy(OWNER, D)).toMatchObject({ payload: serverDay(), version: db.rows.get(D).updated_at });
+  });
+
+  it("keeps a food taken off after the send off when the send is saved between the retry's two reads", async () => {
+    const base = defaultDay();
+    db.rows.set(D, { payload: base, updated_at: "v1" });
+    rememberServerDays(OWNER, { [D]: base });
+    db.holdSends = 1;
+    expect((await saveEntry(D, withFood(base, eggs), OWNER)).error).toBeTruthy();
+    // The eggs are taken back off before the retry.
+    db.afterRowRead = commitHeld;
+    expect((await saveEntry(D, base, OWNER)).ok).toBe(true);
+    expect(ids(serverDay())).toEqual([]);
+    consistent(serverDay());
+    expect(serverCopy(OWNER, D)).toMatchObject({ payload: serverDay(), version: db.rows.get(D).updated_at });
+  });
+
+  it("still shows the glass when its send is saved between a conflict's row read and its receipts read", async () => {
+    const base = defaultDay();
+    db.rows.set(D, { payload: withFood(base, eggs), updated_at: "v2" });
+    rememberServerDays(OWNER, { [D]: base }, { [D]: "v1" });
+    const local = withWater(base, 8);
+    // The first send meets the web's eggs; the second, over their version,
+    // reaches the server and waits there.
+    db.afterRpc = () => { db.holdSends = 1; };
+    expect((await saveEntry(D, local, OWNER)).error).toBeTruthy();
+    expect(db.held).toHaveLength(1);
+    // The retry's send meets the eggs again: the server reads the day, then
+    // the held send is saved, then the server reads which sends were saved.
+    db.afterConflictRowRead = commitHeld;
+    const result = await saveEntry(D, local, OWNER);
+    expect(result.ok).toBe(true);
+    expect(result.payload.nutrition.water).toBe("8");
+    expect(ids(result.payload)).toEqual(["eggs"]);
+    expect(serverDay().nutrition.water).toBe("8");
+    expect(ids(serverDay())).toEqual(["eggs"]);
+    consistent(serverDay());
     expect(serverCopy(OWNER, D)).toMatchObject({ payload: serverDay(), version: db.rows.get(D).updated_at });
   });
 

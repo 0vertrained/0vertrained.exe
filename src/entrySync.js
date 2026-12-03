@@ -463,12 +463,16 @@ export function waitingSends(copy) {
  * them), so the next send names it.
  * At most one can have been saved (each was sent over a version no longer
  * current once an earlier one saved); should more be listed, the latest wins.
+ * The receipts are read after the day, so one sent over `version` can be
+ * listed though the day was read before it was saved: the server's day is
+ * then that send's or a later one, at a version not known yet.
  * @param {string[]} savedIds the ids the server holds receipts for
  * @param {object|null} serverPayload the server's day now
  * @param {string|null} [version] its updated_at (null: no row); undefined
  *   when no save can be saved any more (a whole-day replace)
- * @returns {{ local, saving, exact }|null} the saved send; exact: the
- *   server's day is still the day that send saved
+ * @returns {{ local, saving, exact, behind }|null} the saved send; exact: the
+ *   server's day is still the day that send saved; behind: `serverPayload`
+ *   is the day that send was sent over, read before it was saved
  */
 export function settleSaveAttempts(owner, date, savedIds, serverPayload, version) {
   const known = accounts.get(owner)?.days;
@@ -482,7 +486,8 @@ export function settleSaveAttempts(owner, date, savedIds, serverPayload, version
   known.set(date, live.length ? { ...rest, attempts: live } : rest);
   if (!saved) return null;
   const { saving, local = saving } = saved;
-  return { local, saving, exact: Boolean(serverPayload) && sameValue(serverPayload, saving) };
+  const behind = saved.expected === version;
+  return { local, saving, exact: !behind && Boolean(serverPayload) && sameValue(serverPayload, saving), behind };
 }
 
 /**

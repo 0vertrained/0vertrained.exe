@@ -374,10 +374,10 @@ describe("sends whose answers never came", () => {
       noteSaveAttempt("alice", D, { expected: "v1", local: second, saving: second }, () => "s2");
     };
     note();
-    expect(settleSaveAttempts("alice", D, ["s1"], first)).toEqual({ local: first, saving: first, exact: true });
+    expect(settleSaveAttempts("alice", D, ["s1"], first)).toEqual({ local: first, saving: first, exact: true, behind: false });
     expect(serverCopy("alice", D).attempts).toBeUndefined();
     note();
-    expect(settleSaveAttempts("alice", D, ["w1", "s2"], first)).toEqual({ local: second, saving: second, exact: false });
+    expect(settleSaveAttempts("alice", D, ["w1", "s2"], first)).toEqual({ local: second, saving: second, exact: false, behind: false });
     // The same day from another device isn't this device's send.
     note();
     expect(settleSaveAttempts("alice", D, ["w1"], first)).toBeNull();
@@ -401,12 +401,28 @@ describe("sends whose answers never came", () => {
     expect(waitingSends(serverCopy("alice", D))).toEqual(["s4"]);
     // A receipt settles a send whatever its version.
     noteSaveAttempt("alice", D, { expected: "v3", local: first, saving: first }, () => "s5");
-    expect(settleSaveAttempts("alice", D, ["s4"], second, "v3")).toEqual({ local: second, saving: second, exact: true });
+    expect(settleSaveAttempts("alice", D, ["s4"], second, "v3")).toEqual({ local: second, saving: second, exact: true, behind: false });
     expect(waitingSends(serverCopy("alice", D))).toEqual(["s5"]);
     // A saved copy keeps the ones handed to it.
     const kept = serverCopy("alice", D).attempts;
     expect(rememberSavedDay("alice", D, second, undefined, second, kept).attempts).toEqual(kept);
     expect(rememberSavedDay("alice", D, second, "v4", second).attempts).toBeUndefined();
+  });
+
+  it("tells a saved send whose day was read before it was saved: it went over the version reported", () => {
+    rememberServerDays("alice", { [D]: base }, { [D]: "v1" });
+    // The receipts, read after the day, list it; the day read is still v1.
+    noteSaveAttempt("alice", D, { expected: "v1", local: first, saving: first }, () => "s1");
+    expect(settleSaveAttempts("alice", D, ["s1"], base, "v1")).toEqual({ local: first, saving: first, exact: false, behind: true });
+    // Though it saved the very day read.
+    noteSaveAttempt("alice", D, { expected: "v1", local: base, saving: base }, () => "s2");
+    expect(settleSaveAttempts("alice", D, ["s2"], base, "v1")).toEqual({ local: base, saving: base, exact: false, behind: true });
+    // With no row read, one that made the row.
+    noteSaveAttempt("alice", D, { expected: null, local: first, saving: first }, () => "s3");
+    expect(settleSaveAttempts("alice", D, ["s3"], null, null)).toMatchObject({ exact: false, behind: true });
+    // Read after it was saved, the day is at the version it made, or a later one.
+    noteSaveAttempt("alice", D, { expected: "v1", local: first, saving: first }, () => "s4");
+    expect(settleSaveAttempts("alice", D, ["s4"], first, "v2")).toMatchObject({ exact: true, behind: false });
   });
 
   it("keeps the newest 64 of the sends that may still be saved", () => {
