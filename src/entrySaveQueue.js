@@ -73,8 +73,11 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
   // where there are none.
   let locksRefused = false;
 
+  // unstored: the days whose edit only this window holds. The caller keeps
+  // them out of anything other windows read as the server's days (the
+  // shared cache); each is reported before anything shows it.
   function status() {
-    notify({ owner, pending: entries, uploading: [...flights.values()].some(f => f.owner === owner), storageRisk: unstored.size > 0, failed });
+    notify({ owner, pending: entries, uploading: [...flights.values()].some(f => f.owner === owner), storageRisk: unstored.size > 0, unstored: [...unstored.keys()], failed });
   }
 
   function suspend() {
@@ -351,7 +354,8 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
         });
       }
     }
-    if (carried && !stored) {
+    const carriedUnstored = carried && !stored;
+    if (carriedUnstored) {
       // The carried edit couldn't be stored: the one it was carried from is
       // saved first, and it is built on that.
       unstored.set(day, { payload: carried, version: undefined });
@@ -365,6 +369,8 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     }
     if (carried) entries = { ...entries, [day]: carried };
     else forget(day);
+    // Reported before the merged day is shown.
+    if (carriedUnstored) status();
     if (changed) {
       // The launch read still to finish would show the day as it was: the
       // server copy is now the saved day, so it shows that instead.

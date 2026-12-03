@@ -122,3 +122,32 @@ it("leaves the days to the launch read while it is out, then reads again on retu
   await act(async () => { window.dispatchEvent(new Event(APP_FOREGROUND_EVENT)); });
   await waitFor(() => expect(dataLayer.loadRecentEntryRows).toHaveBeenCalledWith(h.user.id), WAIT);
 });
+
+it("keeps a day out of the cache other windows open from while storage has no room for its edit", async () => {
+  h.store.entries = { [TODAY]: defaultDay() };
+  // The edit stays unsaved.
+  dataLayer.saveEntry.mockImplementation(() => new Promise(() => {}));
+  render(<App />);
+  await liveToday();
+  fuel();
+  const water = await screen.findByRole("button", { name: "Add 8 ounces of water" }, WAIT);
+  const cached = () => JSON.parse(localStorage.getItem(`ovt-cache-${h.user.id}`));
+  const setItem = Storage.prototype.setItem;
+  const journalFull = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (key, value) {
+    if (key.startsWith("ovt-pending-saves")) throw new DOMException("full", "QuotaExceededError");
+    return setItem.call(this, key, value);
+  });
+  fireEvent.click(water);
+  expect(await screen.findAllByText("Keep app open", undefined, WAIT)).not.toHaveLength(0);
+  flushCacheWrites();
+  // Another window opening takes a cached day the journal doesn't have for
+  // the server's; the glass is saved nowhere yet.
+  expect(cached().settings).toMatchObject({ onboarded: true });
+  expect(cached().entries[TODAY]?.nutrition?.water ?? "").not.toBe("8");
+  // Once the next glass is journaled, the day is cached again.
+  journalFull.mockRestore();
+  fireEvent.click(water);
+  await waitFor(() => expect(screen.queryAllByText("Keep app open")).toHaveLength(0), WAIT);
+  flushCacheWrites();
+  expect(cached().entries[TODAY].nutrition.water).toBe("16");
+});

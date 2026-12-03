@@ -275,7 +275,8 @@ async function simulate(seed, { mode = "versioned", steps = 160 } = {}) {
       Object.assign(dev, { shown: {}, loaded: false, unavailable: false, bootReading: false });
       // Separate devices: no navigator.locks (as in jsdom), each upload just runs.
       const windowLocks = locks?.window(dev.name + gen);
-      dev.queue = queueModule.createEntrySaveQueue({ upload: data.saveEntry, notify: () => {}, online: () => dev.online, locks: () => windowLocks });
+      // Days storage had no room for are held out of the cache, as App.jsx does.
+      dev.queue = queueModule.createEntrySaveQueue({ upload: data.saveEntry, notify: state => cache.holdCachedDays(state.owner, state.unstored), online: () => dev.online, locks: () => windowLocks });
       const journal = JSON.parse(localStorage.getItem(`ovt-pending-saves-v1-${dev.owner}`) || "{}");
       if (Object.keys(journal).length) stats.relaunchedWithEdits += 1;
       if (windows && devices.some(other => other !== dev && other.phase !== "closed" && Object.keys(journal).length)) stats.sharedJournal += 1;

@@ -9,6 +9,7 @@ import {
   getCacheStatus,
   trimCachedHistory,
   cachedOwners,
+  holdCachedDays,
   CACHE_WRITE_DELAY_MS,
 } from "../appDataCache";
 
@@ -349,5 +350,70 @@ describe("appDataCache — making room for unsent edits", () => {
     expect(cachedOwners().sort()).toEqual(["user-123", "user-456"]);
     expect(trimCachedHistory("user-123")).toBe(true);
     expect(localStorage.getItem("ovt-cache-user-123")).toBeNull();
+  });
+});
+
+describe("appDataCache — days whose edit only one window holds", () => {
+  // An edit storage had no room to journal: another window opening would
+  // take a cached copy of it for the server's day.
+  const D = "2026-11-30";
+  const E = "2026-11-29";
+  const glass = { nutrition: { water: "8" } };
+  const glasses = { nutrition: { water: "16" } };
+  const snapshot = (entries) => ({ entries, program: {}, settings: { theme: "terminal" }, myUsername: "athlete" });
+  const cachedEntries = (userId = "user-123") => JSON.parse(localStorage.getItem(`ovt-cache-${userId}`)).entries;
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    holdCachedDays("user-123", []);
+    holdCachedDays("user-456", []);
+    flushCacheWrites();
+    vi.useRealTimers();
+  });
+
+  it("keeps what the cache held for a held day, and writes the other days", () => {
+    writeCache("user-123", snapshot({ [D]: glass, [E]: glass }));
+    holdCachedDays("user-123", [D]);
+    writeCache("user-123", snapshot({ [D]: glasses, [E]: glasses }));
+    expect(cachedEntries()).toEqual({ [D]: glass, [E]: glasses });
+  });
+
+  it("leaves a held day out when the cache held none", () => {
+    holdCachedDays("user-123", [D]);
+    writeCache("user-123", snapshot({ [D]: glass, [E]: glass }));
+    expect(cachedEntries()).toEqual({ [E]: glass });
+    // A cache another version can't read holds nothing to keep.
+    localStorage.setItem("ovt-cache-user-123", JSON.stringify({ version: "0", entries: { [D]: glass } }));
+    writeCache("user-123", snapshot({ [D]: glasses }));
+    expect(cachedEntries()).toEqual({});
+  });
+
+  it("holds a day as the waiting write is stored, not as it was queued", () => {
+    writeCacheSoon("user-123", snapshot({ [D]: glasses }));
+    holdCachedDays("user-123", [D]);
+    vi.advanceTimersByTime(CACHE_WRITE_DELAY_MS);
+    expect(cachedEntries()).toEqual({});
+    // Another window wrote the day meanwhile: that copy stays.
+    localStorage.setItem("ovt-cache-user-123", JSON.stringify({ version: "1", timestamp: 1, entries: { [D]: glass } }));
+    expect(readCache("user-123").entries).toEqual({ [D]: glass });
+    writeCacheSoon("user-123", snapshot({ [D]: glasses }));
+    window.dispatchEvent(new Event("pagehide"));
+    expect(cachedEntries()).toEqual({ [D]: glass });
+  });
+
+  it("caches the day again once it is let go, and holds days for one account only", () => {
+    holdCachedDays("user-123", [D]);
+    writeCache("user-456", snapshot({ [D]: glass }));
+    expect(cachedEntries("user-456")).toEqual({ [D]: glass });
+    // Another account shown since leaves this account's days held.
+    holdCachedDays("user-456", []);
+    writeCache("user-123", snapshot({ [D]: glass }));
+    expect(cachedEntries()).toEqual({});
+    holdCachedDays("user-123", []);
+    writeCache("user-123", snapshot({ [D]: glasses }));
+    expect(cachedEntries()).toEqual({ [D]: glasses });
   });
 });

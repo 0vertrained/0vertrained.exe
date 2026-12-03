@@ -545,6 +545,52 @@ describe("a window whose own write of a day fails", () => {
     expect(readPendingSaves("alice")).toEqual({});
   });
 
+  it("reports the days whose edit storage couldn't take until each is stored or saved", async () => {
+    const states = [];
+    const w1 = await openSaver(undefined, { notify: state => states.push(state) });
+    const unstored = () => states.at(-1).unstored;
+    expect(unstored()).toEqual([]);
+    const full = failWrites(() => true);
+    expect(w1.stage("alice", { [D]: withWater(defaultDay(), 8), [E]: withWater(defaultDay(), 8) })).toBe(false);
+    full.mockRestore();
+    expect(unstored()).toEqual([D, E]);
+    expect(states.at(-1).storageRisk).toBe(true);
+    // Stored with its next edit.
+    expect(w1.stage("alice", { [E]: withWater(defaultDay(), 16) })).toBe(true);
+    expect(unstored()).toEqual([D]);
+    // Saved from memory.
+    w1.start("alice");
+    await settle(w1);
+    expect(unstored()).toEqual([]);
+    expect(server().nutrition.water).toBe("8");
+  });
+
+  it("reports an edit carried onto a merged save that storage can't take before the merged day is shown", async () => {
+    const states = [];
+    const w1 = await openSaver(undefined, { notify: state => states.push(state) });
+    let unstoredWhenShown = null;
+    w1.onMerged(() => { unstoredWhenShown = states.at(-1).unstored; });
+    w1.start("alice");
+    expect(w1.stage("alice", { [D]: withWater(defaultDay(), 8) })).toBe(true);
+    const release = holdNextSave();
+    await tick(700);
+    // The phone logs an apple; this window adds a glass while its first is sent.
+    db.rows.set(D, { payload: withFood(defaultDay(), "apple"), updated_at: "v" + ++db.seq });
+    expect(w1.stage("alice", { [D]: withWater(defaultDay(), 16) })).toBe(true);
+    // The send merges the apple in; storage has no room for the edit carried
+    // onto it (the journal with the apple is the larger one).
+    const full = failWrites((key, value) => key.startsWith("ovt-pending-saves") && value.includes("apple"));
+    release();
+    await tick(0);
+    await w1.whenIdle();
+    full.mockRestore();
+    expect(unstoredWhenShown).toEqual([D]);
+    await settle(w1);
+    expect(foods()).toEqual(["apple"]);
+    expect(server().nutrition.water).toBe("16");
+    expect(states.at(-1).unstored).toEqual([]);
+  });
+
   it("saves an edit whose write failed over the stored one it was made on, once", async () => {
     const w1 = await openSaver();
     w1.start("alice");
@@ -674,6 +720,98 @@ describe("an edit left among the earlier edits by a write that stopped halfway",
     await settle(w1, w2);
     expect(foods().sort()).toEqual(["apple", "banana", "orange", "pear"]);
     expect(server().nutrition.water).toBe("8");
+    expect(readPendingSaves("alice")).toEqual({});
+  });
+});
+
+describe("an edit the journal can't take, and the cache windows share", () => {
+  const settings = { onboarded: true };
+  // A window as App.jsx opens it: the cached days, then the journal's over
+  // them. A cached day the journal doesn't have is taken for the server's.
+  // The queue's unstored days are held out of the cache, as App.jsx does.
+  async function bootWindow({ online = () => true } = {}) {
+    vi.resetModules();
+    const [data, sync, cache, { createEntrySaveQueue: create }] = await Promise.all([
+      import("../data"), import("../entrySync"), import("../appDataCache"), import("../entrySaveQueue"),
+    ]);
+    data.setCachedUserId("alice");
+    const win = { sync, cache, shown: {} };
+    win.queue = create({ upload: data.saveEntry, notify: state => cache.holdCachedDays(state.owner, state.unstored), online, locks: () => locks });
+    win.queue.onMerged((day, sent, merged) => {
+      win.shown = { ...win.shown, [day]: win.shown[day] ? sync.mergeEntryDay(sent, win.shown[day], merged) : merged };
+    });
+    const cached = cache.readCache("alice");
+    const storedPending = win.queue.open("alice");
+    sync.forgetServerDays("alice", Object.keys(storedPending).filter(date => !sync.serverCopy("alice", date)));
+    win.shown = { ...cached?.entries, ...storedPending };
+    if (cached) sync.rememberServerDays("alice", sync.omitDays(cached.entries, storedPending));
+    // updateEntryAtDate: the edit is staged, then the cache written.
+    win.edit = (date, change) => {
+      if (!win.shown[date]) sync.rememberEmptyDay("alice", date);
+      const updated = change(win.shown[date] || defaultDay());
+      const stored = win.queue.stage("alice", { [date]: updated });
+      win.shown = { ...win.shown, [date]: updated };
+      cache.writeCache("alice", { entries: win.shown, program: {}, settings, myUsername: null });
+      return stored;
+    };
+    return win;
+  }
+  const journalFull = () => failWrites(key => key.startsWith("ovt-pending-saves"));
+
+  beforeEach(() => {
+    tails = new Map();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("counts a glass logged in each window once, when the first one's couldn't be stored", async () => {
+    // W2, offline, logs a glass on D, which it doesn't have; storage has no
+    // room for the journal, so the glass lives in W2 alone.
+    let w2Online = false;
+    const w2 = await bootWindow({ online: () => w2Online });
+    const full = journalFull();
+    expect(w2.edit(D, day => withWater(day, 8))).toBe(false);
+    full.mockRestore();
+    // W1 opens and logs a glass on the day it shows.
+    const w1 = await bootWindow();
+    w1.edit(D, day => withWater(day, 8));
+    w1.queue.start("alice");
+    await settle(w1.queue);
+    // W2 is back online and sends its glass.
+    w2Online = true;
+    w2.queue.start("alice");
+    await settle(w1.queue, w2.queue);
+    expect(server().nutrition.water).toBe("16");
+    expect(w2.shown[D].nutrition.water).toBe("16");
+    expect(readPendingSaves("alice")).toEqual({});
+  });
+
+  it("keeps a food taken off once it is saved, when it was logged in a window that couldn't store it", async () => {
+    // Both windows open on D with an apple; W2, offline, logs a kiwi that
+    // storage has no room for.
+    const apple = withFood(defaultDay(), "apple");
+    db.rows.set(D, { payload: apple, updated_at: "v1" });
+    localStorage.setItem("ovt-cache-alice", JSON.stringify({ version: "1", timestamp: 1, entries: { [D]: apple }, program: {}, settings, myUsername: null }));
+    let w2Online = false;
+    const w2 = await bootWindow({ online: () => w2Online });
+    const full = journalFull();
+    expect(w2.edit(D, day => withFood(day, "kiwi"))).toBe(false);
+    full.mockRestore();
+    // W1 opens: the kiwi is saved nowhere yet, so it isn't W1's to show.
+    // (Storage made room for the journal from the cache first, so W1 may
+    // not have D at all until it reads it.)
+    const w1 = await bootWindow();
+    expect(w1.shown[D]?.nutrition.meals.map(item => item.id) ?? []).not.toContain("kiwi");
+    w1.queue.start("alice");
+    // W2 saves the kiwi; W1 reads the day again and takes the kiwi off.
+    w2Online = true;
+    w2.queue.start("alice");
+    await settle(w1.queue, w2.queue);
+    expect(foods()).toEqual(["apple", "kiwi"]);
+    const rows = [{ entry_date: D, ...db.rows.get(D) }];
+    w1.shown = { ...w1.shown, ...w1.sync.adoptServerRows("alice", w1.shown, rows, { pending: w1.queue.pending() }) };
+    w1.edit(D, day => ({ ...day, nutrition: { ...day.nutrition, meals: day.nutrition.meals.filter(item => item.id !== "kiwi") } }));
+    await settle(w1.queue, w2.queue);
+    expect(foods()).toEqual(["apple"]);
     expect(readPendingSaves("alice")).toEqual({});
   });
 });

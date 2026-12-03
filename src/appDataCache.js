@@ -14,6 +14,8 @@
  * - Frequent edits coalesce (writeCacheSoon): the whole history is serialized
  *   once per pause, not on every set or keystroke. Unsent edits don't depend
  *   on it; the pending-saves journal holds those.
+ * - Every cached day is the server's copy or a journaled edit: an edit the
+ *   journal had no room for stays out (holdCachedDays).
  */
 
 // Current cache format version — bump this when the schema changes to invalidate old caches
@@ -126,13 +128,55 @@ export function flushCacheWrites(userId) {
   }
 }
 
+// userId → the dates whose shown edit is saved nowhere but in this window's
+// memory: the pending-saves journal had no room for it. Windows of one
+// browser share this cache, and a window opening takes every cached day the
+// journal doesn't have for the server's copy. Cached, such an edit would be
+// built on there and its changes sent twice (a glass of water counted twice,
+// a food taken off there back once this window sends its edit), so the
+// cache keeps what it held for those days until they are let go.
+const heldDays = new Map();
+
+/**
+ * The days whose shown edit only this window holds (the save queue's
+ * unstored days). Until they are let go (a call without them), cache writes
+ * keep what the cache held for each, or leave it out.
+ *
+ * @param {string} userId
+ * @param {string[]} dates
+ * @returns {void}
+ */
+export function holdCachedDays(userId, dates) {
+  if (!userId) return;
+  if (dates?.length) heldDays.set(userId, new Set(dates));
+  else heldDays.delete(userId);
+}
+
+function withHeldDays(userId, entries) {
+  const held = heldDays.get(userId);
+  if (!held?.size) return entries;
+  let stored = {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem(cacheKey(userId)) || "null");
+    if (parsed?.version === CACHE_VERSION && parsed.entries && typeof parsed.entries === "object") stored = parsed.entries;
+  } catch {
+    // Unreadable: the held days are left out.
+  }
+  const kept = { ...entries };
+  for (const date of held) {
+    if (Object.hasOwn(stored, date)) kept[date] = stored[date];
+    else delete kept[date];
+  }
+  return kept;
+}
+
 function storeCache(userId, data) {
   try {
     const key = cacheKey(userId);
     const cacheObject = {
       version: CACHE_VERSION,
       timestamp: Date.now(),
-      entries: data.entries || {},
+      entries: withHeldDays(userId, data.entries || {}),
       program: data.program || null,
       settings: data.settings || {},
       myUsername: data.myUsername || null,

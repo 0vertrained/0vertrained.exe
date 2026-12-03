@@ -33,7 +33,7 @@ import { supabase } from "./supabaseClient";
 import { PASTE_LIMIT_BYTES, createTrainingBackup, readTrainingBackup } from "./trainingBackup";
 import { hydrateEntryDays, entryStatsCsv } from "./entryBackup";
 import { backupSession, loadAllEntriesChecked, loadRecentEntries, loadRecentEntryRows, loadOlderEntries, loadEntryForLog, entriesWindowCutoff, saveEntry, restoreTrainingBackup, loadProgramChecked, saveProgram, loadSettingsChecked, saveSettings, patchSettings, DEFAULT_SETTINGS, setCachedUserId, clearCachedUserId } from "./data";
-import { readCache, writeCache, writeCacheSoon, getCacheStatus } from "./appDataCache";
+import { readCache, writeCache, writeCacheSoon, getCacheStatus, holdCachedDays } from "./appDataCache";
 import { offlineSessionOwner } from "./offlineSession";
 import { createEntrySaveQueue } from "./entrySaveQueue";
 import { adoptServerRows, coverServerDays, forgetOtherAccounts, forgetServerDays, mergeEntryDay, omitDays, rememberEmptyDay, rememberLaunchRead, rememberServerDays, serverClock, serverCopy } from "./entrySync";
@@ -279,9 +279,12 @@ function AppInner({ onThemeChange }) {
     cacheEntriesSoon(currentEntries.current);
   }, [setData, cacheEntriesSoon]);
   // A failed upload says so once, as it happens; the queue keeps retrying.
+  // A day whose edit storage had no room for is kept out of the cache other
+  // windows open from: they would take it for the server's day.
   const [entryQueue] = useState(() => {
     let failed = false;
     const queue = createEntrySaveQueue({ upload: saveEntry, notify: (state) => {
+      holdCachedDays(state.owner, state.unstored);
       setEntrySync(state);
       if (state.failed && !failed) showToast("Save pending — will retry", { action: "Retry now", onAction: queue.retry });
       failed = state.failed;
