@@ -8,6 +8,9 @@ import {
 
 const DEBOUNCE_MS = 700;
 const RETRY_MAX_MS = 60_000;
+// Refusals of a lock that may pass (a document not fully active, an aborted
+// request): the day backs off and asks again.
+const PASSING_REFUSALS = ["InvalidStateError", "AbortError"];
 
 // The entries of `map` for these days (a list, or the keys of a map).
 const pickDays = (map, days) => Object.fromEntries((Array.isArray(days) ? days : Object.keys(days || {}))
@@ -36,7 +39,8 @@ const pairId = () => `${Date.now().toString(36)}-${(++pairs).toString(36)}-${Mat
 // storage, saves them oldest first (another window's too: they come before
 // its own) and stores what is left before letting go. So two windows never
 // send a day at once, each knows what the other sent, and a day another
-// window saved isn't sent again. Without Web Locks a day just uploads.
+// window saved isn't sent again. Without Web Locks (or when the browser
+// refuses them) a day just uploads.
 export function createEntrySaveQueue({ upload, notify, online = () => navigator.onLine, locks = () => globalThis.navigator?.locks }) {
   let mergedHandler = null;
   let owner = null;
@@ -50,7 +54,11 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
   const timers = new Map();
   const pauses = new Set();
   const attempts = new Map();
+  const resends = new Map();
   const flights = new Map();
+  // The browser refused this page its locks: days upload without them, as
+  // where there are none.
+  let locksRefused = false;
 
   function status() {
     notify({ owner, pending: entries, uploading: [...flights.values()].some(f => f.owner === owner), storageRisk, failed });
@@ -78,6 +86,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       failed = false;
       storageRisk = false;
       attempts.clear();
+      resends.clear();
     }
     // The copies an earlier launch's edits were built on, unless this page
     // knows newer ones.
@@ -118,23 +127,50 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
 
   function settled(day) {
     attempts.delete(day);
+    resends.delete(day);
     failed = attempts.size > 0;
+  }
+
+  // The debounce may already have expired while its predecessor was in
+  // flight: send the day again at once. More than twice since its last edit
+  // or answer, it backs off instead, so nothing that leaves a day waiting
+  // can make it spin.
+  function resend(day) {
+    if (!enabled || pauses.size || !online()) return;
+    const count = (resends.get(day) || 0) + 1;
+    resends.set(day, count);
+    if (count > 2) backOff(day);
+    else schedule(day, 0);
   }
 
   function send(day) {
     const sendingOwner = owner;
     const key = owner + "/" + day;
     if (!enabled || pauses.size || !online() || !entries[day] || flights.has(key)) return;
-    const manager = locks();
-    const run = () => owner === sendingOwner && enabled && !pauses.size ? uploadDay(day) : undefined;
+    const manager = locksRefused ? null : locks();
+    let started = false;
+    const run = () => {
+      started = true;
+      return owner === sendingOwner && enabled && !pauses.size ? uploadDay(day) : undefined;
+    };
     const promise = Promise.resolve()
       .then(() => manager?.request ? manager.request(`ovt-entry-upload-${sendingOwner}/${day}`, run) : run())
-      .catch(() => {})
-      .then(() => {
+      .catch(error => {
+        // Refused before the upload ran: for this page for good (site data
+        // blocked for the origin, which blocks storage too, so no other
+        // window shares its journal), unless it may pass. A run that started
+        // is never sent again outside the lock.
+        if (started || !manager?.request || PASSING_REFUSALS.includes(error?.name)) throw error;
+        locksRefused = true;
+        return run();
+      })
+      .then(() => true, () => false)
+      .then(ran => {
         flights.delete(key);
         if (owner !== sendingOwner) return;
-        // The debounce may already have expired while its predecessor was in flight.
-        if (entries[day] && !timers.has(day)) schedule(day, 0);
+        if (!ran) {
+          if (entries[day]) backOff(day);
+        } else if (entries[day] && !timers.has(day)) resend(day);
         status();
       });
     flights.set(key, { owner, promise });
@@ -300,7 +336,10 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     for (const [day, id] of ids) mine.set(day, id);
     storageRisk = !written;
     if (bootEdits) Object.assign(bootEdits, days);
-    for (const day of Object.keys(days)) schedule(day, DEBOUNCE_MS);
+    for (const day of Object.keys(days)) {
+      resends.delete(day);
+      schedule(day, DEBOUNCE_MS);
+    }
     status();
     return written;
   }
