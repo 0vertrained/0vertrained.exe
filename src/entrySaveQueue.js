@@ -57,6 +57,11 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
   // day → this page's copy of the day while a save of another window's edit
   // of it is under way: the page's copy is that edit's until it is answered.
   const lent = new Map();
+  // The days (account/day) whose unstored edit is being sent. An edit this
+  // window stores meanwhile is built on it, on this page's copy: that send's
+  // notes (the send itself, a conflict's answer) are stored with it, or its
+  // save would not know the send was saved when the answer is lost.
+  const sendingUnstored = new Set();
   let bootEdits = null;
   let failed = false;
   const timers = new Map();
@@ -298,7 +303,9 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       restoreServerDays(owner, { [day]: base }, { replace: true });
       unstored.set(day, null);
     }
+    sendingUnstored.add(sendingOwner + "/" + day);
     const result = await attempt(day, view, sendingOwner, UNSTORED);
+    sendingUnstored.delete(sendingOwner + "/" + day);
     if (owner !== sendingOwner) return;
     if (result?.ok) savedOwn(day, view, result, null);
     else if (entries[day] === view) backOff(day);
@@ -403,6 +410,9 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     if (!written && requireDurable) return false;
     for (const [day, id] of ids) {
       if (written) {
+        // Built on this window's unstored edit as it is sent: the send's
+        // notes are stored with this edit from now on.
+        if (sendingUnstored.has(owner + "/" + day) && unstored.get(day) === null) noteSendingEdit(owner, day, id);
         mine.set(day, id);
         unstored.delete(day);
       } else if (!unstored.has(day)) {

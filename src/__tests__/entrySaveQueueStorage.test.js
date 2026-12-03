@@ -28,11 +28,11 @@ vi.mock("../supabaseClient", () => {
       from: table => query(table),
       auth: { getUser: async () => ({ data: { user: { id: "alice" } } }) },
       rpc: async (_name, args) => {
-        // A slow answer: the next save reaches the server when it is let go.
-        if (db.held) {
-          const held = db.held;
+        // A slow answer: the save held reaches the server when it is let go.
+        if (db.held?.test(args)) {
+          const { promise } = db.held;
           db.held = null;
-          await held;
+          await promise;
         }
         db.rpcCalls.push(args);
         const date = args.p_entry_date;
@@ -64,10 +64,10 @@ const day = "2026-10-26";
 const water = { nutrition: { water: "8" } };
 const more = { nutrition: { water: "16" } };
 const tick = ms => vi.advanceTimersByTimeAsync(ms);
-// Hold the next save until the returned function lets it go.
-const holdNextSave = () => {
+// Hold the next save (that passes `test`) until the returned function lets it go.
+const holdNextSave = (test = () => true) => {
   let release;
-  db.held = new Promise(resolve => { release = resolve; });
+  db.held = { test, promise: new Promise(resolve => { release = resolve; }) };
   return release;
 };
 
@@ -513,6 +513,36 @@ describe("a window whose own write of a day fails", () => {
       await settle(w1);
       allKept();
     });
+  });
+
+  it("keeps the sends of its unstored edit with the edit it stores while that is sent", async () => {
+    const w1 = await openSaver();
+    w1.suspend();
+    // A glass of water is stored; storage has no room for the second.
+    expect(w1.stage("alice", { [D]: withWater(defaultDay(), 8) })).toBe(true);
+    const full = failWrites(key => key.startsWith("ovt-pending-"));
+    expect(w1.stage("alice", { [D]: withWater(defaultDay(), 16) })).toBe(false);
+    full.mockRestore();
+    // The first is saved; the second's send is slow.
+    const release = holdNextSave(args => args.p_payload.nutrition.water === "16");
+    w1.start("alice");
+    await tick(800);
+    expect(server().nutrition.water).toBe("8");
+    // Meanwhile the phone logs an apple, and W1 a third glass, stored.
+    db.rows.set(D, { payload: withFood(server(), "apple"), updated_at: "v" + ++db.seq });
+    expect(w1.stage("alice", { [D]: withWater(defaultDay(), 24) })).toBe(true);
+    // The second glass is sent again over the apple and saved, but that
+    // answer is lost.
+    db.loseAnswer = args => args.p_payload.nutrition.meals.length > 0 && args.p_payload.nutrition.water === "16";
+    release();
+    await tick(0);
+    await w1.whenIdle();
+    db.loseAnswer = () => false;
+    expect(server().nutrition.water).toBe("16");
+    await settle(w1);
+    expect(foods()).toEqual(["apple"]);
+    expect(server().nutrition.water).toBe("24");
+    expect(readPendingSaves("alice")).toEqual({});
   });
 
   it("saves an edit whose write failed over the stored one it was made on, once", async () => {
