@@ -2,7 +2,7 @@ import {
   forgetServerDays, mergeEntryDay, rememberServerDays, restoreServerDays, sameValue, serverDayRecords, settleServerDay,
 } from "./entrySync";
 import {
-  newEditId as pairId, noteSendingEdit, pendingCopy as copyOf, pendingEdits as pairsOf, readPendingBases, readPendingEdits,
+  NO_ID, newEditId as pairId, noteSendingEdit, pendingCopy as copyOf, pendingEdits as pairsOf, readPendingBases, readPendingEdits,
   readPendingSaves, setPendingEdits as setPairs, writePendingEdits,
 } from "./pendingSavesStore";
 
@@ -117,6 +117,23 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     if (change(list) === false) return true;
     setPairs(stored, day, list);
     return writePendingEdits(owner, stored);
+  }
+
+  // The stored edit `pair` as it is sent: under an id of its own, stored
+  // before it goes out. One read without one ("journaled") is given one
+  // here, or another window storing an edit after it would give it one
+  // while it is sent, and this window, knowing it as "journaled", wouldn't
+  // find it once saved: it would stay, to be sent again. (When even its id
+  // can't be stored, it is sent as it is.)
+  function named(day, pair) {
+    if (pair.id !== NO_ID) return pair;
+    const id = pairId();
+    updatePairs(day, list => {
+      const edit = list.find(each => each.id === NO_ID && sameValue(each.payload, pair.payload));
+      if (!edit) return false;
+      edit.id = id;
+    });
+    return pairsOf(readPendingEdits(owner), day).some(each => each.id === id) ? { ...pair, id } : pair;
   }
 
   function schedule(day, delay) {
@@ -236,9 +253,11 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     for (;;) {
       // A newer edit this window stored meanwhile is built on this one: it
       // isn't sent before it.
-      const pair = notStored ? waiting.find(edit => edit.id !== mine.get(day)) : waiting[0];
-      if (!pair) break;
-      const own = !notStored && isMine(day, pair, view, waiting);
+      const next = notStored ? waiting.find(edit => edit.id !== mine.get(day)) : waiting[0];
+      if (!next) break;
+      const own = !notStored && isMine(day, next, view, waiting);
+      const pair = named(day, next);
+      if (own) mine.set(day, pair.id);
       if (!own) lent.set(day, shownCopy);
       if (pair.copy) restoreServerDays(owner, { [day]: pair.copy }, { replace: true });
       else forgetServerDays(owner, [day]);

@@ -149,8 +149,9 @@ const isRecord = value => value !== null && typeof value === "object" && !Array.
 
 // The id of a journaled edit whose own id isn't stored (it was journaled
 // before edits had ids, or even its id couldn't be stored). Never the id of
-// an earlier edit: one moving there gets an id of its own.
-const NO_ID = "journaled";
+// an earlier edit: one moving there gets an id of its own. (So the queue
+// gives an edit an id of its own before it sends it: see entrySaveQueue.)
+export const NO_ID = "journaled";
 let editIds = 0;
 /** A new id for a waiting edit. */
 export const newEditId = () => `${Date.now().toString(36)}-${(++editIds).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -242,7 +243,9 @@ export function setPendingEdits({ journal, bases, queued }, date, edits) {
  * and the copies are written, then the earlier edits lose what they lose.
  * Whichever write fails, every edit stays stored; one left among the earlier
  * edits after it was saved is sent again, and its receipt says it was saved.
- * A journal that couldn't be written keeps its copies.
+ * An earlier edit stored without an id of its own that was given one is
+ * stored under it at once (two ids would be two edits). A journal that
+ * couldn't be written keeps its copies.
  * @returns {boolean} whether the edits were stored (the copies may not be)
  */
 export function writePendingEdits(userId, { journal, bases, queued }) {
@@ -254,7 +257,14 @@ export function writePendingEdits(userId, { journal, bases, queued }) {
   if (changed) {
     const both = { ...before };
     for (const [day, edits] of Object.entries(after)) {
-      const kept = (Array.isArray(both[day]) ? both[day] : []).map(edit => edits.find(each => each.id === edit?.id) || edit);
+      const stored = Array.isArray(both[day]) ? both[day] : [];
+      // The edits given an id of their own here, each for one stored without.
+      const named = edits.filter(edit => !stored.some(each => each?.id === edit.id));
+      const take = edit => {
+        const index = named.findIndex(each => sameValue(each.payload, edit.payload));
+        return index < 0 ? null : named.splice(index, 1)[0];
+      };
+      const kept = stored.map(edit => edits.find(each => each.id === edit?.id) || (edit?.id === NO_ID && take(edit)) || edit);
       both[day] = [...kept, ...edits.filter(edit => !kept.some(each => each.id === edit.id))];
     }
     if (!writeQueuedEdits(userId, both)) return false;
