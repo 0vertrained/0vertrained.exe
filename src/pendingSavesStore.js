@@ -210,8 +210,12 @@ export function pendingEdits({ journal, bases, queued }, date) {
   // Stored both ways (a write that stopped halfway): the earlier one is it.
   // That one has the same content, and the same id unless the journaled
   // one's was lost; two edits of the same content are two edits otherwise.
-  const twice = earlier.some(edit => sameValue(edit.payload, newest.payload) && (edit.id === newest.id || newest.id === NO_ID));
-  return twice ? earlier : [...earlier, newest];
+  // One with the journaled one's own id but other content was left among
+  // the earlier edits by a write that stopped before dropping it, after the
+  // journal took the edit as changed since: the journaled one is it.
+  const current = newest.id === NO_ID ? earlier : earlier.filter(edit => edit.id !== newest.id || sameValue(edit.payload, newest.payload));
+  const twice = current.some(edit => sameValue(edit.payload, newest.payload) && (edit.id === newest.id || newest.id === NO_ID));
+  return twice ? current : [...current, newest];
 }
 
 /**

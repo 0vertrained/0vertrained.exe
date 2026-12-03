@@ -628,3 +628,52 @@ describe("edits stored without an id of their own", () => {
     expect(s.pendingEdits(s.readPendingEdits("alice"), D).map(edit => edit.payload)).toEqual([banana, glass]);
   });
 });
+
+describe("an edit left among the earlier edits by a write that stopped halfway", () => {
+  const glass = withWater(defaultDay(), 8);
+  // W2 logs a banana, then W1 a glass of water on the day it shows. W2 adds
+  // an orange to its banana; storage has no room for the journal, so W1's
+  // glass is stored both ways (among the earlier edits and journaled). W1
+  // then adds an apple to its glass, and storage has no room to drop the
+  // glass from the earlier edits.
+  async function glassStoredTwice() {
+    const w1 = await openSaver();
+    const w2 = await openSaver();
+    expect(w2.stage("alice", { [D]: withBanana(defaultDay()) })).toBe(true);
+    expect(w1.stage("alice", { [D]: glass })).toBe(true);
+    const journalFull = failWrites(key => key.startsWith("ovt-pending-saves"));
+    expect(w2.stage("alice", { [D]: withFood(withBanana(defaultDay()), "orange") })).toBe(false);
+    journalFull.mockRestore();
+    let queuedWrites = 0;
+    const lastStepFails = failWrites(key => key.startsWith("ovt-pending-queued") && ++queuedWrites === 2);
+    expect(w1.stage("alice", { [D]: withFood(glass, "apple") })).toBe(true);
+    expect(queuedWrites).toBe(2);
+    lastStepFails.mockRestore();
+    return { w1, w2 };
+  }
+
+  beforeEach(() => {
+    tails = new Map();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.rows.set(D, { payload: defaultDay(), updated_at: "v1" });
+  });
+
+  it("is read as the window's edit as it was stored last", async () => {
+    await glassStoredTwice();
+    const s = await store();
+    const edits = s.pendingEdits(s.readPendingEdits("alice"), D);
+    expect(edits.map(edit => edit.payload)).toEqual([withBanana(defaultDay()), withFood(glass, "apple")]);
+  });
+
+  it("is saved once, with what the window added to it since", async () => {
+    const { w1, w2 } = await glassStoredTwice();
+    // W1 adds a pear before anything goes out.
+    expect(w1.stage("alice", { [D]: withFood(withFood(glass, "apple"), "pear") })).toBe(true);
+    w1.start("alice");
+    w2.start("alice");
+    await settle(w1, w2);
+    expect(foods().sort()).toEqual(["apple", "banana", "orange", "pear"]);
+    expect(server().nutrition.water).toBe("8");
+    expect(readPendingSaves("alice")).toEqual({});
+  });
+});
