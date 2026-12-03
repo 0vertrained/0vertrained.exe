@@ -13,6 +13,12 @@ async function localAccount(page, settings = {}) {
   const session = { user, access_token: token, refresh_token: "local-test-token",
     token_type: "bearer", expires_at: expires, expires_in: 3600 };
   const entries = new Map();
+  // Each day's version and save receipts, as migration_v42 keeps them.
+  const versions = new Map();
+  const receipts = new Map();
+  let lastVersion = 0;
+  const nextVersion = () => new Date(lastVersion = Math.max(Date.now(), lastVersion + 1)).toISOString();
+  const row = date => ({ entry_date: date, payload: entries.get(date), updated_at: versions.get(date) });
   const funnelEvents = [];
   const connection = { acceptsEntryWrites: true };
   const profile = { id: user.id, username, settings };
@@ -45,11 +51,45 @@ async function localAccount(page, settings = {}) {
           const entry = request.postDataJSON();
           expect(entry.user_id).toBe(user.id);
           entries.set(entry.entry_date, entry.payload);
+          versions.set(entry.entry_date, nextVersion());
           return route.fulfill({ status: 201, body: "" });
         }
-        const older = url.searchParams.get("entry_date")?.startsWith("lt.");
-        const rows = [...entries].map(([entry_date, payload]) => ({ entry_date, payload }));
-        return route.fulfill({ json: older ? [] : rows });
+        const dateFilter = url.searchParams.get("entry_date");
+        if (dateFilter?.startsWith("lt.")) return route.fulfill({ json: [] });
+        // A save reads its own day first (eq.); other reads list every day.
+        const dates = dateFilter?.startsWith("eq.") ? [dateFilter.slice(3)].filter(date => entries.has(date)) : [...entries.keys()];
+        return route.fulfill({ json: dates.map(row) });
+      }
+      case "entry_save_receipts": {
+        if (url.searchParams.get("limit") === "0") return route.fulfill({ json: [] });
+        const day = url.searchParams.get("entry_date")?.replace(/^eq\./, "");
+        const wanted = url.searchParams.get("save_id")?.match(/^in\.\((.*)\)$/)?.[1].split(",").map(id => id.replace(/^"|"$/g, ""));
+        const ids = [...(receipts.get(day) ?? [])].filter(id => !wanted || wanted.includes(id));
+        return route.fulfill({ json: ids.map(save_id => ({ save_id })) });
+      }
+      case "rpc/ovt_save_entry": {
+        // Writes only over the version the device built on (or a new day when
+        // none is given), once per save id, like migration_v42's function.
+        if (!connection.acceptsEntryWrites) return route.fulfill({ status: 503, json: { message: "Unavailable" } });
+        const save = request.postDataJSON();
+        expect(save.p_owner).toBe(user.id);
+        const date = save.p_entry_date;
+        const saved = receipts.get(date) ?? new Set();
+        const current = versions.get(date) ?? null;
+        const unsaved = save.p_save == null || !saved.has(save.p_save);
+        const onVersion = save.p_expected_updated_at == null
+          ? !entries.has(date)
+          : current !== null && Date.parse(current) === Date.parse(save.p_expected_updated_at);
+        if (unsaved && onVersion) {
+          const updated_at = nextVersion();
+          entries.set(date, save.p_payload);
+          versions.set(date, updated_at);
+          if (save.p_save != null) receipts.set(date, saved.add(save.p_save));
+          return route.fulfill({ json: { saved: true, updated_at } });
+        }
+        const asked = [...(save.p_pending ?? []).slice(0, 64), ...(save.p_save == null ? [] : [save.p_save])];
+        return route.fulfill({ json: { saved: false, conflict: true, payload: entries.get(date) ?? null,
+          updated_at: current, saved_ids: asked.filter(id => saved.has(id)) } });
       }
       default: return route.fulfill({ json: [] });
     }

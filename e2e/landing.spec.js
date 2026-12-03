@@ -87,7 +87,7 @@ test("a failed availability check can recover to a paused beta without offering 
   await expect(page.getByRole("link", { name: "Create an account" })).toHaveCount(0);
   state.available = true;
   await retry.click();
-  await expect(page.getByText(/signup is paused/i).first()).toBeVisible();
+  await expect(page.getByText(/new accounts are paused/i).first()).toBeVisible();
   await expect(page.getByRole("link", { name: "Create an account" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Try the demo" }).first()).toBeVisible();
 });
