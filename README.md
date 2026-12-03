@@ -87,7 +87,9 @@ the functions that use them:
    same transaction (kept 90 days), so a save whose answer was lost is never written or merged in twice. Until
    it is installed, the app replaces the whole day as before.
 4. `migration_v43_native_oauth_confirm.sql`: the server side of confirming a provider connection started in
-   the iPhone app.
+   the iPhone app, and `connected_accounts.refresh_started_at`, the lease that lets one Oura or WHOOP token
+   refresh at a time spend a link's refresh token. Until it is installed, refreshes run without the lease and a
+   connection never releases a link another account holds.
 
 ### Beta workout activation report
 

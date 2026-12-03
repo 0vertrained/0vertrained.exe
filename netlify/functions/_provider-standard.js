@@ -182,15 +182,18 @@ export async function mirrorConnectedAccount(supabaseUrl, serviceKey, params) {
 //
 // Oura and WHOOP refresh tokens are single-use: of two refreshes of one link
 // at once, the one the provider answers second is refused, with the same
-// invalid_grant a dead link gets. So a refusal alone doesn't prove the link
-// dead. The release waits RELEASE_RECHECK_MS, longer than any other refresh of
-// the link can take to get its answer and save it (every refresh gives up on
-// the provider after TOKEN_REFRESH_TIMEOUT_MS), and then deletes the link only
-// if it still holds the refresh token that was refused, with the same
-// updated_at. A refresh's save only ever updates the link it read, over the
-// refresh token it spent (saveRefreshedTokens), so one that lands after the
-// release can't put the link back. After a release the holders are looked up
-// again, in case another link names the account too.
+// invalid_grant a dead link gets. So a refusal proves the link dead only when
+// no other refresh can have spent its token. Every refresh holds the link's
+// refresh lease while it spends the token and saves the answer
+// (claimTokenRefresh), so a holder refresh refused under its own lease means
+// no other refresh of that token can still save: the link is dead, and it is
+// deleted at once, only while it still holds the refresh token that was
+// refused, with the same updated_at. A holder refresh that finds the lease
+// taken spends nothing, and the connection is refused with connection_failed.
+// A refresh's save only ever updates the link it read, over the refresh token
+// it spent (saveRefreshedTokens), so nothing puts a released link back. After
+// a release the holders are looked up again, in case another link names the
+// account too.
 // Resolves null to go ahead, or the error code to refuse with.
 export async function refuseProviderAccountLink(supabaseUrl, serviceKey, { provider, providerUserId, userId, native = false, refreshHolder = null } = {}) {
   if (!providerUserId) return native ? "connection_failed" : null;
@@ -210,9 +213,10 @@ export async function refuseProviderAccountLink(supabaseUrl, serviceKey, { provi
     }
     if (refreshed?.accessToken) return "state_token_mismatch";
     // Only the provider saying the holder's grant is gone counts. A refusal
-    // of this app's client, or one it doesn't explain, says nothing about it.
-    if (!refreshed?.grantRejected || !refreshed.spent?.refreshTokenCiphertext) return "connection_failed";
-    await new Promise(resolve => setTimeout(resolve, RELEASE_RECHECK_MS));
+    // of this app's client, or one it doesn't explain, says nothing about it,
+    // and one without the lease (before migration_v43 adds its column) may
+    // have lost to another refresh.
+    if (!refreshed?.grantRejected || !refreshed.spent?.refreshTokenCiphertext || !refreshed.spent.leased) return "connection_failed";
     const released = await releaseDeadLink(supabaseUrl, serviceKey, { provider, providerUserId, holderId: found.holder.user_id, spent: refreshed.spent });
     if (!released) return "connection_failed";
   }
@@ -227,9 +231,9 @@ const MAX_RELEASES = 2;
 // them, and notes it in their sync events. The holder's synced data stays.
 // The delete matches the link as the refused refresh read it: the stored
 // refresh-token ciphertext it spent (compared as stored: each encryption
-// carries a random IV) and its updated_at. When another refresh or a
-// reconnect saved tokens meanwhile, the link is live after all and nothing is
-// deleted. Resolves true when the row was deleted.
+// carries a random IV) and its updated_at. When a reconnect saved tokens
+// meanwhile, the link is live after all and nothing is deleted. Resolves true
+// when the row was deleted.
 async function releaseDeadLink(supabaseUrl, serviceKey, { provider, providerUserId, holderId, spent }) {
   const filters = new URLSearchParams({
     user_id: "eq." + holderId,
@@ -593,17 +597,91 @@ export async function persistProviderTokens(supabaseUrl, serviceKey, {
 
 // Token refreshes (Oura and WHOOP)
 // A refresh token is single-use at Oura and WHOOP: the provider retires it as
-// it answers, whether or not that answer is ever stored. So every refresh:
-// • reads the link, spends the refresh token it holds, and saves the answer
-//   over that link only while it still holds that refresh token
-//   (saveRefreshedTokens). A PATCH, never an insert: a link released,
-//   disconnected or reconnected meanwhile stays as it is.
-// • gives up on the provider after TOKEN_REFRESH_TIMEOUT_MS, body included
-//   (requestTokenRefresh), so it is saved or over well within the
-//   RELEASE_RECHECK_MS a release waits (refuseProviderAccountLink).
-export const TOKEN_REFRESH_TIMEOUT_MS = 5_000;
-// Longer than a refresh can take to get its answer and save it.
-export const RELEASE_RECHECK_MS = TOKEN_REFRESH_TIMEOUT_MS + 2_000;
+// it answers, whether or not that answer is ever stored, so an answer a
+// refresh gives up on, or never saves, leaves the link with a dead token. And
+// of two refreshes sent with one token, the provider refuses the second.
+// So every refresh:
+// • reads the link and takes its refresh lease before spending its refresh
+//   token (claimTokenRefresh): one refresh at a time spends a link's token,
+//   and one that finds the lease taken spends nothing and resolves retryable.
+// • waits for the provider's answer as long as its function runs, and saves
+//   it over the link only while the link still holds the refresh token it
+//   spent (saveRefreshedTokens), which frees the lease. A PATCH, never an
+//   insert: a link released, disconnected or reconnected meanwhile stays as
+//   it is.
+// • frees the lease when it ends without saving (freeTokenRefresh).
+// A lease nobody frees (its function ended mid-refresh) lapses after
+// REFRESH_LEASE_MS. That is longer than any function here runs: Netlify ends
+// a synchronous function after 60 seconds and a scheduled one after 30. A
+// refresh gives up on the provider after TOKEN_REFRESH_TIMEOUT_MS, past both,
+// so on Netlify it never drops an answer its function could still save, and
+// anywhere else it ends well before its lease lapses.
+export const REFRESH_LEASE_MS = 120_000;
+export const TOKEN_REFRESH_TIMEOUT_MS = 90_000;
+
+/**
+ * Takes the refresh lease of userId's link while the link holds `spent` (its
+ * refresh_token_ciphertext as read) and no other refresh holds the lease
+ * (none, or one older than REFRESH_LEASE_MS): a PATCH that writes
+ * refresh_started_at only on that condition, so of two refreshes at once one
+ * gets it. Resolves { ok: true, lease } with the refresh_started_at it wrote;
+ * { ok: true, lease: null } when the database has no refresh_started_at
+ * column yet (before migration_v43), so the refresh runs unleased and a
+ * release refuses; { ok: false, busy: true } when another refresh holds the
+ * lease or the link no longer holds `spent`; or { ok: false } when the
+ * database didn't answer.
+ */
+export async function claimTokenRefresh(supabaseUrl, serviceKey, { userId, provider, spent }) {
+  const now = Date.now();
+  const lease = new Date(now).toISOString();
+  const filters = new URLSearchParams({
+    user_id: "eq." + userId,
+    provider: "eq." + provider,
+    refresh_token_ciphertext: "eq." + spent,
+    or: `(refresh_started_at.is.null,refresh_started_at.lt."${new Date(now - REFRESH_LEASE_MS).toISOString()}")`,
+    select: "user_id",
+  });
+  try {
+    const r = await fetch(`${supabaseUrl}/rest/v1/connected_accounts?${filters}`, {
+      method: "PATCH",
+      headers: serviceHeaders(serviceKey, { "content-type": "application/json", "Prefer": "return=representation" }),
+      body: JSON.stringify({ refresh_started_at: lease }),
+    });
+    if (!r.ok) return (await lacksLeaseColumn(r)) ? { ok: true, lease: null } : { ok: false };
+    const rows = await r.json().catch(() => null);
+    if (!Array.isArray(rows)) return { ok: false };
+    return rows.length ? { ok: true, lease } : { ok: false, busy: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+// PostgREST's answer when connected_accounts has no refresh_started_at:
+// PGRST204 for a column the request writes, 42703 for one it filters on.
+async function lacksLeaseColumn(response) {
+  if (response.status !== 400) return false;
+  const body = await response.json().catch(() => null);
+  return ["PGRST204", "42703"].includes(body?.code) && String(body?.message || "").includes("refresh_started_at");
+}
+
+/**
+ * Frees the refresh lease claimTokenRefresh took (`lease`, the
+ * refresh_started_at it wrote) when the refresh ends without saving. It
+ * matches the lease alone, so it frees it on a link reconnected meanwhile
+ * too, and never a lease another refresh took since. Best effort: a lease
+ * left behind lapses after REFRESH_LEASE_MS. Never throws.
+ */
+export async function freeTokenRefresh(supabaseUrl, serviceKey, { userId, provider, lease }) {
+  if (!lease) return;
+  const filters = new URLSearchParams({ user_id: "eq." + userId, provider: "eq." + provider, refresh_started_at: "eq." + lease });
+  try {
+    await fetch(`${supabaseUrl}/rest/v1/connected_accounts?${filters}`, {
+      method: "PATCH",
+      headers: serviceHeaders(serviceKey, { "content-type": "application/json", "Prefer": "return=minimal" }),
+      body: JSON.stringify({ refresh_started_at: null }),
+    });
+  } catch { /* The lease lapses after REFRESH_LEASE_MS. */ }
+}
 
 /**
  * Posts a refresh grant (`params`) to a provider's token endpoint and reads
@@ -652,28 +730,31 @@ export function refreshRefusal({ status, data } = {}) {
  * still holds the refresh token the refresh spent: `spent` is the link's
  * refresh_token_ciphertext as read. Each encryption carries a random IV, so
  * the stored string is compared, never a re-encryption. A PATCH, never an
- * insert, and it leaves the provider account the link names alone. A link
- * released, disconnected or reconnected meanwhile resolves
+ * insert, and it leaves the provider account the link names alone. With
+ * `lease` (claimTokenRefresh) the same write frees the link's refresh lease:
+ * a lease belongs to the refresh token it was taken for. A link released,
+ * disconnected or reconnected meanwhile resolves
  * { ok: false, reason: "superseded" }. Resolves { ok: true } or { ok: false, reason }.
  */
 export async function saveRefreshedTokens(supabaseUrl, serviceKey, {
-  userId, provider, spent, accessToken, refreshToken, expiresAt = null, scopes = [], env = process.env,
+  userId, provider, spent, lease = null, accessToken, refreshToken, expiresAt = null, scopes = [], env = process.env,
 } = {}) {
   if (!tokenEncryptionConfigured(env)) return { ok: false, reason: "encryption_not_configured" };
   if (!supabaseUrl || !serviceKey || !userId || !provider) return { ok: false, reason: "missing_parameters" };
   if (!spent) return { ok: false, reason: "superseded" };
   const record = buildConnectedAccountRecord({ userId, provider, accessToken, refreshToken, expiresAt, scopes, env });
   if (!record) return { ok: false, reason: "encryption_not_configured_or_invalid_record" };
-  const saved = await updateTokensOver(supabaseUrl, serviceKey, { userId, provider, spent, record });
+  const saved = await updateTokensOver(supabaseUrl, serviceKey, { userId, provider, spent, record, freeLease: Boolean(lease) });
   if (!saved.ok) return saved;
   await deleteLegacyTokenRow(supabaseUrl, serviceKey, userId, provider);
   return { ok: true };
 }
 
 // PATCHes a record's tokens onto userId's link while its refresh token is
-// still `spent` (null: a link holding none). Resolves { ok: true, ciphertext,
-// updatedAt } with what it wrote, or { ok: false, reason }.
-async function updateTokensOver(supabaseUrl, serviceKey, { userId, provider, spent, record }) {
+// still `spent` (null: a link holding none), and with `freeLease` clears its
+// refresh lease. Resolves { ok: true, ciphertext, updatedAt } with what it
+// wrote, or { ok: false, reason }.
+async function updateTokensOver(supabaseUrl, serviceKey, { userId, provider, spent, record, freeLease = false }) {
   const filters = new URLSearchParams({
     user_id: "eq." + userId,
     provider: "eq." + provider,
@@ -690,6 +771,7 @@ async function updateTokensOver(supabaseUrl, serviceKey, { userId, provider, spe
         scopes_granted: record.scopes_granted,
         expires_at: record.expires_at,
         updated_at: record.updated_at,
+        ...(freeLease ? { refresh_started_at: null } : {}),
       }),
     });
     if (!r.ok) return { ok: false, reason: `update_failed_${r.status}` };
@@ -920,6 +1002,8 @@ export default {
   readLegacyTokenRow,
   deleteLegacyTokenRow,
   persistProviderTokens,
+  claimTokenRefresh,
+  freeTokenRefresh,
   requestTokenRefresh,
   refreshRefusal,
   saveRefreshedTokens,

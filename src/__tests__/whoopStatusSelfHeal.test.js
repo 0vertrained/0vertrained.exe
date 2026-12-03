@@ -68,7 +68,8 @@ function installFetch({ accountRow, refreshOk = true, lastSynced = null }) {
     }
     if (String(url).includes("/rest/v1/connected_accounts")) {
       if (method === "GET") return res(accountRow ? [accountRow] : []);
-      // A refresh saves with a PATCH that matches the refresh token it spent.
+      // A refresh takes the lease and saves with PATCHes that match the
+      // refresh token it spent.
       if (method === "PATCH") {
         const spent = new URL(String(url)).searchParams.get("refresh_token_ciphertext");
         return res(accountRow && spent === "eq." + accountRow.refresh_token_ciphertext ? [{ user_id: USER_ID }] : []);
@@ -99,9 +100,10 @@ function statusRequest() {
   });
 }
 
-// A refresh updates the stored link and never inserts one.
+// A refresh takes the link's refresh lease (a PATCH of refresh_started_at),
+// then updates the stored link's tokens, and never inserts one.
 const persistCalls = (calls) =>
-  calls.filter((c) => c.url.includes("/rest/v1/connected_accounts") && c.method === "PATCH");
+  calls.filter((c) => c.url.includes("/rest/v1/connected_accounts") && c.method === "PATCH" && String(c.body).includes("access_token_ciphertext"));
 const insertCalls = (calls) =>
   calls.filter((c) => c.url.includes("/rest/v1/connected_accounts") && c.method === "POST");
 const legacyWriteCalls = (calls) =>

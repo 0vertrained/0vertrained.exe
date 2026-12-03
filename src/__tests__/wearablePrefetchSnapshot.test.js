@@ -167,7 +167,8 @@ function installFetchMock(opts = {}) {
         return new Response(null, { status: 201 });
       }
       if (method === "PATCH") {
-        // A token refresh saves over the refresh token it spent (refresh_token_ciphertext=eq.<as read>).
+        // A token refresh takes the link's refresh lease, then saves over the
+        // refresh token it spent (refresh_token_ciphertext=eq.<as read>).
         const query = new URL(href).searchParams;
         const provider = query.get("provider")?.replace(/^eq\./, "");
         const key = `${userIdFrom(href)}:${provider}`;
@@ -175,9 +176,10 @@ function installFetchMock(opts = {}) {
         if (!rec || query.get("refresh_token_ciphertext") !== `eq.${rec.refresh_token_ciphertext}`) {
           return new Response(JSON.stringify([]), { status: 200 });
         }
-        const updated = { ...rec, ...JSON.parse(init.body) };
+        const patch = JSON.parse(init.body);
+        const updated = { ...rec, ...patch };
         accountStore.set(key, updated);
-        notePatch(updated);
+        if (patch.access_token_ciphertext) notePatch(updated);
         return new Response(JSON.stringify([{ user_id: updated.user_id }]), { status: 200 });
       }
     }

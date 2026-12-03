@@ -11,7 +11,7 @@ import iosProvider from "../functions/ios-provider.js";
 import prefetch from "../functions/wearable-prefetch.js";
 import ouraSync from "../functions/oura-sync.js";
 import { finishNativeProvider } from "../functions/_ios-provider.js";
-import { RELEASE_RECHECK_MS, TOKEN_REFRESH_TIMEOUT_MS, decryptSecret, encryptSecret } from "../functions/_provider-standard.js";
+import { REFRESH_LEASE_MS, decryptSecret, encryptSecret } from "../functions/_provider-standard.js";
 import { WHOOP_NO_CYCLES, oauthBackend } from "./oauth-backend.js";
 
 const origin = "https://0vertrained.netlify.app";
@@ -563,17 +563,16 @@ const status = (provider, token) => handlers[provider](new Request(`${origin}/ap
   headers: { authorization: `Bearer ${token}` },
 }));
 
-// A release waits RELEASE_RECHECK_MS for any other refresh of the holder's
-// link (refuseProviderAccountLink). These tests run timers and Date on a fake
-// clock; settle() moves it on until the work is done. The provider's and the
-// database's answers are promises and arrive as the test lets them.
+// These tests run timers and Date on a fake clock; settle() moves it on until
+// the work is done. The provider's and the database's answers are promises
+// and arrive as the test lets them.
 const fakeClock = () => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] }); };
-async function settle(work) {
+async function settle(work, { step = 50 } = {}) {
   let done = false;
   const outcome = Promise.resolve(work).then(value => ({ value }), error => ({ error })).finally(() => { done = true; });
-  for (let step = 0; !done; step += 1) {
-    if (step > 1000) throw new Error("the work never settled");
-    await vi.advanceTimersByTimeAsync(50);
+  for (let steps = 0; !done; steps += 1) {
+    if (steps > 4000) throw new Error("the work never settled");
+    await vi.advanceTimersByTimeAsync(step);
     await new Promise(resolve => setImmediate(resolve));
   }
   const { value, error } = await outcome;
@@ -622,7 +621,7 @@ describe.each(["whoop", "oura"])("a %s account linked to an account whose tokens
     expect(backend.revocations).toEqual([]);
   });
 
-  it("waits for any other refresh of the holder's link to save before releasing it", async () => {
+  it("releases the link as soon as the holder's own refresh is refused, without waiting", async () => {
     useBackend({ sessions, accounts, refreshStatus: { first: 400 } });
     expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
     let refusedAt = null;
@@ -632,8 +631,7 @@ describe.each(["whoop", "oura"])("a %s account linked to an account whose tokens
       if (url.includes("/connected_accounts") && init.method === "DELETE") deletedAt = Date.now();
     });
     expect(await (await settle(connectInApp(provider, "other-token", "second"))).json()).toEqual({ connected: true });
-    expect(deletedAt - refusedAt).toBeGreaterThanOrEqual(RELEASE_RECHECK_MS);
-    expect(RELEASE_RECHECK_MS).toBeGreaterThan(TOKEN_REFRESH_TIMEOUT_MS);
+    expect(deletedAt - refusedAt).toBeLessThan(1000);
   });
 
   it("is refused, and the holder keeps the tokens the refresh rotated, while the provider accepts them", async () => {
@@ -646,6 +644,7 @@ describe.each(["whoop", "oura"])("a %s account linked to an account whose tokens
     expect(backend.linked).toHaveLength(1);
     expect(backend.account("athlete-1", provider).refresh_token_ciphertext).not.toBe(before.refresh_token_ciphertext);
     expect(linkOf(backend.account("athlete-1", provider))).toEqual(linkOf(before));
+    expect(backend.account("athlete-1", provider).refresh_started_at).toBeNull();
     expect(backend.account("other-1", provider)).toBeNull();
   });
 
@@ -656,6 +655,7 @@ describe.each(["whoop", "oura"])("a %s account linked to an account whose tokens
     const app = await settle(connectInApp(provider, "other-token", "second"));
     expect(app.status).toBe(502);
     expect(await app.json()).toEqual({ error: "connection_failed" });
+    // The refresh freed the lease it took.
     expect(backend.account("athlete-1", provider)).toEqual(before);
     expect(backend.account("other-1", provider)).toBeNull();
   });
@@ -678,11 +678,11 @@ describe.each(["whoop", "oura"])("a %s account linked to an account whose tokens
     expect(disconnectEvents("athlete-1")).toEqual([]);
   });
 
-  it("is refused when another refresh saved the holder's tokens while this one was refused", async () => {
+  it("is refused when the holder reconnected while this refresh was refused", async () => {
     useBackend({ sessions, accounts, refreshStatus: { first: 400 } });
     expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
     watchFetch((url, init) => {
-      // The holder's own sync rotated the token first, so this refresh was refused.
+      // The holder's reconnect saved new tokens while the provider refused this refresh.
       if (String(init.body || "").includes("grant_type=refresh_token")) {
         const holder = backend.account("athlete-1", provider);
         holder.updated_at = new Date(Date.parse(holder.updated_at) + 1000).toISOString();
@@ -702,7 +702,7 @@ describe.each(["whoop", "oura"])("a %s account linked to an account whose tokens
     backend.connected.set("athlete-2|" + provider, {
       user_id: "athlete-2", provider, provider_user_id: "one-account", status: "connected",
       access_token_ciphertext: encryptSecret("access-third"), refresh_token_ciphertext: encryptSecret("refresh-third"),
-      expires_at: now, scopes_granted: [], updated_at: now,
+      expires_at: now, scopes_granted: [], updated_at: now, refresh_started_at: null,
     });
     const app = await settle(connectInApp(provider, "other-token", "second"));
     expect(await app.json()).toEqual({ error: "state_token_mismatch" });
@@ -711,13 +711,32 @@ describe.each(["whoop", "oura"])("a %s account linked to an account whose tokens
     expect(backend.account("athlete-2", provider)).toMatchObject({ provider_user_id: "one-account" });
     expect(backend.account("other-1", provider)).toBeNull();
   });
+
+  // Until migration_v43 adds refresh_started_at, refreshes run without a
+  // lease, so a refusal may have lost to another refresh and nothing is released.
+  it("keeps refreshing, and releases nothing, before migration_v43 adds the refresh lease", async () => {
+    useBackend({ sessions, accounts, refreshStatus: {}, leaseColumn: false });
+    expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
+    expire("athlete-1", provider);
+    expect(await (await settle(status(provider, "athlete-token"))).json()).toMatchObject({ connected: true, isExpired: false });
+    expect(backend.refreshes).toEqual([{ provider, code: "first" }]);
+
+    useBackend({ sessions, accounts, refreshStatus: { first: 400 }, leaseColumn: false });
+    expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
+    const app = await settle(connectInApp(provider, "other-token", "second"));
+    expect(await app.json()).toEqual({ error: "connection_failed" });
+    expect(backend.account("athlete-1", provider)).toMatchObject({ provider_user_id: "one-account" });
+    expect(backend.account("other-1", provider)).toBeNull();
+  });
 });
 
 // Oura and WHOOP refresh tokens are single-use: when two refreshes of one link
 // overlap, the provider refuses the second with the same invalid_grant a dead
-// link gets. A connection checking the holder's link must not take that as a
-// dead link, and a refresh must never put back a link released or
-// disconnected while it ran.
+// link gets. A refresh holds the link's refresh lease while it spends the
+// token and saves the answer, so a second refresh spends nothing meanwhile,
+// and a connection checking the holder's link never takes a refresh under way
+// for a dead link. A refresh never puts back a link released or disconnected
+// while it ran.
 describe.each(["whoop", "oura"])("a %s link refreshed by two requests at once", provider => {
   const sessions = { "athlete-token": "athlete-1", "other-token": "other-1", "attacker-token": "attacker-1" };
   const accounts = { first: "one-account", second: "one-account", third: "one-account" };
@@ -737,9 +756,7 @@ describe.each(["whoop", "oura"])("a %s link refreshed by two requests at once", 
         return held.gate.promise;
       },
     });
-    const refused = deferred();
-    watchFetch((url, init, response) => { if (refusedRefresh(url, response)) refused.resolve(); });
-    return { seen: held.seen.promise, release: () => held.gate.resolve(), refused: refused.promise };
+    return { seen: held.seen.promise, release: () => held.gate.resolve() };
   }
   async function holderConnects() {
     expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
@@ -752,10 +769,30 @@ describe.each(["whoop", "oura"])("a %s link refreshed by two requests at once", 
     const holder = linkOf(backend.account("athlete-1", provider));
     expect(holder).toMatchObject({ provider_user_id: "one-account", status: "connected" });
     expect(backend.validRefreshTokens.has(holder.refresh)).toBe(true);
+    expect(backend.account("athlete-1", provider).refresh_started_at).toBeNull();
     expect(disconnectEvents("athlete-1")).toEqual([]);
   }
+  const spentAtProvider = () => backend.refreshes.filter(refresh => refresh.code === "first").length;
 
-  it("keeps the holder's link when its own refresh is answered while another account's connection checks it", async () => {
+  it("spends the refresh token once when two refreshes of the link overlap, and the link keeps working", async () => {
+    const provider$ = useSingleUseProvider();
+    await holderConnects();
+    // Settings is open on two devices: both statuses find the token expired.
+    const one = status(provider, "athlete-token");
+    await provider$.seen;
+    const two = await (await settle(status(provider, "athlete-token"))).json();
+    expect(two).toMatchObject({ connected: true, isExpired: false, syncStatus: "refresh_pending" });
+    provider$.release();
+    expect(await (await settle(one)).json()).toMatchObject({ connected: true, isExpired: false });
+    expect(spentAtProvider()).toBe(1);
+    expectHolderKeepsTheLink();
+    // The lease went with the save, so the next refresh runs at once.
+    expire("athlete-1", provider);
+    expect(await (await settle(status(provider, "athlete-token"))).json()).toMatchObject({ connected: true, isExpired: false });
+    expectHolderKeepsTheLink();
+  });
+
+  it("keeps the holder's link when its own refresh is under way while another account's connection checks it", async () => {
     const provider$ = useSingleUseProvider();
     await holderConnects();
     const pending = await signIn(provider, "other-token", { code: "second" });
@@ -763,14 +800,13 @@ describe.each(["whoop", "oura"])("a %s link refreshed by two requests at once", 
     // The holder opens Settings: status spends refresh-first.
     const holderStatus = status(provider, "athlete-token");
     await provider$.seen;
-    // Meanwhile another account confirms. Its check of the holder sends refresh-first too, and is refused.
-    const otherConfirm = confirm(provider, "other-token", confirmBody(pending));
-    await provider$.refused;
-    // The provider's answer reaches the holder, well within the release's wait.
+    // Meanwhile another account confirms. Its check of the holder finds the
+    // holder's refresh under way and spends nothing.
+    expect(await (await settle(confirm(provider, "other-token", confirmBody(pending)))).json()).toEqual({ error: "connection_failed" });
+    expect(spentAtProvider()).toBe(1);
     provider$.release();
-    expect(await (await holderStatus).json()).toMatchObject({ connected: true, isExpired: false });
+    expect(await (await settle(holderStatus)).json()).toMatchObject({ connected: true, isExpired: false });
 
-    expect(await (await settle(otherConfirm)).json()).toEqual({ error: "connection_failed" });
     expectHolderKeepsTheLink();
     expect(backend.account("other-1", provider)).toBeNull();
   });
@@ -783,56 +819,34 @@ describe.each(["whoop", "oura"])("a %s link refreshed by two requests at once", 
 
     const first = confirm(provider, "attacker-token", confirmBody(a));
     await provider$.seen;
-    const second = confirm(provider, "attacker-token", confirmBody(b));
-    await provider$.refused;
+    const second = await settle(confirm(provider, "attacker-token", confirmBody(b)));
     provider$.release();
-    const [one, two] = await settle(Promise.all([first, second]));
+    const one = await settle(first);
     expect(await one.json()).toEqual({ error: "state_token_mismatch" });
-    expect(await two.json()).toEqual({ error: "connection_failed" });
+    expect(await second.json()).toEqual({ error: "connection_failed" });
+    expect(spentAtProvider()).toBe(1);
     expectHolderKeepsTheLink();
     expect(backend.account("attacker-1", provider)).toBeNull();
   });
 
-  it.runIf(provider === "whoop")("keeps the holder's link when the hourly prefetch's refresh is answered while another account's connection checks it", async () => {
+  it.runIf(provider === "whoop")("keeps the holder's link when the hourly prefetch's refresh is under way while another account's connection checks it", async () => {
     const provider$ = useSingleUseProvider();
     await holderConnects();
     const pending = await signIn(provider, "other-token", { code: "second" });
 
     const run = prefetch(new Request(origin + "/.netlify/functions/wearable-prefetch", { method: "POST" }));
     await provider$.seen;
-    const otherConfirm = confirm(provider, "other-token", confirmBody(pending));
-    await provider$.refused;
+    expect(await (await settle(confirm(provider, "other-token", confirmBody(pending)))).json()).toEqual({ error: "connection_failed" });
     provider$.release();
-    expect((await (await run).json()).whoop).toMatchObject({ attempted: 1, failed: 0 });
+    expect((await (await settle(run)).json()).whoop).toMatchObject({ attempted: 1, failed: 0 });
 
-    expect(await (await settle(otherConfirm)).json()).toEqual({ error: "connection_failed" });
     expectHolderKeepsTheLink();
     expect(backend.account("other-1", provider)).toBeNull();
   });
 
-  it("releases the link when the holder's own refresh gets no answer in time, and the late answer can't save", async () => {
-    const provider$ = useSingleUseProvider();
-    await holderConnects();
-    const pending = await signIn(provider, "other-token", { code: "second" });
-
-    // The provider spends refresh-first and never answers the holder: the
-    // holder gives up after TOKEN_REFRESH_TIMEOUT_MS with no token stored,
-    // so the link can't refresh again and is dead.
-    const holderStatus = status(provider, "athlete-token");
-    await provider$.seen;
-    const otherConfirm = confirm(provider, "other-token", confirmBody(pending));
-    await provider$.refused;
-    const [holderRes, otherRes] = await settle(Promise.all([holderStatus, otherConfirm]));
-    expect(await holderRes.json()).toMatchObject({ syncStatus: "refresh_pending" });
-    expect(await otherRes.json()).toEqual({ connected: true });
-    provider$.release();
-    expect(backend.account("athlete-1", provider)).toBeNull();
-    expect(backend.account("other-1", provider)).toMatchObject({ provider_user_id: "one-account" });
-  });
-
-  it("doesn't put back a link released while the holder's own refresh was saving", async () => {
+  it("keeps the holder's link when its own refresh is answered but slow to save while another account's connection checks it", async () => {
     // The holder's refresh is answered, but its save reaches the database
-    // only after the release (a slow database): the save finds the link gone.
+    // late (a slow database, or a function suspended in between).
     const provider$ = useSingleUseProvider();
     await holderConnects();
     const pending = await signIn(provider, "other-token", { code: "second" });
@@ -842,8 +856,8 @@ describe.each(["whoop", "oura"])("a %s link refreshed by two requests at once", 
     const fetchBackend = vi.mocked(globalThis.fetch);
     vi.stubGlobal("fetch", vi.fn(async (input, init = {}) => {
       const url = String(input);
-      const write = url.includes("/connected_accounts") && ["POST", "PATCH"].includes(init.method);
-      if (write && (url.includes("user_id=eq.athlete-1") || JSON.parse(init.body).user_id === "athlete-1")) {
+      const save = url.includes("/connected_accounts") && init.method === "PATCH" && String(init.body).includes("access_token_ciphertext");
+      if (save && url.includes("user_id=eq.athlete-1")) {
         saveSeen.resolve();
         await saveGate.promise;
       }
@@ -853,15 +867,105 @@ describe.each(["whoop", "oura"])("a %s link refreshed by two requests at once", 
     const holderStatus = status(provider, "athlete-token");
     await saveSeen.promise;
     const otherRes = await settle(confirm(provider, "other-token", confirmBody(pending)));
-    expect(await otherRes.json()).toEqual({ connected: true });
+    expect(await otherRes.json()).toEqual({ error: "connection_failed" });
     saveGate.resolve();
-    const holderBody = await (await holderStatus).json();
+    expect(await (await settle(holderStatus)).json()).toMatchObject({ connected: true, isExpired: false });
 
-    // Exactly one account holds the provider account; the holder's link stays gone.
+    expect(spentAtProvider()).toBe(1);
+    expectHolderKeepsTheLink();
+    expect(backend.account("other-1", provider)).toBeNull();
+  });
+
+  it("releases the link once the holder's own refresh has given up on an answer, and the late answer can't save", async () => {
+    const provider$ = useSingleUseProvider();
+    await holderConnects();
+    const pending = await signIn(provider, "other-token", { code: "second" });
+    const retry = await signIn(provider, "other-token", { code: "third" });
+
+    // The provider spends refresh-first and doesn't answer the holder.
+    const holderStatus = status(provider, "athlete-token");
+    await provider$.seen;
+    // While the holder's refresh waits, its link isn't released.
+    expect(await (await settle(confirm(provider, "other-token", confirmBody(pending)))).json()).toEqual({ error: "connection_failed" });
+    expect(backend.account("athlete-1", provider)).toMatchObject({ provider_user_id: "one-account" });
+    // After TOKEN_REFRESH_TIMEOUT_MS the holder gives up with no token
+    // stored, so the link can't refresh again and is dead.
+    expect(await (await settle(holderStatus, { step: 1000 })).json()).toMatchObject({ syncStatus: "refresh_pending" });
+    expect(await (await settle(confirm(provider, "other-token", confirmBody(retry)))).json()).toEqual({ connected: true });
+    provider$.release();
+    await settle(Promise.resolve());
     expect(backend.account("athlete-1", provider)).toBeNull();
     expect(backend.account("other-1", provider)).toMatchObject({ provider_user_id: "one-account" });
-    expect(holderBody).toMatchObject({ syncStatus: "refresh_pending" });
-    expect(await (await status(provider, "athlete-token")).json()).toMatchObject({ connected: false });
+  });
+
+  it("releases the link once a lease left by a refresh that never finished has lapsed", async () => {
+    useBackend({ sessions, accounts, singleUseRefresh: true });
+    await holderConnects();
+    // The holder's function ended mid-refresh: the provider spent
+    // refresh-first, and the lease was never freed.
+    backend.validRefreshTokens.delete("refresh-first");
+    backend.account("athlete-1", provider).refresh_started_at = new Date().toISOString();
+    const pending = await signIn(provider, "other-token", { code: "second" });
+    expect(await (await settle(confirm(provider, "other-token", confirmBody(pending)))).json()).toEqual({ error: "connection_failed" });
+    expect(backend.refreshes).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(REFRESH_LEASE_MS);
+    const retry = await signIn(provider, "other-token", { code: "third" });
+    expect(await (await settle(confirm(provider, "other-token", confirmBody(retry)))).json()).toEqual({ connected: true });
+    expect(backend.account("athlete-1", provider)).toBeNull();
+    expect(backend.account("other-1", provider)).toMatchObject({ provider_user_id: "one-account" });
+  });
+
+  it("frees the lease when a refresh fails, so the next one runs at once", async () => {
+    const refreshStatus = { first: 503 };
+    useBackend({ sessions, accounts, refreshStatus });
+    await holderConnects();
+    expect(await (await settle(status(provider, "athlete-token"))).json()).toMatchObject({ isExpired: false, syncStatus: "refresh_pending" });
+    delete refreshStatus.first;
+    expect(await (await settle(status(provider, "athlete-token"))).json()).toMatchObject({ connected: true, isExpired: false });
+    expect(backend.refreshes).toHaveLength(2);
+    expect(backend.account("athlete-1", provider).refresh_started_at).toBeNull();
+  });
+});
+
+// A refresh token is spent as the provider answers, so a refresh that gave up
+// on an answer still coming would leave the link dead. A refresh waits for
+// the answer as long as its function runs: Netlify ends a synchronous
+// function after 60 seconds and a scheduled one after 30.
+describe.each(["whoop", "oura"])("a %s refresh the provider answers slowly", provider => {
+  beforeEach(fakeClock);
+
+  const paths = [
+    ["status", 6_000, () => status(provider, "athlete-token")],
+    ["status", 55_000, () => status(provider, "athlete-token")],
+    ["a sync", 55_000, () => sync(provider, "athlete-token")],
+    ...(provider === "whoop"
+      ? [["the hourly prefetch", 25_000, () => prefetch(new Request(origin + "/.netlify/functions/wearable-prefetch", { method: "POST" }))]]
+      : [["oura-sync", 55_000, () => ouraSync(new Request(origin + "/.netlify/functions/oura-sync", {
+        method: "POST", headers: { authorization: "Bearer sync-secret" }, body: JSON.stringify({ user_id: "athlete-1" }),
+      }))]]),
+  ];
+  it.each(paths)("keeps the link when %s's refresh is answered after %i ms", async (_path, delay, run) => {
+    vi.stubEnv("OURA_SYNC_SECRET", "sync-secret");
+    let slow = false;
+    useBackend({
+      sessions: { "athlete-token": "athlete-1" }, singleUseRefresh: true,
+      // The provider spends the refresh token at once and answers later.
+      onRefresh: () => (slow ? new Promise(resolve => setTimeout(resolve, delay)) : null),
+    });
+    expect((await connectInApp(provider, "athlete-token", "first")).status).toBe(200);
+    expire("athlete-1", provider);
+
+    slow = true;
+    expect((await settle(run())).status).toBe(200);
+    slow = false;
+    const stored = linkOf(backend.account("athlete-1", provider));
+    expect(stored.refresh).not.toBe("refresh-first");
+    expect(backend.validRefreshTokens.has(stored.refresh)).toBe(true);
+
+    // The next refresh (an hour later, the prefetch or the athlete's Settings) works.
+    expire("athlete-1", provider);
+    expect(await (await settle(status(provider, "athlete-token"))).json()).toMatchObject({ connected: true, isExpired: false });
   });
 });
 

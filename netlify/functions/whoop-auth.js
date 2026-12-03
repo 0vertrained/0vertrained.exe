@@ -4,7 +4,7 @@ import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withC
 import { WHOOP_SCOPES, providerAuthorizeUrl } from "./_provider-authorize.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/whoop-auth.js
-import { PROVIDERS, consumeProviderOAuthState, recordProviderAccount, refreshRefusal, refuseProviderAccountLink, requestTokenRefresh, resolveProviderTokens, persistProviderTokens, saveRefreshedTokens, getProviderConnectionSummary } from "./_provider-standard.js";
+import { PROVIDERS, claimTokenRefresh, consumeProviderOAuthState, freeTokenRefresh, recordProviderAccount, refreshRefusal, refuseProviderAccountLink, requestTokenRefresh, resolveProviderTokens, persistProviderTokens, saveRefreshedTokens, getProviderConnectionSummary } from "./_provider-standard.js";
 
 // Whoop OAuth flow + manual sync handler
 //
@@ -637,10 +637,12 @@ export async function refreshAccessToken(supabaseUrl, serviceKey, userId) {
   return result.accessToken ? result : null;
 }
 
-// Refreshes userId's WHOOP tokens and saves them over the ones it spent.
-// Resolves { accessToken, expiresAt } or { retryable, rejected, grantRejected }
-// (refreshRefusal); a refusal also carries `spent`, the link as this refresh
-// read it, for refuseProviderAccountLink to match.
+// Refreshes userId's WHOOP tokens and saves them over the ones it spent,
+// holding the link's refresh lease from before it spends the refresh token
+// until it has saved or given up (claimTokenRefresh). Resolves { accessToken,
+// expiresAt } or { retryable, rejected, grantRejected } (refreshRefusal); a
+// refusal also carries `spent`, the link as this refresh read it and whether
+// it held the lease, for refuseProviderAccountLink to match.
 async function refreshWhoopCredentials(supabaseUrl, serviceKey, userId) {
   const WHOOP_CLIENT_ID = process.env.WHOOP_CLIENT_ID;
   const WHOOP_CLIENT_SECRET = process.env.WHOOP_CLIENT_SECRET;
@@ -672,7 +674,20 @@ async function refreshWhoopCredentials(supabaseUrl, serviceKey, userId) {
     return { retryable: true };
   }
   const refreshToken = resolved.refreshToken;
-  const spent = { refreshTokenCiphertext: resolved.refreshTokenCiphertext, updatedAt: resolved.updatedAt };
+  // One refresh at a time spends the link's refresh token: WHOOP refuses the
+  // second of two sent with one token.
+  const claim = await claimTokenRefresh(supabaseUrl, serviceKey, { userId, provider: PROVIDERS.WHOOP, spent: resolved.refreshTokenCiphertext });
+  if (!claim.ok) {
+    await logSyncEvent(supabaseUrl, serviceKey, {
+      userId, source: "whoop", eventType: "token_refresh", status: claim.busy ? "info" : "failed",
+      message: claim.busy
+        ? "Token refresh skipped: another refresh of this connection is under way."
+        : "Token refresh skipped: the stored connection couldn't be read.",
+    });
+    return { retryable: true };
+  }
+  const spent = { refreshTokenCiphertext: resolved.refreshTokenCiphertext, updatedAt: resolved.updatedAt, leased: Boolean(claim.lease) };
+  let saved = null;
   try {
     const answer = await requestTokenRefresh(WHOOP_TOKEN_URL, {
       grant_type: "refresh_token",
@@ -697,10 +712,11 @@ async function refreshWhoopCredentials(supabaseUrl, serviceKey, userId) {
     // lost, over the link this refresh read and only while it still holds the
     // refresh token spent. A failed store means the stored refresh token is
     // now stale — report failure rather than pretending health.
-    const saved = await saveRefreshedTokens(supabaseUrl, serviceKey, {
+    saved = await saveRefreshedTokens(supabaseUrl, serviceKey, {
       userId,
       provider: PROVIDERS.WHOOP,
       spent: spent.refreshTokenCiphertext,
+      lease: claim.lease,
       accessToken: newAccess,
       refreshToken: newRefresh,
       expiresAt,
@@ -731,6 +747,9 @@ async function refreshWhoopCredentials(supabaseUrl, serviceKey, userId) {
       message: e?.message || "Token refresh failed.",
     });
     return { retryable: true };
+  } finally {
+    // A save frees the lease with the tokens it writes.
+    if (!saved?.ok) await freeTokenRefresh(supabaseUrl, serviceKey, { userId, provider: PROVIDERS.WHOOP, lease: claim.lease });
   }
 }
 

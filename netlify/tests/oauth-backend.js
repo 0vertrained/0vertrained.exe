@@ -1,8 +1,12 @@
 // A stand-in for what the OAuth flow talks to: Supabase auth, the two OAuth
 // state tables (with migration_v43's defaults and checks), connected_accounts,
 // and the providers' token, identity and revocation endpoints. The tables
-// answer the PostgREST filters the functions use (eq, neq, gt, lte, is.null,
-// not.is.null), so a claim or lookup that matches nothing really finds nothing.
+// answer the PostgREST filters the functions use (eq, neq, gt, lt, lte,
+// is.null, not.is.null, and or=(...) of those), so a claim or lookup that
+// matches nothing really finds nothing. With `leaseColumn: false`,
+// connected_accounts has no refresh_started_at yet (before migration_v43): a
+// request that writes or filters on it is refused with PGRST204, as PostgREST
+// does.
 //
 // Each provider code belongs to a provider account: `accounts[code]`, or
 // "account-<code>" when the test doesn't say. null means the provider doesn't
@@ -53,9 +57,21 @@ const REVOKE_URLS = {
 const STATE_TABLES = ["provider_oauth_state", "whoop_oauth_state"];
 const IGNORED = new Set(["select", "limit", "order", "on_conflict"]);
 
+// "(a.is.null,b.lt.\"x\")" as [["a", "is.null"], ["b", "lt.x"]].
+function orTerms(filter) {
+  return (filter.replace(/^\(|\)$/g, "").match(/(?:[^,"]|"[^"]*")+/g) || []).map(term => {
+    const [column, ...rest] = term.split(".");
+    return [column, rest.join(".").replace(/"/g, "")];
+  });
+}
+
 function matches(row, params) {
   for (const [column, filter] of params) {
     if (IGNORED.has(column)) continue;
+    if (column === "or") {
+      if (!orTerms(filter).some(term => matches(row, [term]))) return false;
+      continue;
+    }
     const value = row[column];
     if (filter === "is.null") { if (value != null) return false; continue; }
     if (filter === "not.is.null") { if (value == null) return false; continue; }
@@ -64,8 +80,9 @@ function matches(row, params) {
     if (op === "eq" && (value == null || String(value) !== operand)) return false;
     if (op === "neq" && (value == null || String(value) === operand)) return false;
     if (op === "gt" && !(Date.parse(value) > Date.parse(operand))) return false;
+    if (op === "lt" && !(Date.parse(value) < Date.parse(operand))) return false;
     if (op === "lte" && !(Date.parse(value) <= Date.parse(operand))) return false;
-    if (!["eq", "neq", "gt", "lte"].includes(op)) throw new Error("Unsupported filter " + filter);
+    if (!["eq", "neq", "gt", "lt", "lte"].includes(op)) throw new Error("Unsupported filter " + filter);
   }
   return true;
 }
@@ -88,7 +105,7 @@ function unlessAborted(work, signal) {
   });
 }
 
-export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = {}, whoopRecords = {}, refreshStatus = {}, refreshBodies = {}, singleUseRefresh = false, onRefresh = null } = {}) {
+export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = {}, whoopRecords = {}, refreshStatus = {}, refreshBodies = {}, singleUseRefresh = false, onRefresh = null, leaseColumn = true } = {}) {
   const tables = Object.fromEntries(STATE_TABLES.map(name => [name, new Map()]));
   // connected_accounts, one row per athlete and provider (its unique key).
   const connected = new Map();
@@ -185,6 +202,9 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
     }
     if (table === "connected_accounts") {
       const params = [...url.searchParams];
+      if (!leaseColumn && (url.search.includes("refresh_started_at") || String(init.body || "").includes("refresh_started_at"))) {
+        return Response.json({ code: "PGRST204", message: "Could not find the 'refresh_started_at' column of 'connected_accounts' in the schema cache" }, { status: 400 });
+      }
       const prefer = headers.get("prefer") || "";
       const representation = prefer.includes("return=representation");
       if (method === "POST") {
@@ -193,7 +213,8 @@ export function oauthBackend({ sessions = {}, accounts = {}, identityStatuses = 
         const key = record.user_id + "|" + record.provider;
         if (!prefer.includes("resolution=merge-duplicates") && connected.has(key)) return Response.json({ code: "23505" }, { status: 409 });
         linked.push(record);
-        connected.set(key, { ...connected.get(key), ...record });
+        // A new row starts with no refresh lease (migration_v43's default).
+        connected.set(key, { ...(leaseColumn ? { refresh_started_at: null } : {}), ...connected.get(key), ...record });
         return new Response(null, { status: 201 });
       }
       const found = [...connected.entries()].filter(([, row]) => matches(row, params));
