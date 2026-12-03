@@ -278,11 +278,21 @@ export async function saveEntry(entryDate, payload, expectedOwner) {
     // Only the content this day was built on is known, or nothing, or too
     // many sends wait for an answer: read the current version, and which of
     // those sends were saved, before sending anything new.
-    const receipts = supabase.from("entry_save_receipts").select("save_id").eq("user_id", userId).eq("entry_date", entryDate);
-    const [row, receipted] = await Promise.all([
-      supabase.from("entries").select("payload, updated_at").eq("user_id", userId).eq("entry_date", entryDate).maybeSingle(),
-      waiting.length ? receipts.in("save_id", waiting) : receipts.limit(0),
-    ]);
+    const readRow = () => supabase.from("entries").select("payload, updated_at").eq("user_id", userId).eq("entry_date", entryDate).maybeSingle();
+    const readReceipts = () => {
+      const receipts = supabase.from("entry_save_receipts").select("save_id").eq("user_id", userId).eq("entry_date", entryDate);
+      return waiting.length ? receipts.in("save_id", waiting) : receipts.limit(0);
+    };
+    // The receipts are read after the row, as ovt_save_entry reads them. A
+    // send's receipt is written in the transaction that saves it, so they
+    // list every send the row holds; one they don't list was never saved, or
+    // was saved after the row was read, over the version read, and keeps
+    // waiting. Sent at the same time, the receipts read could run first and
+    // miss a send the row holds, which would then be taken for one never
+    // saved. With no send waiting, it only finds whether the table is there.
+    const [row, receipted] = waiting.length
+      ? [await readRow(), await readReceipts()]
+      : await Promise.all([readRow(), readReceipts()]);
     if (missingTable(receipted.error)) {
       versionedSaves = false;
       return replace(local);
