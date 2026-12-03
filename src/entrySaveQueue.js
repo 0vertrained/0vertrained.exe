@@ -54,6 +54,9 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
   // What is stored of the day, this window's edit as last stored among it,
   // is saved first.
   const unstored = new Map();
+  // day → this page's copy of the day while a save of another window's edit
+  // of it is under way: the page's copy is that edit's until it is answered.
+  const lent = new Map();
   let bootEdits = null;
   let failed = false;
   const timers = new Map();
@@ -91,6 +94,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       mine = new Map(Object.keys(entries).map(day => [day, pairsOf(stored, day).at(-1)?.id]));
       failed = false;
       unstored.clear();
+      lent.clear();
       attempts.clear();
       resends.clear();
     }
@@ -207,6 +211,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
     // edit doesn't change it.
     const shownCopy = serverDayRecords(owner, [day])[day] ?? null;
     const keepShownCopy = () => {
+      lent.delete(day);
       if (shownCopy) restoreServerDays(owner, { [day]: shownCopy }, { replace: true });
       else forgetServerDays(owner, [day]);
     };
@@ -234,6 +239,7 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
       const pair = notStored ? waiting.find(edit => edit.id !== mine.get(day)) : waiting[0];
       if (!pair) break;
       const own = !notStored && isMine(day, pair, view, waiting);
+      if (!own) lent.set(day, shownCopy);
       if (pair.copy) restoreServerDays(owner, { [day]: pair.copy }, { replace: true });
       else forgetServerDays(owner, [day]);
       // Each change to the copy (a send noted, an answer settled) is stored
@@ -363,10 +369,13 @@ export function createEntrySaveQueue({ upload, notify, online = () => navigator.
         // saved: it reaches the server first, so this edit is built on the
         // day as this window shows it. One that couldn't be stored is built
         // on what it was. (This page's copy may be in use by a save of the
-        // day under way: it stays as it is.)
+        // day under way: it stays as it is. While that save sends another
+        // window's edit, the page's copy is that edit's: the day this window
+        // shows is built on the copy the page lent.)
         const base = unstored.has(day) ? unstored.get(day) : view && { payload: view, version: undefined };
         const id = pairId();
-        list.push({ id, payload: edit, copy: base ?? serverDayRecords(owner, [day])[day] ?? null });
+        const pageCopy = lent.has(day) ? lent.get(day) : serverDayRecords(owner, [day])[day] ?? null;
+        list.push({ id, payload: edit, copy: base ?? pageCopy });
         ids.set(day, id);
       }
       setPairs(stored, day, list);

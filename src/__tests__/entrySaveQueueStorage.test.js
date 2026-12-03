@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The server as migration_v42 answers saves: ovt_save_entry and its receipts.
-const db = vi.hoisted(() => ({ rows: new Map(), receipts: new Set(), seq: 10, rpcCalls: [], loseAnswer: () => false }));
+const db = vi.hoisted(() => ({ rows: new Map(), receipts: new Set(), seq: 10, rpcCalls: [], loseAnswer: () => false, held: null }));
 vi.mock("../supabaseClient", () => {
   const receipted = (date, id) => db.receipts.has(date + "/" + id);
   function query(table) {
@@ -28,6 +28,12 @@ vi.mock("../supabaseClient", () => {
       from: table => query(table),
       auth: { getUser: async () => ({ data: { user: { id: "alice" } } }) },
       rpc: async (_name, args) => {
+        // A slow answer: the next save reaches the server when it is let go.
+        if (db.held) {
+          const held = db.held;
+          db.held = null;
+          await held;
+        }
         db.rpcCalls.push(args);
         const date = args.p_entry_date;
         const row = db.rows.get(date);
@@ -58,10 +64,16 @@ const day = "2026-10-26";
 const water = { nutrition: { water: "8" } };
 const more = { nutrition: { water: "16" } };
 const tick = ms => vi.advanceTimersByTimeAsync(ms);
+// Hold the next save until the returned function lets it go.
+const holdNextSave = () => {
+  let release;
+  db.held = new Promise(resolve => { release = resolve; });
+  return release;
+};
 
 beforeEach(() => {
   localStorage.clear();
-  Object.assign(db, { rows: new Map(), receipts: new Set(), seq: 10, rpcCalls: [], loseAnswer: () => false });
+  Object.assign(db, { rows: new Map(), receipts: new Set(), seq: 10, rpcCalls: [], loseAnswer: () => false, held: null });
   vi.useFakeTimers();
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -313,8 +325,9 @@ describe("a window whose own write of a day fails", () => {
   // windows share storage and the browser's locks.
   const D = entriesWindowCutoff(0);
   const E = entriesWindowCutoff(1);
-  const banana = makeFoodItem({ name: "banana", calories: 100, protein: 1 }, { id: "banana", at: "2026-12-01T08:00:00Z" });
-  const withBanana = day => ({ ...day, nutrition: addFoodToDay(day.nutrition, banana) });
+  const food = id => makeFoodItem({ name: id, calories: 100, protein: 1 }, { id, at: "2026-12-01T08:00:00Z" });
+  const withFood = (day, id) => ({ ...day, nutrition: addFoodToDay(day.nutrition, food(id)) });
+  const withBanana = day => withFood(day, "banana");
   const withWater = (day, ounces) => ({ ...day, nutrition: { ...day.nutrition, water: String(Number(day.nutrition.water || 0) + ounces) } });
   const server = () => db.rows.get(D)?.payload;
   const foods = () => server().nutrition.meals.map(item => item.id);
@@ -331,13 +344,15 @@ describe("a window whose own write of a day fails", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     db.rows.set(D, { payload: defaultDay(), updated_at: "v1" });
   });
-  async function openSaver() {
+  // A window as the launch read left it: by default it shows D and E as
+  // the server had them.
+  async function openSaver(remember = sync => sync.rememberServerDays("alice", { [D]: defaultDay(), [E]: defaultDay() }, { [D]: "v1", [E]: null })) {
     vi.resetModules();
     const [data, sync, { createEntrySaveQueue: create }] = await Promise.all([import("../data"), import("../entrySync"), import("../entrySaveQueue")]);
     data.setCachedUserId("alice");
     const queue = create({ upload: data.saveEntry, notify: () => {}, online: () => true, locks: () => locks });
     queue.open("alice");
-    sync.rememberServerDays("alice", { [D]: defaultDay(), [E]: defaultDay() }, { [D]: "v1", [E]: null });
+    remember(sync);
     return queue;
   }
   const settle = async (...queues) => {
@@ -424,6 +439,79 @@ describe("a window whose own write of a day fails", () => {
     await settle(w1);
     expect(server().nutrition.water).toBe("16");
     expect(w1.pending()).toEqual({});
+  });
+
+  describe("and that stores its next edit while another window's edit of the day is sent", () => {
+    const apple = withFood(defaultDay(), "apple");
+    const orange = withFood(defaultDay(), "orange");
+    // W1 opened when D had no row; the phone then logged an apple, and W2,
+    // showing it, a banana that waits. W1, not showing either, logs an
+    // orange when storage has no room for it.
+    async function orangeUnstored() {
+      const w1 = await openSaver(sync => sync.rememberEmptyDay("alice", D));
+      db.rows.set(D, { payload: apple, updated_at: "v1" });
+      const w2 = await openSaver(sync => sync.rememberServerDays("alice", { [D]: apple }, { [D]: "v1" }));
+      expect(w2.stage("alice", { [D]: withFood(apple, "banana") })).toBe(true);
+      const full = failWrites(key => key.startsWith("ovt-pending-"));
+      expect(w1.stage("alice", { [D]: orange })).toBe(false);
+      full.mockRestore();
+      return w1;
+    }
+    const allKept = () => {
+      expect(foods().sort()).toEqual(["apple", "banana", "orange"]);
+      expect(server().nutrition.water).toBe("8");
+      expect(readPendingSaves("alice")).toEqual({});
+    };
+
+    it("builds it on the day it shows, not on the other window's", async () => {
+      const w1 = await orangeUnstored();
+      // W1's run sends W2's banana first, and its answer is slow.
+      const release = holdNextSave();
+      w1.start("alice");
+      await tick(800);
+      expect(db.rpcCalls).toEqual([]);
+      // Storage has room again: W1 logs a glass of water.
+      expect(w1.stage("alice", { [D]: withWater(orange, 8) })).toBe(true);
+      release();
+      await settle(w1);
+      allKept();
+    });
+
+    it("builds it on the day it shows after the send of its unstored edit lost its answer", async () => {
+      const w1 = await orangeUnstored();
+      // W2's banana is saved first; W1's orange is saved, but its answer is lost.
+      db.loseAnswer = args => args.p_payload.nutrition.meals.some(item => item.id === "orange");
+      w1.start("alice");
+      await tick(800);
+      await w1.whenIdle();
+      db.loseAnswer = () => false;
+      expect(foods().sort()).toEqual(["apple", "banana", "orange"]);
+      // W2 logs a yogurt on the day it shows; W1 sends it first again.
+      const w2 = await openSaver(sync => sync.rememberServerDays("alice", { [D]: db.rows.get(D).payload }, { [D]: db.rows.get(D).updated_at }));
+      w2.suspend();
+      expect(w2.stage("alice", { [D]: withFood(db.rows.get(D).payload, "yogurt") })).toBe(true);
+      const release = holdNextSave();
+      await tick(2000);
+      expect(w1.stage("alice", { [D]: withWater(orange, 8) })).toBe(true);
+      release();
+      await settle(w1);
+      expect(foods().sort()).toEqual(["apple", "banana", "orange", "yogurt"]);
+      expect(server().nutrition.water).toBe("8");
+      expect(readPendingSaves("alice")).toEqual({});
+    });
+
+    it("builds it on the saved day when it is stored after the run", async () => {
+      const w1 = await orangeUnstored();
+      const release = holdNextSave();
+      w1.start("alice");
+      await tick(800);
+      release();
+      await settle(w1);
+      expect(w1.pending()).toEqual({});
+      expect(w1.stage("alice", { [D]: withWater(server(), 8) })).toBe(true);
+      await settle(w1);
+      allKept();
+    });
   });
 
   it("saves an edit whose write failed over the stored one it was made on, once", async () => {
