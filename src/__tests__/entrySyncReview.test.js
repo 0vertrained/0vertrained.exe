@@ -604,6 +604,30 @@ describe("a lift's sets edited from an older view, or from none", () => {
   });
 });
 
+// Only a lift's sets merge item by item: a mix of two other lists can name an
+// item twice.
+describe("a list that isn't a lift's sets, edited from an older view", () => {
+  it("keeps the order the watch sent last when it reorders a session on an older cached day", async () => {
+    const ordered = (day, names, at) => ({ ...day, workout: { ...day.workout, exerciseOrder: { main: { names, at } } } });
+    const phone = device();
+    phone.open({});
+    phone.queue.start(OWNER);
+    phone.edit(D, day => ordered(day, ["A", "B", "C", "D"], "2026-12-03T10:00:00Z"));
+    await settle(phone.queue);
+    phone.edit(D, day => ordered(day, ["A", "B", "D", "C"], "2026-12-03T10:05:00Z"));
+    await settle(phone.queue);
+    // The app closed before the cache took the second order.
+    relaunch();
+    const reopened = device();
+    reopened.open({ [D]: ordered(defaultDay(), ["A", "B", "C", "D"], "2026-12-03T10:00:00Z") });
+    reopened.queue.start(OWNER);
+    reopened.edit(D, day => ordered(day, ["C", "A", "B", "D"], "2026-12-03T10:10:00Z"));
+    await settle(reopened.queue);
+    expect(serverDay().workout.exerciseOrder.main).toEqual({ names: ["C", "A", "B", "D"], at: "2026-12-03T10:10:00Z" });
+    expect(reopened.shown.current[D].workout.exerciseOrder.main.names).toEqual(["C", "A", "B", "D"]);
+  });
+});
+
 // A send can reach the server and wait there (behind the row's lock) while a
 // later answer about the day comes back. That answer can't say it was never
 // saved: it was sent over the version the answer reports, so it still can be.

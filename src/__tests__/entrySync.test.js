@@ -187,6 +187,47 @@ describe("mergeEntryDay", () => {
     });
   });
 
+  // Only a lift's sets merge item by item. A mix of two other lists can name
+  // an item twice or leave one out.
+  describe("other lists without ids, and the day's frozen plan, are one device's when both changed them", () => {
+    const orders = names => names.length <= 1 ? [names] : names.flatMap((name, i) =>
+      orders([...names.slice(0, i), ...names.slice(i + 1)]).map(rest => [name, ...rest]));
+    const ordered = names => day({ workout: { exerciseOrder: { main: { names, at: "2026-12-03T10:" + names.join("") } } } });
+
+    it("keeps one device's order of a session's lifts, never a mix of both", () => {
+      const base = ["A", "B", "C", "D"];
+      // The order the watch sent last, over an older cached day, and the order saved since.
+      expect(mergeEntryDay(ordered(base), ordered(["C", "A", "B", "D"]), ordered(["A", "B", "D", "C"])).workout.exerciseOrder.main.names)
+        .toEqual(["C", "A", "B", "D"]);
+      const wrong = [];
+      for (const phone of orders(base)) {
+        for (const web of orders(base)) {
+          const names = mergeEntryDay(ordered(base), ordered(phone), ordered(web)).workout.exerciseOrder.main.names;
+          const expected = sameValue(phone, base) ? web : phone;
+          if (!sameValue(names, expected)) wrong.push({ phone, web, names });
+        }
+      }
+      expect(wrong).toEqual([]);
+    });
+
+    it("keeps one device's frozen plan for the day whole when each froze its own", () => {
+      // Each device made today's first lift edit before it had the other's,
+      // after a different recovery reading.
+      const lift = (name, sets) => ({ name, sets, reps: "8-10" });
+      const phonePlan = { dateKey: "2026-12-03", day: { code: "UP", lifting: [lift("Bench Press", 3), lift("Barbell Row", 2)],
+        adaptation: { dateKey: "2026-12-03", status: "reduce", reason: "Recovery is low." } } };
+      const webPlan = { dateKey: "2026-12-03", day: { code: "UP", lifting: [lift("Bench Press", 3), lift("Barbell Row", 3)],
+        sessions: [{ id: "upper", lifting: [lift("Bench Press", 3), lift("Barbell Row", 3)], cardio: null }],
+        adaptation: { dateKey: "2026-12-03", status: "progress", reason: "Recovery is high." } } };
+      const frozen = (plan, set) => day({ workout: { customPlanSnapshot: plan, exercises: { "Bench Press": { sets: [set] } } } });
+      const merged = mergeEntryDay(null, frozen(phonePlan, { done: true, weight: "135", reps: "6", completedAt: "p1" }),
+        frozen(webPlan, { done: true, weight: "140", reps: "8", completedAt: "w1" }));
+      expect(merged.workout.customPlanSnapshot).toEqual(phonePlan);
+      // The sets both logged still merge.
+      expect(merged.workout.exercises["Bench Press"].sets.map(set => set.completedAt)).toEqual(["w1", "p1"]);
+    });
+  });
+
   it("treats a missing copy as the empty day both devices start from", () => {
     const phone = day({ workout: { exercises: benchSet } });
     const web = day({ nutrition: { meals: [breakfast] } });

@@ -38,16 +38,27 @@ function movedTotals(base, local, path) {
   return isRecord(after) && ADDITIVE.some(key => amount(before?.[key]) !== amount(after[key]));
 }
 
+// A lift's sets (workout.exercises[name].sets), a grid the logging screens
+// edit in place. A lift's name can hold a period, so only the ends are matched.
+const SET_GRID = /^workout\.exercises\..+\.sets$/;
+// The plan frozen for the day at its first lift edit is one plan: when each
+// device froze its own, a mix of the two would list a lift twice.
+const WHOLE = new Set(["workout.customPlanSnapshot"]);
+
 function mergeValue(base, local, server, path) {
   if (sameValue(base, local)) return server;
   if (sameValue(base, server)) return local;
   // The same change on both devices is one change, except a total both
   // moved by the same amount (a glass of water on each): both count.
   if (sameValue(local, server) && !movedTotals(base, local, path)) return local;
+  if (WHOLE.has(path)) return local;
   if (isRecord(local) && isRecord(server)) return mergeRecords(isRecord(base) ? base : {}, local, server, path);
   if (Array.isArray(local) && Array.isArray(server)) {
     if (keyedRows(local) && keyedRows(server)) return mergeRows(Array.isArray(base) && keyedRows(base) ? base : [], local, server, path);
-    return mergeList(Array.isArray(base) ? base : [], local, server, path);
+    // Only a lift's sets merge item by item. Any other list without ids (a
+    // session's order of lifts, a list of names) is one value: a mix of two
+    // orders can name a lift twice.
+    if (SET_GRID.test(path) && local.every(isRecord) && server.every(isRecord)) return mergeList(Array.isArray(base) ? base : [], local, server, path);
   }
   // Both devices changed the same value: this device's edit is the newer intent.
   return local;
@@ -194,8 +205,8 @@ function mergeAdded(theirs, ours, path) {
   return result;
 }
 
-// Lists of items without ids (a lift's sets, a grid the logging screens edit
-// in place) merge item by item, each found in the other lists by its place
+// A lift's sets, which have no ids (a grid the logging screens edit in
+// place), merge item by item, each found in the other lists by its place
 // and content. An item one device changed and the other left keeps the
 // change; one both changed merges field by field, unless one side ticked a
 // set done there (a stamp its place didn't have) and the other has a
@@ -252,9 +263,9 @@ const filledDay = payload => hydrateEntryDays({ day: payload ?? defaultDay() }).
  * @param {object|null} server the server's day now (null: no row)
  * @returns {object} the day with both sides' changes. Per field, the side that
  *   changed it wins; when both did, records merge field by field, lists with
- *   ids merge by id, other lists place by place with both sides' added items
- *   kept, nutrition totals add both amounts, and otherwise this device's
- *   value is kept.
+ *   ids merge by id, a lift's sets set by set with both sides' added sets
+ *   kept, nutrition totals add both amounts, and otherwise (another list, the
+ *   day's frozen plan, a value) this device's value is kept.
  */
 export function mergeEntryDay(base, local, server) {
   return mergeValue(filledDay(base), filledDay(local), filledDay(server), "");
