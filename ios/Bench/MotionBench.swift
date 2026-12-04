@@ -132,11 +132,14 @@ enum MotionBench {
         let start = events.first { $0.type == "recording_start" }
         let end = events.last { $0.type == "recording_end" }
         workout.narrowed = end?.whole("narrowed") ?? 0
+        // A workout becomes Free lifting a moment after it opens, so the Watch
+        // says so in a label. The header knows only after the app restarted.
+        let free = start?.flag("free") == true || events.contains { $0.type == "free_lifting" }
         let clock = DateFormatter()
         clock.calendar = Calendar(identifier: .gregorian)
         clock.locale = Locale(identifier: "en_US_POSIX")
         clock.timeZone = timeZone
-        var heading = file + "  " + (start?.text("title") ?? "Lifting") + (start?.flag("free") == true ? " · Free lifting" : " · planned")
+        var heading = file + "  " + (start?.text("title") ?? "Lifting") + (free ? " · Free lifting" : " · planned")
         if let wall = start?.number("wall") {
             clock.dateFormat = "yyyy-MM-dd HH:mm:ss xxx"
             heading += " · " + clock.string(from: Date(timeIntervalSince1970: wall))

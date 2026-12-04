@@ -34,6 +34,7 @@ final class MotionRecorder: ObservableObject {
     private let manager = CMMotionManager()
     private let activityManager = CMMotionActivityManager()
     private var workoutID: String?
+    private var freeLifting = false
     private var exercise: ExerciseKey?
     private var motionFeeds = 0
     private var activityFeeds = 0
@@ -85,6 +86,12 @@ final class MotionRecorder: ObservableObject {
                 self.exercise = nil
                 if let session { self.begin(session) }
             }
+            // The store opens a workout and only then makes it Free lifting,
+            // which is after the header was written.
+            if session?.free != nil, !self.freeLifting {
+                self.freeLifting = true
+                self.stamp("free_lifting")
+            }
             guard let session, session.exercise != self.exercise else { return }
             self.exercise = session.exercise
             if let key = session.exercise {
@@ -96,6 +103,7 @@ final class MotionRecorder: ObservableObject {
 
     private func begin(_ session: LiftJournal.Session) {
         workoutID = session.id
+        freeLifting = session.free != nil
         let url = store.directory.appendingPathComponent(MotionRecordingStore.name(start: Date(), workoutID: session.id))
         var header = fields("recording_start")
         header.merge(battery()) { $1 }

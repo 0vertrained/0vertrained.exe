@@ -257,9 +257,12 @@ struct MotionBenchTests {
         motion.presses(6, period: 2.45)
         motion.still(until: 60)
         let freeURL = nested.appendingPathComponent("20270116T080000Z-FIXTUREF.otmr")
+        // The Watch opens the workout and only then makes it Free lifting, so
+        // the header says it isn't and a label straight after says it is.
         try write(freeURL, motion.samples(), [
             ["type": "recording_start", "t": boot - 0.5, "wall": wall + 86_400, "v": 1, "rate": rate, "workout": "FIXTURE-FREE",
-             "free": true, "title": "Free lifting", "battery": 0.5, "charging": false],
+             "free": false, "title": "Free lifting", "battery": 0.5, "charging": false],
+            ["type": "free_lifting", "t": boot - 0.4, "wall": wall + 86_400.1],
             label("free_candidate", at: 21, ["candidate": "C1", "reps": 8, "seconds": 14.8, "rhythm": 0.9]),
             label("free_confirmed", at: 23, ["set": "free-1", "movement": "dumbbell-curl", "name": "Dumbbell Curl",
                                              "values": ["reps": 9.0, "weight": 10.0], "candidate": "C1", "detected": 8, "counter": false]),
