@@ -224,7 +224,7 @@ struct MotionRecordingStore {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        let id = String(workoutID.filter { $0.isLetter || $0.isNumber }.prefix(8))
+        let id = String(workoutID.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(8))
         return formatter.string(from: start) + "-" + id + "." + MotionRecordingFormat.fileExtension
     }
 
@@ -257,10 +257,15 @@ struct MotionRecordingStore {
     }
 
     /// Where a recording with this name belongs, or nil for a name that
-    /// isn't a plain recording file name. The name can come from the Watch.
+    /// `name(start:workoutID:)` could not have made. The name can come from
+    /// the Watch, and a delete request is compared with it.
     func destination(named name: String) -> URL? {
-        guard !name.hasPrefix("."), name.hasSuffix("." + MotionRecordingFormat.fileExtension),
-              name == URL(fileURLWithPath: name).lastPathComponent, !name.contains("/") else { return nil }
+        let ending = "." + MotionRecordingFormat.fileExtension
+        let parts = name.dropLast(ending.count).split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let shape = Array("00000000T000000Z".utf8)
+        guard name.hasSuffix(ending), parts.count == 2, parts[0].utf8.count == shape.count,
+              zip(parts[0].utf8, shape).allSatisfy({ $1 == 0x30 ? (0x30...0x39).contains($0) : $0 == $1 }),
+              parts[1].count <= 8, parts[1].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
         return directory.appendingPathComponent(name)
     }
 

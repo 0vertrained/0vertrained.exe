@@ -140,10 +140,20 @@ struct MotionRecordingTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: handed.path)
         precondition((try? store.adopt(handed, as: home)) == nil, "a read-only file can't be excluded")
         precondition(store.recordings().isEmpty && !FileManager.default.fileExists(atPath: handed.path))
-        // A name arrives from the Watch and must stay inside the folder.
-        for name in ["../escape.otmr", "nested/file.otmr", ".hidden.otmr", "recording.txt", ""] {
+        // A name arrives from the Watch. It must stay inside the folder, and
+        // be one the Watch's own naming makes, because a delete request
+        // goes by the order of the names.
+        for name in ["../escape.otmr", "nested/file.otmr", ".hidden.otmr", "recording.txt", "", "~.otmr", ".otmr", "x.otmr",
+                     "20270115T080000Z-AB12cd34.txt", "20270115T080000Z-AB12cd34", "\n20270115T080000Z-AB12cd34.otmr",
+                     "20270115T080000Z-AB12cd34.otmr\n", "20270115T080000Z-AB12cd345.otmr", "20270115T080000Z-AB/2cd34.otmr",
+                     "20270115T080000Z-AB..cd34.otmr", "2027011ST080000Z-AB12cd34.otmr", "20270115 080000Z-AB12cd34.otmr",
+                     "20270115T080000-AB12cd34.otmr", "20270115T080000ZAB12cd34.otmr", "20270115T080000Z-AB12cd3\u{E9}.otmr",
+                     "\u{0662}0270115T080000Z-AB12cd34.otmr"] {
             precondition(store.destination(named: name) == nil, name)
         }
+        precondition(store.destination(named: "20270115T080000Z-.otmr") != nil && store.destination(named: "20270115T080000Z-a.otmr") != nil)
+        let odd = MotionRecordingStore.name(start: Date(timeIntervalSince1970: wall), workoutID: "\u{E9}t\u{E9} \u{0663}/..-9z")
+        precondition(odd == "20270115T080000Z-t9z.otmr" && store.destination(named: odd) != nil, odd)
 
         // The folder may not be there yet when the first recording is handed over.
         let fresh = MotionRecordingStore(directory: folder.appendingPathComponent("fresh/MotionRecordings"), capBytes: 2500)
