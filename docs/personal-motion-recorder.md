@@ -53,6 +53,7 @@ The recorder also writes down which samples each reader was given, so the bench 
 - **iPhone only:** there is no button on the iPhone. Use the Watch as above, or delete the iPhone app.
 - **Mac:** delete `motion-recordings/`.
 - Deleting the app from a device deletes that device's recordings.
+- **Delete my account** in the app does not delete recordings, on either device. If a lifting workout is open on the Watch when the account is erased, the erase ends it, and its recording is closed and handed to the iPhone like any other. A recording holds the sets you logged and each lift's saved calibration, so delete the recordings yourself, as above.
 
 Delete the recordings before you put the public build back on a device. The public build contains none of this code, so it neither reads those files nor removes them.
 

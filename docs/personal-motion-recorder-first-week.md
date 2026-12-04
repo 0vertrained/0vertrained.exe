@@ -64,3 +64,4 @@ The report states the rules that decide which proposal a logged set is compared 
 - On the Watch, open **Motion recorder → Delete recordings**. That clears the Watch and tells the iPhone app to clear its copies. Open the iPhone app once afterwards so it receives the request.
 - On the Mac, delete `motion-recordings/`.
 - Before you go back to the public build on either device, delete the recordings first. The public build cannot see or remove them. Deleting the app from a device also removes them.
+- **Delete my account** in the app does not remove recordings. Delete them as above.
