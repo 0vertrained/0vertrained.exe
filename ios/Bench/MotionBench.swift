@@ -65,6 +65,8 @@ enum MotionBench {
 
     struct Workout {
         let file: String
+        /// The header's workout. An app restart splits one over two recordings.
+        var workoutID: String?
         var summary: [String] = []
         var repSets: [RepSet] = []
         var logged: [LoggedSet] = []
@@ -167,6 +169,7 @@ enum MotionBench {
 
         let start = events.first { $0.type == "recording_start" }
         let end = events.last { $0.type == "recording_end" }
+        workout.workoutID = start?.text("workout")
         workout.narrowed = end?.whole("narrowed") ?? 0
         // A workout becomes Free lifting a moment after it opens, so the Watch
         // says so in a label. The header knows only after the app restarted.
@@ -182,6 +185,7 @@ enum MotionBench {
         }
         workout.summary.append(heading)
         workout.summary.append("  " + signal(samples, start: start, end: end) +
+                               (end == nil ? " · no end label: the app stopped before this recording was closed" : "") +
                                (recording.complete ? "" : " · ends in a cut-short or damaged record; everything before it was read"))
         if !lags.isEmpty {
             workout.summary.append("  taps land \(Int((lag * 1000).rounded())) ms after the newest sample (median of \(lags.count))" +
@@ -455,6 +459,13 @@ enum MotionBench {
                 workouts.append(analyze(recording, file: url.lastPathComponent, timeZone: timeZone))
             } else {
                 unreadable.append(url.lastPathComponent)
+            }
+        }
+        // An app restart in the middle of a workout starts a new recording.
+        for (id, parts) in Dictionary(grouping: workouts.indices, by: { workouts[$0].workoutID ?? "" }) where !id.isEmpty && parts.count > 1 {
+            for (part, index) in parts.sorted().enumerated() {
+                workouts[index].summary[0] += " · part \(part + 1) of \(parts.count) of one workout"
+                workouts[index].summary.insert("  each part is read alone: a set done in one and logged in the next shows as a false proposal and a missed set", at: 1)
             }
         }
         lines += ["", "Workouts (\(workouts.count))",

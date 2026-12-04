@@ -225,6 +225,7 @@ struct MotionBenchTests {
         precondition(first.matches[1].bout.reps == 8 && first.unsure.isEmpty)
         precondition(first.lateLogs == 1, "set-2 came 20.5 s after set-1 with no proposal between them")
         precondition(first.summary.contains { $0.contains("logged sets 4 · proposals 4, 3 matched") }, "\(first.summary)")
+        precondition(!first.summary.joined().contains("no end label") && first.workoutID == "FIXTURE-PLANNED")
         let unguarded = MotionBench.bouts(in: workout.samples, activity: [])
         precondition(unguarded.count == 5, "without the walking signal the walk looks like a set: \(unguarded)")
 
@@ -292,6 +293,7 @@ struct MotionBenchTests {
 
         try late(motion.samples(), in: folder)
         try oneSet(in: folder)
+        try parts(in: folder)
 
         let report = MotionBench.report(folder: folder.appendingPathComponent("recordings"), timeZone: zone)
         /// The first line that starts this way, or the last: both tables have a row for all.
@@ -301,6 +303,7 @@ struct MotionBenchTests {
         }
         precondition(report.contains("Workouts (2)") && report.contains("Arms · planned · 2027-01-15 13:59:59 +06:00"), report)
         precondition(report.contains("Free lifting · Free lifting · 2027-01-16 14:00:00 +06:00"), report)
+        precondition(!report.contains(" of one workout"), "two workouts, each in one recording")
         // Each rep counter set has its own line, at the time Start was tapped.
         // On the second the Watch showed 5 and the replay counts 6.
         precondition(report.contains("    14:00:05  Dumbbell Curl  confirmed 6  Watch 6  replayed 6  tempo yes"), report)
@@ -312,6 +315,7 @@ struct MotionBenchTests {
         precondition(report.contains("  not attributed: 2 sets logged back to back with 1 proposal among them, so there is no telling which were missed"), report)
         precondition(report.contains("battery 90% to 88%") && report.contains("battery not recorded") && report.contains("0.0% missing"), report)
         precondition(report.contains("cut-short or damaged record") && report.contains("junk.otmr"), report)
+        precondition(report.components(separatedBy: "no end label: the app stopped before this recording was closed").count == 2, report)
         // Lift: sets, exact, within one, tempo, same as the Watch, then the
         // errors, which are the replay's and not the Watch's.
         precondition(Array(line("Dumbbell Curl").prefix(5)) == ["2", "1", "2", "1", "1"] && report.contains("-1 ×1  0 ×1"), report)
@@ -465,6 +469,27 @@ struct MotionBenchTests {
         let workout = MotionBench.analyze(try MotionRecording(contentsOf: url), file: "one-set", timeZone: zone)
         precondition(workout.repSets.count == 1 && workout.repSets[0].started == nil && workout.repSets[0].sameSamples)
         precondition(workout.summary.contains { $0.hasPrefix("    --:--:--  Dumbbell Curl  confirmed 6  Watch 6  replayed 6") }, "\(workout.summary)")
+        precondition(workout.summary.contains { $0.contains("no end label: the app stopped before this recording was closed") }, "\(workout.summary)")
+    }
+
+    /// The app restarted in the middle of a workout, so it is in two
+    /// recordings. The bench reads each alone and says they are one workout.
+    static func parts(in folder: URL) throws {
+        let split = folder.appendingPathComponent("split")
+        try FileManager.default.createDirectory(at: split, withIntermediateDirectories: true)
+        var motion = Motion()
+        motion.still(until: 2)
+        func header(_ workout: String, at seconds: Double) -> [String: Any] {
+            ["type": "recording_start", "t": boot - 0.5, "wall": wall + seconds, "v": 1, "rate": rate, "workout": workout,
+             "free": false, "title": "Legs", "battery": 0.5, "charging": false]
+        }
+        try write(split.appendingPathComponent("20270115T080000Z-FIXTURES.otmr"), motion.samples(), [header("FIXTURE-SPLIT", at: 0)])
+        try write(split.appendingPathComponent("20270115T083000Z-FIXTURES.otmr"), motion.samples(), [header("FIXTURE-SPLIT", at: 1800)])
+        try write(split.appendingPathComponent("20270115T100000Z-FIXTUREW.otmr"), motion.samples(), [header("FIXTURE-WHOLE", at: 7200)])
+        let lines = MotionBench.report(folder: split, timeZone: zone).components(separatedBy: "\n")
+        precondition(lines.contains { $0.hasSuffix("14:00:00 +06:00 · part 1 of 2 of one workout") }, "\(lines)")
+        precondition(lines.contains { $0.hasSuffix("14:30:00 +06:00 · part 2 of 2 of one workout") }, "\(lines)")
+        precondition(lines.filter { $0.contains(" of one workout") }.count == 2 && lines.filter { $0.contains("each part is read alone") }.count == 2, "\(lines)")
     }
 
     static func git(_ arguments: [String], in folder: URL) throws {
@@ -499,6 +524,6 @@ struct MotionBenchTests {
         matching()
         try bench(in: folder)
         try ignoring(in: folder)
-        print("Motion bench rep replay, learned calibration, free-lift matching, sets logged late, runs short of a proposal, walking signal, clock repair and repository warning fixtures passed")
+        print("Motion bench rep replay, learned calibration, free-lift matching, sets logged late, runs short of a proposal, split workouts, walking signal, clock repair and repository warning fixtures passed")
     }
 }
