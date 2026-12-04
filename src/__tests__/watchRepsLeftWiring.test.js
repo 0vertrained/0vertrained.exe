@@ -34,7 +34,7 @@ const body = (source, signature) => {
 };
 const count = (text, part) => text.split(part).length - 1;
 
-describe("reps left on the Watch: what leaves it", () => {
+describe("reps left on the Watch: what a set keeps and what leaves", () => {
   const mirror = swift("WatchLiftMirror.swift");
 
   it("sends the iPhone live view the numbers of the lift's fields, not everything the set keeps", () => {
@@ -54,5 +54,28 @@ describe("reps left on the Watch: what leaves it", () => {
     const draft = body(mirror, /func updateDraft\(for key: ExerciseKey, index: Int, edits: \[String: Double\]\)/);
     expect(draft).toContain("let visible = edits.filter { edit in state.fields.contains { $0.prop == edit.key } }");
     expect(draft).toContain("draft = WristDraft(cursor: state.cursor, revision: UUID().uuidString, values: visible)");
+  });
+
+  it("queues and sends a logged set with the numbers the card passed in, while the Watch's copy keeps its reps left", () => {
+    const logged = body(swift("SessionStore.swift"), /func logSet\(_ key: ExerciseKey, setIndex: Int, values: \[String: Double\]\) -> String\?/);
+    // The Watch's own copy of the set keeps the reps left it carries when
+    // the card sends none, as the phone's does (replaceValues, in the fixture).
+    expect(logged).toContain("exercise.sets[setIndex].replaceValues(values)");
+    // That kept value must stay here. The set waiting for the phone and the
+    // event the phone gets are built from what was passed in, so reps left
+    // goes only when the athlete tapped a choice.
+    expect(logged).toMatch(/journal\.pending\.append\(PendingSet\([^()]*\bvalues: values,[^()]*\)\)/);
+    expect(logged).toMatch(/let event = SetEvent\([^()]*\bvalues: values,[^()]*\)/);
+    // And nothing in the function reads a set's values back or assigns them
+    // whole, which is how a kept value would get out or be lost.
+    expect(logged).not.toContain(".values");
+  });
+
+  it("keeps a set's reps left when the iPhone live view changes its target numbers", () => {
+    const target = body(swift("SessionStore.swift"), /func setNextMirrorTarget\(_ key: ExerciseKey, index: Int, values: \[String: Double\]\) -> Bool/);
+    // The live view sends the fields only, so plain assignment here would
+    // erase a reps left the phone still holds for the set.
+    expect(target).toContain("exercise.sets[index].replaceValues(values)");
+    expect(target).not.toContain(".values");
   });
 });
