@@ -83,6 +83,10 @@ struct WatchGymTests {
         for unusable in [-1, Double.nan, Double.infinity] {
             precondition(RepsLeft(stored: unusable, tapped: unusable) == RepsLeft(stored: nil, tapped: nil))
         }
+        // A choice leaves the set's numbers as they came, so the line saying
+        // where they came from stays and the row doesn't move when tapped.
+        precondition(!RepsLeft.changesNumbers([:]) && !RepsLeft.changesNumbers(["rir": 1]))
+        precondition(RepsLeft.changesNumbers(["reps": 7]) && RepsLeft.changesNumbers(["rir": 1, "weight": 105]))
 
         // A set's own reps left stays with it through new numbers and an undo,
         // as it does on the phone, so the reopened set lights the same choice.

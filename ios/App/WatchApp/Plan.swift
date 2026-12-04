@@ -321,6 +321,14 @@ struct RepsLeft: Equatable {
         tapped = choice == selected || choice == kept ? nil : choice
     }
 
+    /// Whether the card's edits change the set's own numbers. A choice here
+    /// is kept among those edits but isn't one of them: the numbers are still
+    /// from where the card says, so that line stays, and the row and Log set
+    /// below it don't move under the finger.
+    static func changesNumbers(_ edits: [String: Double]) -> Bool {
+        edits.keys.contains { $0 != "rir" }
+    }
+
     static func label(_ choice: Int) -> String {
         choice >= 4 ? "4+" : String(choice)
     }

@@ -97,7 +97,7 @@ struct SetLoggerView: View {
                     }
                 }
 
-                if let label = current.sourceLabel, !isEdited(current),
+                if let label = current.sourceLabel, !numbersEdited(current),
                    label != "Target" || exercise.sets[current.index].target == nil {
                     Text("From \(label.lowercased())")
                         .font(.footnote)
@@ -328,6 +328,11 @@ struct SetLoggerView: View {
 
     private func isEdited(_ current: SetState) -> Bool {
         editsFor == setKey(current) && !edits.isEmpty
+    }
+
+    /// A reps-left choice alone leaves the numbers as they came.
+    private func numbersEdited(_ current: SetState) -> Bool {
+        editsFor == setKey(current) && RepsLeft.changesNumbers(edits)
     }
 
     private func value(_ field: PlanField, current: SetState) -> Double {
