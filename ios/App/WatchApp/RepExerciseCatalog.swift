@@ -82,6 +82,10 @@ enum RepMotionExercise: String, CaseIterable, Codable {
     /// direction of travel on the first half of a rep from its given start.
     /// A hold at the far end can close the stroke before the return, so lifts
     /// defined by one (pause squat, paused bench press, box squat) stay out.
+    /// Floor presses are counted even so; the dumbbell one had already shipped
+    /// when the barbell one was added. The upper arms come to rest on the floor
+    /// each rep, and a held stop there can drop the rep as it does for those
+    /// lifts. They are the first lifts to check on a wrist.
     var verticalStart: Int? {
         switch self {
         case .backSquat, .frontSquat, .gobletSquat, .benchPress, .dumbbellBenchPress, .floorPress,
