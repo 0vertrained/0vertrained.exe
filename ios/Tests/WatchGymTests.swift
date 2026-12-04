@@ -99,6 +99,17 @@ struct WatchGymTests {
         // below it: 2.5 reps left is 2 whole ones, not 3.
         precondition(RepsLeft(stored: 2.5, tapped: nil).stored == 2 && RepsLeft(stored: 2.5, tapped: nil).selected == 2)
         precondition(RepsLeft(stored: 0.5, tapped: nil).selected == 0 && RepsLeft(stored: 3.9, tapped: nil).selected == 3)
+        // A fraction of 4 or more, which the phone sends as it is, counts as
+        // its whole part and lights 4+ as it does on the phone. A tap on the
+        // lit 4+ takes nothing, so the set keeps what it holds, and another
+        // choice is taken as the athlete's.
+        var above = RepsLeft(stored: 4.5, tapped: nil)
+        precondition(above.stored == 4 && above.selected == 4 && above.value == 4)
+        precondition(above.spokenValue(target: "2") == "4 or more")
+        above.tap(4)
+        precondition(above.tapped == nil)
+        above.tap(2)
+        precondition(above.tapped == 2)
         // Only the five choices can be tapped. No screen makes another value
         // today; one that turned up would be dropped, not sent with the set.
         precondition(RepsLeft.choices.allSatisfy { RepsLeft(stored: nil, tapped: Double($0)).tapped == $0 })

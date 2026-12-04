@@ -150,6 +150,14 @@ describe("adaptive custom plans on Watch", () => {
     expect(press.sets.map(set => set.sourceLabel)).toEqual(["Last time", "Last time", "Last time"]);
     expect(press.sets.map(set => set.values)).toEqual([
       { weight: 60, reps: 8, rir: 0 }, { weight: 60, reps: 8 }, { weight: 60, reps: 8, rir: 3 }]);
+    // The same rule as for any other set decides what is sent: a fraction
+    // below 4 stays behind, and a number of 4 or more goes as it is.
+    const other = { ...data, [DAY]: { workout: { exercises: { "Bench Press": { performedName: "Dumbbell Bench Press",
+      sets: [{ rir: "2.5" }, { rir: "12" }, { rir: "4.5" }] } } } } };
+    const again = buildWatchPlan({ data: other, program: custom, dateKey: DAY }).sessions[0].exercises[0];
+    expect(again.sets.map(set => set.sourceLabel)).toEqual(["Last time", "Last time", "Last time"]);
+    expect(again.sets.map(set => set.values)).toEqual([
+      { weight: 60, reps: 8 }, { weight: 60, reps: 8, rir: 12 }, { weight: 60, reps: 8, rir: 4.5 }]);
   });
 
   it("a shared rest verdict also clears the day's planned run on the watch", () => {
@@ -374,19 +382,24 @@ describe("Watch lifting guidance", () => {
     expect(after.values).not.toHaveProperty("rir");
   });
 
-  it("sends the Watch a set's reps left only when it is a whole number from 0 up", () => {
+  it("sends the Watch a set's reps left only when it is a whole number from 0 up or any number of 4 or more", () => {
     const sent = rir => buildWatchPlan({ program: prescribed, dateKey: DAY, data: { ...data, [DAY]: { workout: { exercises: { "Bench Press": { sets: [
       { weight: "170", reps: "7", rir, done: true }, { weight: "170", reps: "7", rir }] } } } } } })
       .sessions[0].exercises[0].sets.slice(0, 2).map(set => set.values);
-    // The phone lights no choice for 2.5, 0.5 or -1. The Watch would light
-    // the choice below a fraction and ignore a tap on it, so neither a done
-    // set nor an open one sends such a value.
-    for (const rir of ["2.5", "0.5", "-1", 2.5, -1]) {
+    // The phone lights no choice for a fraction below 4 or a negative. The
+    // Watch would light the choice below such a fraction and ignore a tap on
+    // it, so neither a done set nor an open one sends such a value, held as
+    // text or as a number.
+    for (const rir of ["2.5", "0.5", "3.9", "-1", "-0.5", 2.5, 3.9, -1]) {
       expect(sent(rir), `rir ${JSON.stringify(rir)}`).toEqual([{ weight: 170, reps: 7 }, { weight: 170, reps: 7 }]);
     }
-    // A whole number above the five choices still goes as it is.
-    expect(sent("12")).toEqual([{ weight: 170, reps: 7, rir: 12 }, { weight: 170, reps: 7, rir: 12 }]);
-    expect(sent("0")).toEqual([{ weight: 170, reps: 7, rir: 0 }, { weight: 170, reps: 7, rir: 0 }]);
+    // A whole number from 0 up goes as it is, however far above the five
+    // choices. So does a fraction of 4 or more: the phone lights 4+ for it,
+    // and the Watch does too and leaves the number alone when 4+ is tapped.
+    for (const [rir, number] of [["4.5", 4.5], [4.5, 4.5], ["7.25", 7.25], ["12", 12], [12, 12], ["0", 0], [0, 0],
+      ["1000", 1000], [1000, 1000], ["4", 4]]) {
+      expect(sent(rir), `rir ${JSON.stringify(rir)}`).toEqual([{ weight: 170, reps: 7, rir: number }, { weight: 170, reps: 7, rir: number }]);
+    }
   });
 
   it("stores reps left from the Watch only as a whole number from 0 to 10, and only for a lift with an effort target", () => {
