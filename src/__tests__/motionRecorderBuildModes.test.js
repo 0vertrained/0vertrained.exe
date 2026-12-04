@@ -45,6 +45,36 @@ function everyFile(dir = ".", found = [], own = false) {
 }
 
 /**
+ * For each line of a Swift file, whether it starts as code. A line that
+ * starts inside a block comment or a multi-line string is text to the
+ * compiler, whatever it looks like.
+ */
+function startsAsCode(source) {
+  const starts = [];
+  let comments = 0;
+  let text = false;
+  for (const line of source.split("\n")) {
+    starts.push(comments === 0 && !text);
+    let quoted = false;
+    for (let at = 0; at < line.length; at++) {
+      const two = line.slice(at, at + 2);
+      if (comments > 0) {
+        // Swift's block comments nest.
+        if (two === "/*") { comments++; at++; } else if (two === "*/") { comments--; at++; }
+      } else if (text) {
+        if (line.startsWith('"""', at)) { text = false; at += 2; } else if (line[at] === "\\") at++;
+      } else if (quoted) {
+        if (line[at] === "\\") at++; else if (line[at] === '"') quoted = false;
+      } else if (two === "//") break;
+      else if (two === "/*") { comments = 1; at++; }
+      else if (line.startsWith('"""', at)) { text = true; at += 2; }
+      else if (line[at] === '"') quoted = true;
+    }
+  }
+  return starts;
+}
+
+/**
  * Every line of a Swift file that names the recorder or its condition where
  * it must not. Only the first branch of `#if MOTION_RECORDER && DEBUG` may
  * name the recorder's types, which all start with MotionRecord.
@@ -52,17 +82,20 @@ function everyFile(dir = ".", found = [], own = false) {
 function recorderLeaks(source) {
   const leaks = [];
   const open = [];
+  const code = startsAsCode(source);
   source.split("\n").forEach((text, index) => {
     const line = text.trim();
-    if (line.startsWith("#if ")) open.push({ recorder: line === CONDITION, first: true });
-    else if (line.startsWith("#elseif ") || line === "#else") { if (open.length) open[open.length - 1].first = false; }
-    else if (line === "#endif") open.pop();
+    // A condition written inside a comment or a string guards nothing.
+    const directive = code[index] ? line : "";
+    if (directive.startsWith("#if ")) open.push({ recorder: directive === CONDITION, first: true });
+    else if (directive.startsWith("#elseif ") || directive === "#else") { if (open.length) open[open.length - 1].first = false; }
+    else if (directive === "#endif") open.pop();
     const inside = open.some(block => block.recorder && block.first);
     const closing = open.length > 0 && open[open.length - 1].recorder && !open[open.length - 1].first;
     if (line.includes(FLAG)) {
       // The condition is only ever written in full. `#elseif MOTION_RECORDER`
       // and its #error are what make a build with the condition and no DEBUG fail.
-      const allowed = line === CONDITION || (closing && (line === `#elseif ${FLAG}` || line.startsWith(`#error("${FLAG} is for the personal debug build only.`)));
+      const allowed = code[index] && (line === CONDITION || (closing && (line === `#elseif ${FLAG}` || line.startsWith(`#error("${FLAG} is for the personal debug build only.`))));
       if (!allowed) leaks.push(`${index + 1}: ${line}`);
     } else if (/MotionRecord/.test(line) && !inside) leaks.push(`${index + 1}: ${line}`);
   });
@@ -193,6 +226,27 @@ describe("motion recorder build modes", () => {
       expect(recorderLeaks(`${line}\n#endif\n`), line).toHaveLength(1);
     }
     expect(recorderLeaks(`${CONDITION}\n#elseif ${FLAG}\n#error("${FLAG} is for the personal debug build only. Take it out of this build configuration.")\n#endif\n`)).toEqual([]);
+  });
+
+  it("does not take a condition inside a comment or a string for a real one", () => {
+    const call = "let recorder = MotionRecorder.shared";
+    // The compiler sees the call with no condition round it. Both the
+    // condition that is only text and the call are reported.
+    for (const [opening, closing] of [["/*", "*/"], ["/* a /* b */", "*/"], ['let note = """', '"""'], ["/* a", "b */"]]) {
+      const source = `${opening}\n${CONDITION}\n${closing}\n${call}\n${opening}\n#endif\n${closing}\n`;
+      expect(recorderLeaks(source), opening).toEqual([`2: ${CONDITION}`, `4: ${call}`]);
+    }
+    // A real block's end hidden the same way does not close it.
+    expect(recorderLeaks(`${CONDITION}\n/*\n#endif\n*/\n${call}\n#endif\n`)).toEqual([]);
+    expect(recorderLeaks(`${CONDITION}\n/*\n#else\n*/\n${call}\n#endif\n${call}\n`)).toEqual([`7: ${call}`]);
+    // What only looks like the start of a comment or of a long string is neither.
+    for (const line of ['let path = "/*"', 'let path = "a // b /* c"', "let half = 1 // then /* nothing", 'let quote = "\\"/*"', '/* one line */ let empty = """ """']) {
+      expect(recorderLeaks(`${line}\n${CONDITION}\n${call}\n#endif\n`), line).toEqual([]);
+      expect(recorderLeaks(`${CONDITION}\n${line}\n#endif\n${call}\n`), line).toEqual([`4: ${call}`]);
+    }
+    // A comment in the real block may name the recorder; one outside may not.
+    expect(recorderLeaks(`${CONDITION}\n/*\n see MotionRecordingStore\n*/\n#endif\n`)).toEqual([]);
+    expect(recorderLeaks("/*\n see MotionRecordingStore\n*/\n")).toEqual(["2: see MotionRecordingStore"]);
   });
 
   it("keeps every Swift use of the recorder inside the condition", () => {
