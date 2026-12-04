@@ -393,8 +393,11 @@ describe("native Health and Watch session handling", () => {
     const file = ios("WatchApp/MotionAccess.swift");
     expect(nativeTargets().filter(target => target.sources.includes(file)).map(target => target.name)).toEqual(["WatchApp"]);
     expect(readFileSync(ios("App.xcodeproj/project.pbxproj"), "utf8").match(/MotionAccess\.swift in Sources \*\/ = \{isa = PBXBuildFile;/g)).toHaveLength(1);
-    expect(readFileSync(join(root, "scripts/test-watch-workouts.sh"), "utf8")).toContain(
+    const script = readFileSync(join(root, "scripts/test-watch-workouts.sh"), "utf8");
+    expect(script).toContain(
       '\n"$out/free-motion"\nswiftc ios/App/WatchApp/MotionAccess.swift ios/Tests/MotionAccessTests.swift -o "$out/motion-access"\n"$out/motion-access"\n');
+    // The script stops at the first fixture that fails, so a failing one can't be passed over.
+    expect(script.startsWith("#!/bin/sh\nset -eu\n")).toBe(true);
 
     // Checking asks the system for its two answers and touches nothing else in Core Motion. It makes
     // no manager, so a check can't start a sensor or put the system's question by itself.
@@ -420,6 +423,10 @@ describe("native Health and Watch session handling", () => {
       + String.raw`return answers\.contains\(\.allowed\) \? \.allowed : \.notAsked\s*$`));
     expect(body(access, /func step\(canAsk: Bool\) -> Step/)).toMatch(
       /^\s*switch self \{\s+case \.off: return \.stop\s+case \.allowed: return \.read\s+case \.notAsked: return canAsk \? \.wait : \.read\s+\}\s*$/);
+    // Both readers compare the step with ==. The step is a plain list of three, and no function in the file
+    // writes a comparison of its own, so == is the one Swift makes for it.
+    expect(access).toContain("enum Step: Equatable { case stop, read, wait }\n");
+    expect(access).not.toMatch(/\bfunc\s*(?:==|!=|~=)/);
     // The fixture that runs the rule still tries every pair of answers and every step, with no branch or early way out.
     const fixture = stripComments(readFileSync(join(root, "ios/Tests/MotionAccessTests.swift"), "utf8"));
     expect(fixture).toMatch(/for activity in Answer\.allCases \{\s+for sensors in sensorAnswers \{[^}]*\bprecondition\(decided == expected, /);
@@ -483,6 +490,14 @@ describe("native Health and Watch session handling", () => {
     // device motion is running is declared, set where it starts, read by the re-check and cleared in stop().
     expect(session.match(/\baccessCheck\b/g)).toHaveLength(5);
     expect(session.match(/\breading\b/g)).toHaveLength(4);
+    // stop() is these lines and no others, so it has no early way out that leaves a sensor running. A found
+    // set ends the listening through it, and Retry detection goes back to the start, where the answer is read.
+    expect(body(session, /func stop\(\)/)).toMatch(new RegExp(
+      String.raw`^\s*startupTimeout\?\.cancel\(\)\s+startupTimeout = nil\s+accessCheck\?\.cancel\(\)\s+accessCheck = nil\s+`
+      + String.raw`reading = false\s+capture = nil\s+owner = nil\s+motion\.stopDeviceMotionUpdates\(\)\s+activity\.stopActivityUpdates\(\)\s+`
+      + String.raw`isListening = false\s+candidate = nil\s+status = "Ready"\s*$`));
+    expect(body(session, /private func offer\(/)).toMatch(/owned\.sourceOwner = owner\s+stop\(\)\s+status = "Set ready to review"\s+candidate = owned\s*$/);
+    expect(code["WatchApp/FreeLiftWatchView.swift"]).toContain('Button("Retry detection") { store.listenForFreeSet() }');
 
     // The rep counter can't put the system's question, so only off stops it: at Start, again where the
     // sensor starts (up to 5 seconds later), and on every 50th sample (2 seconds at 25 Hz) after that.
@@ -510,6 +525,11 @@ describe("native Health and Watch session handling", () => {
     // The count of samples is declared, set to zero for each count, added to and looked at, and nothing else
     // can hold it back from the 50th.
     expect(counter.match(/\bsamples\b/g)).toHaveLength(4);
+    // Every way a count ends stops the sensor first. A failure then sets its text and the phase that shows
+    // it, the review reads the detector only after the stop, and stopUpdates has no way out before the stop.
+    expect(body(counter, /private func fail\(_ explanation: String\)/)).toMatch(/^\s*stopUpdates\(\)\s+message = explanation\s+phase = \.unavailable\s*$/);
+    expect(body(counter, /func review\(interruption: Bool = false\)/)).toMatch(/^\s*guard phase == \.counting else \{ return \}\s+stopUpdates\(\)\s/);
+    expect(body(counter, /func stopUpdates\(\)/)).toMatch(/^\s*generation \+= 1\s+timeout\?\.cancel\(\)\s+timeout = nil\s+motion\.stopDeviceMotionUpdates\(\)\s*$/);
 
     // What each reader can say. The off text is the shared one wherever off is the cause, and no
     // other hint blames Motion access: with access off, the off text is what shows.
