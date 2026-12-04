@@ -147,43 +147,46 @@ enum RepMotionExercise: String, CaseIterable, Codable {
         }
     }
 
+    /// Other names that open a lift's counter. The fixture reads this list,
+    /// because a name given to two lifts would silently open the later one.
+    static let aliases: [(Self, [String])] = [
+        (.alternatingCurl, ["DB Alternating Curl", "Alternating DB Biceps Curl"]),
+        (.hammerCurl, ["Dumbbell Hammer Curl"]),
+        (.lateralRaise, ["Dumbbell Lateral Raise"]),
+        (.ezBarCurl, ["EZ Curl"]),
+        (.rearDeltFly, ["Bent-Over DB Reverse Fly", "DB Rear Delt Fly"]),
+        (.tricepsPushdown, ["Cable Triceps Pushdown", "Cable Pushdown (Any Handle)"]),
+        (.ropePushdown, ["Rope Triceps Pushdown"]),
+        (.overheadDumbbellExtension, ["Overhead DB Triceps Extension", "DB Overhead Triceps Extension"]),
+        (.overheadCableExtension, ["Overhead Cable Extension", "Cable Overhead Triceps Extension"]),
+        (.backSquat, ["Barbell Back Squat"]),
+        (.frontSquat, ["Barbell Front Squat"]),
+        (.benchPress, ["Bench Press"]),
+        (.overheadPress, ["Barbell Overhead Press", "Standing Overhead Press"]),
+        (.standingDumbbellPress, ["Standing DB Shoulder Press"]),
+        (.seatedDumbbellPress, ["Seated DB Shoulder Press"]),
+        (.barbellCurl, ["Straight Bar Curl"]),
+        (.reverseEzBarCurl, ["Overhand Curl"]),
+        (.ropeHammerCurl, ["Cable Hammer Curl"]),
+        (.spiderCurl, ["Prone Incline Curl"]),
+        (.lowBarBackSquat, ["Low Bar Squat"]),
+        (.safetyBarSquat, ["SSB Squat", "Safety Squat Bar"]),
+        (.smithMachineSquat, ["Smith Squat"]),
+        (.inclineDumbbellPress, ["Incline Dumbbell Bench Press"]),
+        (.inclineBenchPress, ["Incline Bench Press", "Incline Bench"]),
+        (.closeGripBenchPress, ["Close-Grip Bench", "CGBP"]),
+        (.declineBenchPress, ["Decline Barbell Bench"]),
+        (.neutralGripDumbbellBenchPress, ["Neutral-Grip Dumbbell Press"]),
+        (.smithMachineBenchPress, ["Smith Bench"]),
+        (.inclineSmithMachinePress, ["Incline Smith Press", "Smith Incline Bench"]),
+        (.seatedBarbellPress, ["Seated Barbell Shoulder Press"]),
+        (.arnoldPress, ["Rotating Dumbbell Press"]),
+        (.smithMachineShoulderPress, ["Smith Overhead Press"]),
+        (.zPress, ["Seated Floor Overhead Press"])
+    ]
+
     private static let byName: [String: Self] = {
         var matches = Dictionary(uniqueKeysWithValues: allCases.map { (normalize($0.rawValue), $0) })
-        let aliases: [(Self, [String])] = [
-            (.alternatingCurl, ["DB Alternating Curl", "Alternating DB Biceps Curl"]),
-            (.hammerCurl, ["Dumbbell Hammer Curl"]),
-            (.lateralRaise, ["Dumbbell Lateral Raise"]),
-            (.ezBarCurl, ["EZ Curl"]),
-            (.rearDeltFly, ["Bent-Over DB Reverse Fly", "DB Rear Delt Fly"]),
-            (.tricepsPushdown, ["Cable Triceps Pushdown", "Cable Pushdown (Any Handle)"]),
-            (.ropePushdown, ["Rope Triceps Pushdown"]),
-            (.overheadDumbbellExtension, ["Overhead DB Triceps Extension", "DB Overhead Triceps Extension"]),
-            (.overheadCableExtension, ["Overhead Cable Extension", "Cable Overhead Triceps Extension"]),
-            (.backSquat, ["Barbell Back Squat"]),
-            (.frontSquat, ["Barbell Front Squat"]),
-            (.benchPress, ["Bench Press"]),
-            (.overheadPress, ["Barbell Overhead Press", "Standing Overhead Press"]),
-            (.standingDumbbellPress, ["Standing DB Shoulder Press"]),
-            (.seatedDumbbellPress, ["Seated DB Shoulder Press"]),
-            (.barbellCurl, ["Straight Bar Curl"]),
-            (.reverseEzBarCurl, ["Overhand Curl"]),
-            (.ropeHammerCurl, ["Cable Hammer Curl"]),
-            (.spiderCurl, ["Prone Incline Curl"]),
-            (.lowBarBackSquat, ["Low Bar Squat"]),
-            (.safetyBarSquat, ["SSB Squat", "Safety Squat Bar"]),
-            (.smithMachineSquat, ["Smith Squat"]),
-            (.inclineDumbbellPress, ["Incline Dumbbell Bench Press"]),
-            (.inclineBenchPress, ["Incline Bench Press", "Incline Bench"]),
-            (.closeGripBenchPress, ["Close-Grip Bench", "CGBP"]),
-            (.declineBenchPress, ["Decline Barbell Bench"]),
-            (.neutralGripDumbbellBenchPress, ["Neutral-Grip Dumbbell Press"]),
-            (.smithMachineBenchPress, ["Smith Bench"]),
-            (.inclineSmithMachinePress, ["Incline Smith Press", "Smith Incline Bench"]),
-            (.seatedBarbellPress, ["Seated Barbell Shoulder Press"]),
-            (.arnoldPress, ["Rotating Dumbbell Press"]),
-            (.smithMachineShoulderPress, ["Smith Overhead Press"]),
-            (.zPress, ["Seated Floor Overhead Press"])
-        ]
         for (exercise, names) in aliases {
             for name in names { matches[normalize(name)] = exercise }
         }

@@ -11,6 +11,11 @@ struct RepExerciseCatalogTests {
             precondition(!exercise.startCue.isEmpty)
             if exercise.verticalStart == nil { precondition((30...90).contains(exercise.riseAngle)) }
         }
+        // A later alias replaces an earlier one with the same normalized name
+        // without a trap, so every listed alias must still open its own lift.
+        for (exercise, names) in RepMotionExercise.aliases {
+            for name in names { precondition(match(name) == exercise, "Alias opens another lift's counter: " + name) }
+        }
 
         let synonyms: [(String, RepMotionExercise)] = [
             ("  DB CURL  ", .curl), ("Hammer Curls", .hammerCurl), ("Incline Dumbbell Curl", .inclineCurl),
