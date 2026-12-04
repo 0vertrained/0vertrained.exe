@@ -146,4 +146,17 @@ describe("reps left on the Watch: the set card", () => {
       ".disabled(!isValid(exercise, current: current)) .doubleTapPresses() .wristWorkoutAction(");
     expect(body(swift("Ledger.swift"), /struct ChoiceButtonStyle: ButtonStyle/)).not.toMatch(shortcut);
   });
+
+  it("ticks only the chosen one of a row of choices", () => {
+    const style = body(swift("Ledger.swift"), /struct ChoiceButtonStyle: ButtonStyle/);
+    const from = style.indexOf("Image(systemName: \"checkmark\")");
+    const to = style.indexOf("configuration.label");
+    expect(from).toBeGreaterThan(-1);
+    expect(to).toBeGreaterThan(from);
+    // The tick is always laid out, so the row keeps its height, and shows
+    // only on the chosen one. It is what marks the choice without colour.
+    const tick = style.slice(from, to);
+    expect(tick).toContain(".opacity(selected ? 1 : 0)");
+    expect(count(tick, ".opacity(")).toBe(1);
+  });
 });
