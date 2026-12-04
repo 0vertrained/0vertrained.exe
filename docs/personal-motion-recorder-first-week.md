@@ -17,7 +17,7 @@ The first time a lifting workout starts, the Watch may ask for Motion & Fitness 
 
 Do a normal training week. Start workouts, log sets and use the rep counter exactly as you always do. Every lifting workout is recorded from start to end, and nothing asks for extra taps.
 
-Two things make the recordings more useful:
+Three things make the recordings more useful:
 
 - Use the rep counter on every lift that offers it, and correct the count before you confirm it. The confirmed count is what the detector is measured against.
 - Log each set when you finish it, before you start the next. When you can't, as in a superset, log the sets straight after one another, less than 20 seconds apart, in the order you did them. The bench gives sets logged that closely their movements in the order you logged them. Sets logged later and more slowly than that are compared with the wrong movements.

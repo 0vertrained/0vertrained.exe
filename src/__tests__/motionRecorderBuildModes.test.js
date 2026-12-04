@@ -28,8 +28,9 @@ function walk(dir, found = []) {
 // committed, wherever it sits: a Makefile at the top, a settings file in a
 // new folder, or one in a folder git ignores, such as Pods. Left out are
 // only what git ignores as installed or built output, test reports,
-// recordings and local secrets, the other working copies under .claude,
-// what Xcode keeps for one user, and pictures, sound, film and fonts.
+// recordings and local secrets, the .claude folder with its other working
+// copies, what Xcode keeps for one user, and pictures, sound, film, fonts,
+// PDFs, archives and logs.
 const IGNORED = new Set(["node_modules", ".git", ".claude", "dist", ".netlify", "coverage", "artifacts", "playwright-report", "test-results",
   "motion-recordings", "DerivedData", "xcuserdata", "ios/App/build", "ios/App/output"]);
 const OPAQUE = /\.(png|jpe?g|gif|webp|ico|icns|mp4|mov|mp3|wav|pdf|zip|gz|woff2?|ttf|otf|otmr|log)$/i;
