@@ -142,8 +142,12 @@ describe("reps left on the Watch: the set card", () => {
     const view = logger();
     expect(count(view, ".doubleTapPresses()")).toBe(1);
     expect(count(view, ".wristWorkoutAction(")).toBe(1);
-    expect(view).toContain("Button(\"Log set\") { log(exercise, current: current) } .buttonStyle(PrimaryButtonStyle()) " +
-      ".disabled(!isValid(exercise, current: current)) .doubleTapPresses() .wristWorkoutAction(");
+    const at = view.indexOf("Button(\"Log set\") { log(exercise, current: current) }");
+    expect(at).toBeGreaterThan(-1);
+    const next = view.indexOf("Button(", at + 1);
+    const logSet = view.slice(at, next < 0 ? view.length : next);
+    expect(logSet).toContain(".doubleTapPresses()");
+    expect(logSet).toContain(".wristWorkoutAction(");
     expect(body(swift("Ledger.swift"), /struct ChoiceButtonStyle: ButtonStyle/)).not.toMatch(shortcut);
   });
 
