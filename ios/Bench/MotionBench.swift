@@ -12,6 +12,9 @@ enum MotionBench {
     /// A proposal belongs to a logged set when its movement ended within
     /// this long before the set was logged.
     private static let matchWindow = 120.0
+    /// The end of a movement is the detector's estimate, so it may fall this
+    /// long after the set was logged.
+    private static let grace = 2.0
     /// Sets logged less than this long after the one before them were logged
     /// back to back: no set was done in between.
     private static let backToBack = 20.0
@@ -45,6 +48,18 @@ enum MotionBench {
         let reps: Int
     }
 
+    /// A back-to-back run with fewer proposals than sets and more than one
+    /// way to pair them, so there is no telling which set was missed.
+    struct Unsure {
+        let sets: [LoggedSet]
+        let bouts: [Bout]
+    }
+
+    struct Matching {
+        var pairs: [(set: LoggedSet, bout: Bout)] = []
+        var unsure: [Unsure] = []
+    }
+
     struct Workout {
         let file: String
         var summary: [String] = []
@@ -52,6 +67,7 @@ enum MotionBench {
         var logged: [LoggedSet] = []
         var bouts: [Bout] = []
         var matches: [(set: LoggedSet, bout: Bout)] = []
+        var unsure: [Unsure] = []
         var walkingRecorded = false
         var offered = 0
         /// Offers confirmed, and those of them that waited while the replay
@@ -136,7 +152,9 @@ enum MotionBench {
         }
         workout.walkingRecorded = !activity.isEmpty
         workout.bouts = bouts(in: samples, activity: activity)
-        workout.matches = match(workout.logged, workout.bouts)
+        let matching = match(workout.logged, workout.bouts)
+        workout.matches = matching.pairs
+        workout.unsure = matching.unsure
         // The Watch does not listen while an offer waits, but the replay does.
         workout.waited = waits.filter { wait in workout.bouts.contains { $0.end > wait.offered && $0.end <= wait.confirmed } }.count
 
@@ -165,10 +183,18 @@ enum MotionBench {
         workout.summary.append("  rep counter sets \(workout.repSets.count) · logged sets \(workout.logged.count) · " +
                                "proposals \(workout.bouts.count), \(workout.matches.count) matched · walking signal " +
                                (workout.walkingRecorded ? "recorded" : "not recorded"))
-        let missed = workout.logged.filter { set in !workout.matches.contains { $0.set.id == set.id } }
+        let unsure = (sets: workout.unsure.flatMap(\.sets), bouts: workout.unsure.reduce(0) { $0 + $1.bouts.count })
+        // Counted, as the totals are, so each line adds up to its sets.
+        func missed(_ include: (LoggedSet) -> Bool) -> Int {
+            workout.logged.filter(include).count - workout.matches.filter { include($0.set) }.count - unsure.sets.filter(include).count
+        }
         workout.summary.append("  free-lift detector: reps error on matched sets \(spread(errors(workout.matches))) · " +
-                               "false proposals \(workout.bouts.count - workout.matches.count) · missed sets \(missed.count) " +
-                               "(\(missed.filter(\.named).count) with a named counter, \(missed.filter { !$0.named }.count) without)")
+                               "false proposals \(workout.bouts.count - workout.matches.count - unsure.bouts) · missed sets \(missed { _ in true }) " +
+                               "(\(missed(\.named)) with a named counter, \(missed { !$0.named }) without)")
+        if !unsure.sets.isEmpty {
+            workout.summary.append("  not attributed: \(unsure.sets.count) sets logged back to back with \(unsure.bouts) " +
+                                   "\(unsure.bouts == 1 ? "proposal" : "proposals") among them, so there is no telling which were missed")
+        }
         // One line for each rep counter set, to find the ones noted by hand.
         clock.dateFormat = "HH:mm:ss"
         workout.summary += table(workout.repSets.map { set in
@@ -283,39 +309,50 @@ enum MotionBench {
 
     /// Each logged set takes the latest unclaimed proposal whose movement
     /// ended after the set before it was logged, and inside the window.
-    /// Sets logged back to back were all done before the first of them was
-    /// logged. They are given proposals in the order they were logged, so
-    /// the first one logged does not take the last movement.
-    static func match(_ sets: [LoggedSet], _ bouts: [Bout]) -> [(set: LoggedSet, bout: Bout)] {
+    /// Sets logged back to back are given proposals in the order they were
+    /// logged, so the first one logged does not take the last movement.
+    /// When such a run is short of a proposal and more than one pairing
+    /// fits, none of its sets is paired: any choice would be a guess.
+    static func match(_ sets: [LoggedSet], _ bouts: [Bout]) -> Matching {
         var free = bouts.sorted { $0.end < $1.end }
-        var matches: [(set: LoggedSet, bout: Bout)] = []
+        var result = Matching()
         var previous = -Double.infinity
         for run in runs(sets) {
             let after = previous
             func fits(_ bout: Bout, _ set: LoggedSet) -> Bool {
-                // Two seconds of grace: the movement's end is the detector's estimate.
-                bout.end > max(after, set.time - matchWindow) && bout.end <= set.time + 2
+                bout.end > max(after, set.time - matchWindow) && bout.end <= set.time + grace
             }
             // From the last set back, each takes the latest proposal that
             // ended before the one the set after it took. That pairs as
-            // many of the run's sets as can be, with its latest proposals.
-            var taken: [Int] = []
-            for set in run.reversed() {
-                if let index = free[..<(taken.last ?? free.count)].lastIndex(where: { fits($0, set) }) { taken.append(index) }
+            // many of the run's sets as can be, with its latest proposals,
+            // and keeps the sets and their proposals in the same order.
+            var taken: [(set: Int, bout: Int)] = []
+            for (position, set) in run.enumerated().reversed() {
+                if let index = free[..<(taken.last?.bout ?? free.count)].lastIndex(where: { fits($0, set) }) { taken.append((position, index)) }
             }
-            // Those proposals then go to the sets in the order they were
-            // logged, so when there are too few the last sets go without.
-            var given: [Int] = []
-            for set in run {
-                if let index = taken.last, fits(free[index], set) {
-                    matches.append((set, free[index]))
-                    given.append(taken.removeLast())
-                }
+            if taken.count == run.count || pairings(taken.reversed().map { free[$0.bout] }, run, fits) == 1 {
+                for pair in taken.reversed() { result.pairs.append((run[pair.set], free[pair.bout])) }
+            } else {
+                result.unsure.append(Unsure(sets: run, bouts: taken.reversed().map { free[$0.bout] }))
             }
-            for index in given.reversed() { free.remove(at: index) }
+            // Latest first, so the places of the earlier ones do not move.
+            for pair in taken { free.remove(at: pair.bout) }
             previous = run[run.count - 1].time
         }
-        return matches
+        return result
+    }
+
+    /// How many ways the proposals can each go to a set of their own with
+    /// both kept in order, counted no further than two.
+    private static func pairings(_ bouts: [Bout], _ sets: [LoggedSet], _ fits: (Bout, LoggedSet) -> Bool) -> Int {
+        // ways[n]: the ways to place the first n proposals among the sets so far.
+        var ways = [1] + Array(repeating: 0, count: bouts.count)
+        for set in sets {
+            for placed in stride(from: bouts.count, to: 0, by: -1) where fits(bouts[placed - 1], set) {
+                ways[placed] = min(2, ways[placed] + ways[placed - 1])
+            }
+        }
+        return ways[bouts.count]
     }
 
     // MARK: - The report
@@ -429,6 +466,8 @@ enum MotionBench {
         }
 
         let logged = workouts.flatMap(\.logged), matches = workouts.flatMap(\.matches)
+        let unsure = workouts.flatMap(\.unsure).flatMap(\.sets)
+        let unsureProposals = workouts.flatMap(\.unsure).reduce(0) { $0 + $1.bouts.count }
         let proposals = workouts.reduce(0) { $0 + $1.bouts.count }
         let walking = workouts.filter(\.walkingRecorded).count
         let together = workouts.reduce(0) { $0 + runs($1.logged).filter { $0.count > 1 }.reduce(0) { $0 + $1.count } }
@@ -439,17 +478,20 @@ enum MotionBench {
                   "A proposal matches a logged set when its movement ended in the \(Int(matchWindow)) seconds before the set was logged, and after the set before it.",
                   "Sets logged less than \(Int(backToBack)) seconds apart are taken to have been done before the first of them was logged, so they are " +
                   "given proposals in the order they were logged: \(together) sets here.",
+                  "Not attributed: when a run has fewer proposals than sets and more than one way to pair them, there is no telling which set was missed. " +
+                  "Its sets are in neither Matched nor Missed, and its proposals are in no error.",
                   "A Free lifting set confirmed from an offer counts as logged when the Watch offered it: the offer is taken to be for the movement that raised it.",
                   "Error is the proposed reps minus the logged reps."]
         func row(_ name: String, _ include: (LoggedSet) -> Bool) -> [String] {
-            let sets = logged.filter(include), matched = matches.filter { include($0.set) }
+            let sets = logged.filter(include), matched = matches.filter { include($0.set) }, apart = unsure.filter(include)
             let errors = Self.errors(matched)
-            return [name, "\(sets.count)", "\(matched.count)", "\(sets.count - matched.count)", "\(errors.filter { $0 == 0 }.count)",
-                    "\(errors.filter { abs($0) <= 1 }.count)", spread(errors)]
+            return [name, "\(sets.count)", "\(matched.count)", "\(sets.count - matched.count - apart.count)", "\(apart.count)",
+                    "\(errors.filter { $0 == 0 }.count)", "\(errors.filter { abs($0) <= 1 }.count)", spread(errors)]
         }
-        lines += table([["", "Logged sets", "Matched", "Missed", "Exact", "Within 1", "Error"],
+        lines += table([["", "Logged sets", "Matched", "Missed", "Not attributed", "Exact", "Within 1", "Error"],
                         row("Lifts with a named counter", { $0.named }), row("Lifts without one", { !$0.named }), row("All", { _ in true })])
-        lines.append("Proposals: \(proposals) · matched to a logged set: \(matches.count) · false proposals: \(proposals - matches.count)")
+        lines.append("Proposals: \(proposals) · matched to a logged set: \(matches.count) · in runs not attributed: \(unsureProposals) · " +
+                     "false proposals: \(proposals - matches.count - unsureProposals)")
         let offered = workouts.reduce(0) { $0 + $1.offered }, confirmed = workouts.reduce(0) { $0 + $1.confirmed }
         let byHand = workouts.reduce(0) { $0 + $1.byHand }
         if offered + confirmed + byHand > 0 {
