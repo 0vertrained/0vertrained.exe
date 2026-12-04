@@ -370,7 +370,7 @@ describe("native Health and Watch session handling", () => {
   // free lifting, says why, and leaves manual logging alone. The privacy policy says so too
   // (netlify/tests/legal-pages.test.js). No Watch runs these files in CI, so the lines that keep the
   // promise are pinned here. The rule itself, which answers mean off, is run by
-  // ios/Tests/MotionAccessTests.swift.
+  // ios/Tests/MotionAccessTests.swift where there is a Swift compiler, and pinned here for where there is none.
   it("reads no wrist motion while Motion & Fitness is off for the app", () => {
     const code = watchCode();
     const all = Object.values(code).join("\n");
@@ -409,6 +409,19 @@ describe("native Health and Watch session handling", () => {
       String.raw`^\s*switch status \{\s+case \.notDetermined: return \.notAsked\s+case \.restricted: return \.restricted\s+`
       + String.raw`case \.denied: return \.refused\s+case \.authorized: return \.allowed\s+@unknown default: return \.notAsked\s+\}\s*$`));
     expect(access.match(/\bstatic var current\b/g)).toHaveLength(1);
+    // The rule: one no or system-wide restriction from either answer is off, otherwise one yes is allowed. And
+    // the step: off never reads, and a reader that can put the system's question waits for the answer.
+    expect(body(access, /static func decide\(activity: Answer, sensors: Answer\?\) -> MotionAccess/)).toMatch(new RegExp(
+      String.raw`^\s*let answers = \[activity, sensors\]\s+if answers\.contains\(\.refused\) \|\| answers\.contains\(\.restricted\) \{ return \.off \}\s+`
+      + String.raw`return answers\.contains\(\.allowed\) \? \.allowed : \.notAsked\s*$`));
+    expect(body(access, /func step\(canAsk: Bool\) -> Step/)).toMatch(
+      /^\s*switch self \{\s+case \.off: return \.stop\s+case \.allowed: return \.read\s+case \.notAsked: return canAsk \? \.wait : \.read\s+\}\s*$/);
+    // The fixture that runs the rule still tries every pair of answers and every step, with no branch or early way out.
+    const fixture = stripComments(readFileSync(join(root, "ios/Tests/MotionAccessTests.swift"), "utf8"));
+    expect(fixture).toMatch(/for activity in Answer\.allCases \{\s+for sensors in sensorAnswers \{[^}]*\bprecondition\(decided == expected, /);
+    expect(fixture).toContain("precondition(seen == [.off: 14, .allowed: 4, .notAsked: 2])");
+    expect(fixture.match(/\bprecondition\(/g)).toHaveLength(18);
+    expect(fixture).not.toMatch(/\b(?:return|exit|break|continue|guard|if|try)\b/);
     // Both readers ask that one check. Nothing else on the Watch is named MotionAccess, so no type of a
     // reader's own can stand in front of it, and nothing outside the file adds to it.
     const elsewhere = Object.entries(code).filter(([name]) => name !== "WatchApp/MotionAccess.swift").map(([, text]) => text).join("\n");
