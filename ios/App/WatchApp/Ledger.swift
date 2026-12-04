@@ -72,6 +72,38 @@ struct SecondaryButtonStyle: ButtonStyle {
     }
 }
 
+/// One of a row of choices, such as reps left. The chosen one is filled and
+/// carries a tick, so it doesn't rest on colour alone.
+struct ChoiceButtonStyle: ButtonStyle {
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 0) {
+            Image(systemName: "checkmark")
+                .font(.system(size: 9, weight: .bold))
+                .opacity(selected ? 1 : 0)
+                .accessibilityHidden(true)
+            configuration.label
+                .font(.headline)
+                .fontDesign(.monospaced)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+        }
+        .foregroundStyle(selected ? Ledger.onAccent : Ledger.ink)
+        .padding(.horizontal, 2)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .background(
+            selected ? Ledger.ink.opacity(configuration.isPressed ? 0.75 : 1) : configuration.isPressed ? Ledger.line : Ledger.surface,
+            in: RoundedRectangle(cornerRadius: Ledger.corner, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Ledger.corner, style: .continuous)
+                .strokeBorder(selected ? Ledger.ink : Ledger.line, lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: Ledger.corner, style: .continuous))
+    }
+}
+
 /// One number of a set, turned with the Digital Crown when it has focus.
 struct ValueTile: View {
     let field: PlanField

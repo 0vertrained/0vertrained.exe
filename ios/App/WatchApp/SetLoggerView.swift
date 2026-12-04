@@ -18,6 +18,7 @@ struct SetLoggerView: View {
     @State private var showingOptions = false
     @State private var showingBarbell = false
     @FocusState private var focus: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(key: ExerciseKey) {
         _key = State(initialValue: key)
@@ -128,20 +129,9 @@ struct SetLoggerView: View {
                 }
 
                 if let target = exercise.targetRir {
-                    let logged = isEdited(current) ? edits["rir"].map { Int($0) } : nil
-                    Picker("Reps left · aim for \(target)", selection: Binding(
-                        get: { logged ?? -1 },
-                        set: { choice in editReserve(choice < 0 ? nil : choice, current: current) }
-                    )) {
-                        Text("Unrecorded").tag(-1)
-                        ForEach(0...10, id: \.self) { count in
-                            Text("\(count) reps left").tag(count)
-                        }
-                    }
-                    .pickerStyle(.navigationLink)
-                    .font(.footnote)
-                    .accessibilityLabel("Reps in reserve")
-                    .accessibilityValue(logged.map(String.init) ?? "Unrecorded, target \(target)")
+                    reserveRow(RepsLeft(stored: exercise.sets[current.index].values["rir"],
+                                        tapped: isEdited(current) ? edits["rir"] : nil),
+                               target: target, current: current)
                 }
 
                 Button("Log set") { log(exercise, current: current) }
@@ -161,6 +151,38 @@ struct SetLoggerView: View {
         }
         .onAppear {
             if focus == nil { focus = exercise.fields.first?.prop }
+        }
+    }
+
+    /// Reps left in one tap, as on the phone. These are plain buttons with
+    /// their own style and no shortcut, so Double Tap and the Action button
+    /// stay with Log set below, and a choice never logs the set.
+    private func reserveRow(_ reserve: RepsLeft, target: String, current: SetState) -> some View {
+        // Five across fit the 40 mm screen at the standard text sizes; the
+        // accessibility sizes get two rows so the numbers stay readable.
+        let rows = typeSize.isAccessibilitySize ? [[0, 1, 2], [3, 4]] : [RepsLeft.choices]
+        return VStack(spacing: 4) {
+            Text("Reps left · aim for \(target)")
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel("Reps in reserve")
+                .accessibilityValue(reserve.spokenValue(target: target))
+            ForEach(rows, id: \.self) { row in
+                HStack(spacing: 4) {
+                    ForEach(row, id: \.self) { choice in
+                        Button(RepsLeft.label(choice)) {
+                            var next = reserve
+                            next.tap(choice)
+                            guard next != reserve else { return }
+                            editReserve(next.tapped, current: current)
+                            WKInterfaceDevice.current().play(.click)
+                        }
+                        .buttonStyle(ChoiceButtonStyle(selected: reserve.selected == choice))
+                        .accessibilityLabel(RepsLeft.spokenLabel(choice))
+                        .accessibilityAddTraits(reserve.selected == choice ? .isSelected : [])
+                    }
+                }
+            }
         }
     }
 
