@@ -25,10 +25,15 @@ describe("privacy policy", () => {
     expect(watch).toContain("No set is logged until you confirm it");
     // What the Watch does when the athlete turns the setting off. The policy is HTML, so its "&" is written "&amp;".
     // The Watch-side lines that keep these three sentences true are pinned in src/__tests__/privacyManifests.test.js.
+    // The three run on from one another with nothing between them to take a promise back.
     expect(watch).toContain("No set is logged until you confirm it. To stop the Watch reading wrist motion altogether, "
-      + "turn Motion &amp; Fitness off for the app in your Apple Watch privacy settings.");
-    expect(watch).toContain("The rep counter then doesn’t start and free lifting doesn’t listen for sets; if either is running, it stops within a few seconds.");
-    expect(watch).toContain("You can still log every set yourself. Raw motion readings are held");
+      + "turn Motion &amp; Fitness off for the app in your Apple Watch privacy settings. "
+      + "The rep counter then doesn’t start and free lifting doesn’t listen for sets; if either is running, it stops within a few seconds. "
+      + "You can still log every set yourself. Raw motion readings are held");
+    // They close the paragraph that says when the Watch reads, and the setting is named nowhere else in the policy.
+    expect(policy).toContain("No set is logged until you confirm it. To stop the Watch reading wrist motion altogether,");
+    expect(policy).toContain("You can still log every set yourself.</p>");
+    expect(policy.match(/Motion (?:&amp;|&|and) Fitness/gi)).toEqual(["Motion &amp; Fitness"]);
     expect(policy).not.toMatch(/Motion & Fitness/);
     expect(watch).toMatch(/Raw motion readings are held in the Watch’s memory [^.]*\. They are never saved or sent/);
     // Not every summary holds every item: a detected set has no lift until it is confirmed.
