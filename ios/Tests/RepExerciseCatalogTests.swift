@@ -95,6 +95,41 @@ struct RepExerciseCatalogTests {
         ]
         precondition(Set(RepMotionExercise.allCases.filter { $0.verticalStart == -1 }) == downFirst)
         precondition(Set(RepMotionExercise.allCases.filter { $0.verticalStart == 1 }) == upFirst)
+        // The cue is the only thing that tells the athlete which way to move
+        // first, and the vertical counter needs that direction.
+        let squats: Set<RepMotionExercise> = [
+            .backSquat, .frontSquat, .gobletSquat, .lowBarBackSquat, .safetyBarSquat, .smithMachineSquat, .plateSquat
+        ]
+        let squatCue = "Stand still with the weight in position. Start each rep by squatting down."
+        let lowerCue = "Hold the weight steady above your chest with both arms extended. Lower it first."
+        precondition(squats.isSubset(of: downFirst))
+        for lift in downFirst {
+            let cue = squats.contains(lift) ? squatCue : lowerCue
+            precondition(lift.startCue == cue, "Cue must say to lower first: " + lift.displayName)
+        }
+        for lift in upFirst {
+            precondition(lift.startCue.contains("Press up"), "Cue must say to press up: " + lift.displayName)
+        }
+        // An added lift shows the cue of the lift it copies, or its own text.
+        let copied: [(RepMotionExercise, RepMotionExercise)] = [
+            (.barbellCurl, .ezBarCurl), (.reverseEzBarCurl, .ezBarCurl), (.ropeHammerCurl, .ezBarCurl),
+            (.dumbbellFrontRaise, .lateralRaise), (.plateFrontRaise, .lateralRaise),
+            (.lowBarBackSquat, .backSquat), (.safetyBarSquat, .backSquat), (.smithMachineSquat, .backSquat),
+            (.plateSquat, .gobletSquat), (.inclineDumbbellPress, .dumbbellBenchPress),
+            (.neutralGripDumbbellBenchPress, .dumbbellBenchPress), (.inclineBenchPress, .benchPress),
+            (.closeGripBenchPress, .benchPress), (.declineBenchPress, .benchPress), (.barbellFloorPress, .floorPress),
+            (.smithMachineBenchPress, .benchPress), (.inclineSmithMachinePress, .benchPress),
+            (.seatedBarbellPress, .overheadPress), (.smithMachineShoulderPress, .overheadPress), (.zPress, .overheadPress)
+        ]
+        let ownCue: [(RepMotionExercise, String)] = [
+            (.spiderCurl, "Rest your chest on the incline bench and hold your arms hanging still."),
+            (.arnoldPress, "Hold the dumbbells at your shoulders, palms facing you. Press up with both arms."),
+            (.machineShoulderPress, "Hold the handles steady at shoulder height. Press up with both arms.")
+        ]
+        let addedCues = copied.map { ($0.0, $0.1.startCue) } + ownCue
+        precondition(addedCues.count == 23 && Set(addedCues.map(\.0)) == Set(added.map(\.0)))
+        precondition(Set(copied.map(\.1)).isSubset(of: Set(released.map(\.0))), "A copied lift must be a released one")
+        for (lift, cue) in addedCues { precondition(lift.startCue == cue, "Wrong start cue for " + lift.displayName) }
         // A new lift takes tempo only where the lift it copies has it.
         let timed = Set(RepMotionExercise.allCases.filter(\.supportsTempo))
         precondition(timed.isDisjoint(with: downFirst) && upFirst.isSubset(of: timed))
