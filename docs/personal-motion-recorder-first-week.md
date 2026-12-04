@@ -57,6 +57,8 @@ The report has three parts:
 
 Compare your strict and swung sets by finding their workouts in the first part and their lifts in the second.
 
+The report states the rules that decide which proposal a logged set is compared with. A set gets the latest proposal from the two minutes before you logged it, and none from before the set before it was logged. Sets logged less than 20 seconds apart count as done before the first of them was logged, and get proposals in the order you logged them, so a superset logged afterwards still lines up. A Free lifting set you confirm from an offer counts from the moment the Watch offered it. If you log sets late in a different order from the one you did them in, their numbers in the third part will be wrong.
+
 ## 5. Delete the recordings
 
 - On the Watch, open **Motion recorder → Delete recordings**. That clears the Watch and tells the iPhone app to clear its copies. Open the iPhone app once afterwards so it receives the request.

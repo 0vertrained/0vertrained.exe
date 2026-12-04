@@ -12,6 +12,9 @@ enum MotionBench {
     /// A proposal belongs to a logged set when its movement ended within
     /// this long before the set was logged.
     private static let matchWindow = 120.0
+    /// Sets logged less than this long after the one before them were logged
+    /// back to back: no set was done in between.
+    private static let backToBack = 20.0
 
     struct RepSet {
         let exercise: RepMotionExercise
@@ -26,6 +29,8 @@ enum MotionBench {
 
     struct LoggedSet {
         let id: String
+        /// When the set was logged, on the samples' clock. A Free lifting set
+        /// confirmed from an offer has the offer's time, as it does on the Watch.
         let time: Double
         let lift: String
         let reps: Int?
@@ -73,6 +78,7 @@ enum MotionBench {
 
         var attempt: (start: MotionRecording.Event, feed: MotionRecording.Event?, finish: MotionRecording.Event?)?
         var activity: [(time: Double, locomotion: Bool)] = []
+        var offers: [String: Double] = [:]
         for event in events {
             switch event.type {
             case "rep_start":
@@ -98,13 +104,17 @@ enum MotionBench {
             case "free_confirmed":
                 workout.confirmed += 1
                 if let id = event.text("set") {
-                    workout.logged.append(LoggedSet(id: id, time: event.time, lift: event.text("name") ?? "Unnamed lift",
+                    // An offer can wait while the next set is done. Its set was
+                    // over when the Watch offered it, not when it was confirmed.
+                    let time = event.text("candidate").flatMap { offers[$0] } ?? event.time
+                    workout.logged.append(LoggedSet(id: id, time: time, lift: event.text("name") ?? "Unnamed lift",
                                                     reps: reps(event.fields["values"])))
                 }
             case "undo":
                 if let target = event.text("target") { workout.logged.removeAll { $0.id == target } }
             case "free_candidate":
                 workout.offered += 1
+                if let id = event.text("candidate") { offers[id] = event.time }
             case "free_discarded":
                 workout.discarded += 1
             case "activity":
@@ -223,19 +233,53 @@ enum MotionBench {
         return found
     }
 
+    /// The sets in the order they were logged, split wherever one was logged
+    /// long enough after the one before it to have been done in between.
+    static func runs(_ sets: [LoggedSet]) -> [[LoggedSet]] {
+        var runs: [[LoggedSet]] = []
+        for set in sets.sorted(by: { $0.time < $1.time }) {
+            if let last = runs.last?.last, set.time - last.time < backToBack {
+                runs[runs.count - 1].append(set)
+            } else {
+                runs.append([set])
+            }
+        }
+        return runs
+    }
+
     /// Each logged set takes the latest unclaimed proposal whose movement
     /// ended after the set before it was logged, and inside the window.
+    /// Sets logged back to back were all done before the first of them was
+    /// logged. They are given proposals in the order they were logged, so
+    /// the first one logged does not take the last movement.
     static func match(_ sets: [LoggedSet], _ bouts: [Bout]) -> [(set: LoggedSet, bout: Bout)] {
-        var free = bouts
+        var free = bouts.sorted { $0.end < $1.end }
         var matches: [(set: LoggedSet, bout: Bout)] = []
         var previous = -Double.infinity
-        for set in sets.sorted(by: { $0.time < $1.time }) {
-            let earliest = max(previous, set.time - matchWindow)
-            // Two seconds of grace: the movement's end is the detector's estimate.
-            if let index = free.lastIndex(where: { $0.end > earliest && $0.end <= set.time + 2 }) {
-                matches.append((set, free.remove(at: index)))
+        for run in runs(sets) {
+            let after = previous
+            func fits(_ bout: Bout, _ set: LoggedSet) -> Bool {
+                // Two seconds of grace: the movement's end is the detector's estimate.
+                bout.end > max(after, set.time - matchWindow) && bout.end <= set.time + 2
             }
-            previous = set.time
+            // From the last set back, each takes the latest proposal that
+            // ended before the one the set after it took. That pairs as
+            // many of the run's sets as can be, with its latest proposals.
+            var taken: [Int] = []
+            for set in run.reversed() {
+                if let index = free[..<(taken.last ?? free.count)].lastIndex(where: { fits($0, set) }) { taken.append(index) }
+            }
+            // Those proposals then go to the sets in the order they were
+            // logged, so when there are too few the last sets go without.
+            var given: [Int] = []
+            for set in run {
+                if let index = taken.last, fits(free[index], set) {
+                    matches.append((set, free[index]))
+                    given.append(taken.removeLast())
+                }
+            }
+            for index in given.reversed() { free.remove(at: index) }
+            previous = run[run.count - 1].time
         }
         return matches
     }
@@ -346,11 +390,14 @@ enum MotionBench {
         let logged = workouts.flatMap(\.logged), matches = workouts.flatMap(\.matches)
         let proposals = workouts.reduce(0) { $0 + $1.bouts.count }
         let walking = workouts.filter(\.walkingRecorded).count
+        let together = workouts.reduce(0) { $0 + runs($1.logged).filter { $0.count > 1 }.reduce(0) { $0 + $1.count } }
         lines += ["", "Free-lift detector: FreeLiftSetDetector run over each whole workout at 25 Hz",
                   "Walking signal: recorded in \(walking) of \(workouts.count) workouts. The recorder keeps Core Motion's activity updates for the " +
                   "whole workout so the replay can set walking aside as the Watch does." +
                   (walking == workouts.count ? "" : " The others have none (Motion & Fitness access off, or no update arrived), so nothing was set aside in them."),
                   "A proposal matches a logged set when its movement ended in the \(Int(matchWindow)) seconds before the set was logged, and after the set before it.",
+                  "Sets logged less than \(Int(backToBack)) seconds apart are taken to have been done before the first of them was logged, so they are " +
+                  "given proposals in the order they were logged: \(together) sets here. A Free lifting set confirmed from an offer counts as logged when the Watch offered it.",
                   "Error is the proposed reps minus the logged reps."]
         func row(_ name: String, _ include: (LoggedSet) -> Bool) -> [String] {
             let sets = logged.filter(include), matched = matches.filter { include($0.set) }

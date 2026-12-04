@@ -260,6 +260,8 @@ struct MotionBenchTests {
         try torn.write(to: freeURL)
         try Data("junk".utf8).write(to: nested.appendingPathComponent("junk.otmr"))
 
+        try late(motion.samples(), in: folder)
+
         let report = MotionBench.report(folder: folder.appendingPathComponent("recordings"))
         func line(_ start: String) -> [String] {
             let found = report.split(separator: "\n").first { $0.hasPrefix(start) } ?? ""
@@ -276,8 +278,72 @@ struct MotionBenchTests {
         precondition(Array(line("Lifts with a named counter").prefix(5)) == ["3", "3", "0", "1", "3"], report)
         precondition(Array(line("Lifts without one").prefix(5)) == ["2", "1", "1", "1", "1"], report)
         precondition(report.contains("Proposals: 6 · matched to a logged set: 4 · false proposals: 2"), report)
+        precondition(report.contains("in the order they were logged: 2 sets here."), report)
         precondition(report.contains("On the Watch during Free lifting: 2 offered · 1 confirmed · 1 discarded"), report)
         precondition(!report.contains("WARNING"), "a folder outside any repository needs no warning")
+    }
+
+    /// Which proposal a logged set is given, on proposals named by the
+    /// second their movement ended.
+    static func matching() {
+        func logged(_ id: String, at time: Double) -> MotionBench.LoggedSet {
+            MotionBench.LoggedSet(id: id, time: time, lift: "Dumbbell Curl", reps: nil)
+        }
+        func pairs(_ sets: [MotionBench.LoggedSet], _ ends: [Double]) -> [String] {
+            MotionBench.match(sets, ends.map { MotionBench.Bout(end: $0, reps: Int($0)) }).map { "\($0.set.id) \($0.bout.reps)" }
+        }
+        // Each set logged after its own movement.
+        precondition(pairs([logged("A", at: 70), logged("B", at: 105)], [60, 90]) == ["A 60", "B 90"])
+        // Both logged after both movements: the first logged is the first done.
+        precondition(pairs([logged("A", at: 100), logged("B", at: 105)], [60, 90]) == ["A 60", "B 90"])
+        precondition(pairs([logged("B", at: 110), logged("C", at: 119), logged("A", at: 100)], [20, 40, 60, 80]) == ["A 40", "B 60", "C 80"])
+        // A set takes the latest of the proposals before it, and a set logged
+        // well after it does not reach back past it for the one left over.
+        precondition(pairs([logged("A", at: 70)], [50, 60]) == ["A 60"])
+        precondition(pairs([logged("A", at: 70), logged("B", at: 105)], [50, 60]) == ["A 60"])
+        // Twenty seconds apart is no longer back to back.
+        precondition(pairs([logged("A", at: 100), logged("B", at: 120)], [60, 90]) == ["A 90"])
+        // Back to back with one proposal: the first set logged has it, unless
+        // its movement ended after that set was logged.
+        precondition(pairs([logged("A", at: 100), logged("B", at: 105)], [90]) == ["A 90"])
+        precondition(pairs([logged("A", at: 100), logged("B", at: 106)], [104]) == ["B 104"])
+        // The window, and the two seconds of grace.
+        precondition(pairs([logged("A", at: 200)], [80, 81, 203]) == ["A 81"])
+        precondition(pairs([logged("A", at: 200)], [202]) == ["A 202"])
+    }
+
+    /// Sets logged late. Planned: a superset, both sets logged after both
+    /// were done. Free lifting: an offer left waiting while the next set was
+    /// done, then confirmed, and the next set logged by hand.
+    static func late(_ samples: [MotionRecordingSample], in folder: URL) throws {
+        let supersetURL = folder.appendingPathComponent("superset.otmr")
+        try write(supersetURL, samples, [
+            ["type": "recording_start", "t": boot - 0.5, "wall": wall, "v": 1, "rate": rate, "workout": "FIXTURE-SUPERSET",
+             "free": false, "title": "Back", "battery": 0.5, "charging": false],
+            label("log_set", at: 50, set("late-1", "Seated Cable Row", reps: 8)),
+            label("log_set", at: 56, set("late-2", "Chest Press", reps: 6)),
+        ])
+        let superset = MotionBench.analyze(try MotionRecording(contentsOf: supersetURL), file: "superset")
+        precondition(superset.bouts.count == 2 && superset.bouts[0].reps == 8, "\(superset.bouts)")
+        precondition(superset.matches.map(\.set.id) == ["late-1", "late-2"] && superset.matches.map(\.bout) == superset.bouts,
+                     "each set has its own movement: \(superset.matches)")
+
+        // This recording began when the app restarted, so its header knows.
+        let waitingURL = folder.appendingPathComponent("waiting.otmr")
+        try write(waitingURL, samples, [
+            ["type": "recording_start", "t": boot - 0.5, "wall": wall, "v": 1, "rate": rate, "workout": "FIXTURE-WAITING",
+             "free": true, "title": "Free lifting", "battery": 0.5, "charging": false],
+            label("free_candidate", at: 21, ["candidate": "C1", "reps": 8, "seconds": 14.8, "rhythm": 0.9]),
+            label("free_confirmed", at: 50, ["set": "free-a", "movement": "seated-cable-row", "name": "Seated Cable Row",
+                                             "values": ["reps": 8.0, "weight": 40.0], "candidate": "C1", "detected": 8, "counter": false]),
+            label("free_confirmed", at: 75, ["set": "free-b", "movement": "chest-press", "name": "Chest Press",
+                                             "values": ["reps": 6.0, "weight": 30.0], "counter": false]),
+        ])
+        let waiting = MotionBench.analyze(try MotionRecording(contentsOf: waitingURL), file: "waiting")
+        precondition(waiting.summary[0].contains("Free lifting · Free lifting"), waiting.summary[0])
+        precondition(abs(waiting.logged[0].time - (boot + 21)) < 0.05, "a set confirmed from an offer was done when it was offered")
+        precondition(waiting.matches.map(\.set.id) == ["free-a", "free-b"] && waiting.matches.map(\.bout) == waiting.bouts,
+                     "each set has its own movement: \(waiting.matches)")
     }
 
     static func git(_ arguments: [String], in folder: URL) throws {
@@ -309,8 +375,9 @@ struct MotionBenchTests {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("motion-bench-tests-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        matching()
         try bench(in: folder)
         try ignoring(in: folder)
-        print("Motion bench rep replay, learned calibration, free-lift matching, walking signal, clock repair and repository warning fixtures passed")
+        print("Motion bench rep replay, learned calibration, free-lift matching, sets logged late, walking signal, clock repair and repository warning fixtures passed")
     }
 }
