@@ -9,9 +9,9 @@ On the Watch, for each lifting workout, planned or Free lifting, from the moment
 - Motion samples at 50 Hz: Core Motion's timestamp, gravity, user acceleration and rotation rate.
 - Core Motion's activity updates (stationary, walking, running and so on), for the whole workout. The public app only asks for these while Free lifting is listening for a set. Both use the existing Motion & Fitness permission.
 - The taps you already make, each stamped on the samples' clock. There are no new buttons to press:
-  - workout start and end, and each exercise you open
-  - rep counter: Start, the moment counting began, Finish with the detected count, and the count you confirmed
-  - Log set with its values (reps, weight, RIR) and the set's identifier, rest start, and undo
+  - workout start and end, each exercise you open, and the moment a workout becomes Free lifting
+  - rep counter: Start, the moment counting began, Finish with the detected count, the count you confirmed, and a counter that gave up with an error
+  - Log set with its values (reps, weight, RIR) and the set's identifier, rest start, undo, and any other change to a logged set
   - Free lifting: each set the Watch offered with its detected reps, each set you confirmed with the movement and final values, and each offer you discarded
 - For each rep counter Start, that lift's saved calibration, so the bench can build the same detector.
 - The Watch's battery level at the start and the end, its model and watchOS version, and the workout's title and date.
@@ -21,20 +21,20 @@ It does not record heart rate, location or sound, and nothing outside a lifting 
 ## Where recordings are kept
 
 - **Watch:** `Library/Application Support/MotionRecordings` in the Watch app's own container, one `.otmr` file per workout, and a new file if the app restarts in the middle of one. The folder is excluded from backups. It holds at most 256 MB. Past that the oldest recordings are removed first, and a single recording that reaches the cap stops there.
-- **iPhone:** when a workout ends, the Watch hands its recording to the iPhone app over the same Watch link the set log uses. The iPhone keeps it in the same folder of its own container, excluded from backups, up to 1 GB. The Watch deletes its copy only after the iPhone answers that it stored a file of the same size. An iPhone running the public build ignores the file and never answers, so the Watch keeps its copy.
+- **iPhone:** when a workout ends, the Watch hands its recording to the iPhone app over the same Watch link the set log uses. The iPhone keeps it in the same folder of its own container, excluded from backups, up to 1 GB. The Watch deletes its copy only after the iPhone answers that it stored a file of the same size. An iPhone running the public build ignores the file and never answers, so the Watch keeps its copy. Only the recording that was open when the workout ended is sent by itself. If the app restarted in the middle of the workout, the earlier part stays on the Watch until you tap **Send to iPhone** in **Motion recorder**.
 - **Mac:** you copy them off the iPhone with Xcode. Keep them in `motion-recordings/` at the top of this repository, which git ignores along with every `.otmr` file and every downloaded `.xcappdata` container. The bench warns when it is pointed at a folder inside the repository that git does not ignore.
 
 Recordings never leave your devices. No code sends them to a server.
 
 ## Size
 
-A sample is 44 bytes: the timestamp as a 64-bit float and nine 32-bit floats. At 50 Hz that is 7.9 MB an hour, and the labels add a few kilobytes. A 75-minute workout is about 10 MB, so the Watch's 256 MB holds about 32 hours, some 25 workouts, before the oldest go. The iPhone's 1 GB holds about 100.
+A sample is 44 bytes: the timestamp as a 64-bit float and nine 32-bit floats. At 50 Hz that is 7.9 MB an hour, and the labels add a few kilobytes. A 75-minute workout is about 10 MB, so the Watch's 256 MB holds about 33 hours, some 27 workouts, before the oldest go. The iPhone's 1 GB holds about 100.
 
 ## File format
 
 A recording is the eight bytes `OTMR 01 0A 00 00` followed by records, and it only ever grows. Each record is, in little-endian order: one byte for the kind, the payload's length as a `UInt32`, the payload, and a CRC-32 of all three.
 
-- Kind 1 is one JSON object: the header, a tap, an activity update. Each has `type`, `t` (seconds since the Watch booted, the samples' clock), `wall` (Unix time) and `s` (the newest sample's own timestamp when it was written).
+- Kind 1 is one JSON object: the header (`recording_start`), a tap, an activity update, or one of the recorder's own notes: which samples a reader was given (`feed`), an error from Core Motion (`motion_error`) and the end of the recording (`recording_end`). Each has `type`, `t` (seconds since the Watch booted, the samples' clock) and `wall` (Unix time). Once a sample has arrived, each also has `s`, the newest sample's own timestamp when the label was written. The header is written before any sample, so it has none.
 - Kind 2 is a batch of samples, a second at a time.
 
 A reader stops at the first record that is cut short or fails its checksum, so a crash can cost the last record and nothing before it. If a write fails part-way, the Watch stops writing that recording, so nothing lands behind the half record. A reader skips kinds it doesn't know. The format lives in `ios/App/Shared/MotionRecording.swift`, which the Watch, the iPhone and the bench all compile. Binary was chosen over JSON or CSV for size and for exact timestamps; the labels stay JSON so a new one needs no format change.
@@ -43,13 +43,17 @@ The floats are narrower than Core Motion's doubles. The Watch counts every value
 
 ## One motion manager
 
-Core Motion asks for one `CMMotionManager` per app. In the public build the rep counter and the Free lifting listener each have their own. In the personal build the recorder owns the only one. It runs at 50 Hz for as long as a lifting workout is open or a reader is listening, and it gives the rep counter and the Free lifting listener every other sample, the 25 Hz they are tuned for. Nothing is handed over between readers, so there is never a second manager running and never a moment in a workout with none. The detectors are not changed.
+Core Motion asks for one `CMMotionManager` per app. In the public build the rep counter and the Free lifting listener each have their own. In the personal build the recorder owns the only one. It runs at 50 Hz for as long as a lifting workout is open or a reader is listening, and it gives the rep counter and the Free lifting listener every other sample, the 25 Hz they are tuned for. Nothing is handed over between readers, so there is never a second manager running. If Core Motion reports an error, the recorder notes it, tells the readers, and asks for samples again five seconds later, so that stretch of the workout has none. The detectors are not changed.
 
 The recorder also writes down which samples each reader was given, so the bench can replay a set on exactly those.
 
+## What the Watch shows
+
+The **Motion recorder** row on the Watch's first screen says whether the open workout is being recorded, how many recordings are on the Watch and how many are on their way. If a recording could not start, or a write failed part-way, it says **Not recording this workout.** and why. The workout itself carries on; what was written before the failure is kept and sent, unless no sample had been written, in which case nothing is kept.
+
 ## Deleting recordings
 
-- **Watch and iPhone together:** on the Watch's first screen open **Motion recorder**, then **Delete recordings**. That deletes every finished recording on the Watch, cancels any still on their way, and tells the iPhone app to delete the ones it holds from before that moment. The recording of a workout still in progress is kept until that workout ends. The iPhone acts on the request the next time the two can talk, so open the iPhone app once to be sure.
+- **Watch and iPhone together:** on the Watch's first screen open **Motion recorder**, then **Delete recordings**. That deletes every finished recording on the Watch, cancels any still on their way, and tells the iPhone app to delete the ones it holds from before that moment. The iPhone app remembers the request, so a recording from before it that only reaches the iPhone afterwards is not kept. The recording of a workout still in progress is not deleted on either device: it goes to the iPhone when that workout ends, like any other, and a second **Delete recordings** then removes it. The iPhone acts on the request the next time the two can talk, so open the iPhone app once. The Watch cannot show what the iPhone holds. The only sure check is to look in the iPhone app's container, the way [the first week](personal-motion-recorder-first-week.md) copies recordings off it. The request goes by the start times in the recordings' names, so if the Watch's clock is set back afterwards, the iPhone refuses new recordings named before the request and they stay on the Watch.
 - **iPhone only:** there is no button on the iPhone. Use the Watch as above, or delete the iPhone app.
 - **Mac:** delete `motion-recordings/`.
 - Deleting the app from a device deletes that device's recordings.
@@ -59,4 +63,13 @@ Delete the recordings before you put the public build back on a device. The publ
 
 ## What keeps it out of the public app
 
-All of the recorder is inside `#if MOTION_RECORDER && DEBUG`. `MOTION_RECORDER` is set in two places only: the `PersonalDebug` configuration of the App target and of the WatchApp target. A file that is entirely recorder code refuses to compile if the condition is ever set without `DEBUG`. `src/__tests__/motionRecorderBuildModes.test.js` fails if the condition appears in any other configuration, in any xcconfig, scheme, workflow or build script, or if any Swift line names the recorder outside the condition. Archiving either personal scheme builds the public Release configuration.
+All of the recorder is inside `#if MOTION_RECORDER && DEBUG`. In the Xcode project `MOTION_RECORDER` is set in two places only: the `PersonalDebug` configuration of the App target and of the WatchApp target. Two scripts, `scripts/motion-bench.sh` and `scripts/test-watch-workouts.sh`, also pass it to `swiftc` on the Mac, to build the bench and the test fixtures. Neither builds an app. A file that is entirely recorder code refuses to compile if the condition is ever set without `DEBUG`. Archiving either personal scheme builds the public Release configuration.
+
+`src/__tests__/motionRecorderBuildModes.test.js` fails if:
+
+- the condition appears in any other configuration, a Release configuration sets any Swift condition at all, or a configuration sets one that is not written out in full in the test
+- any other file in the working copy sets a Swift condition or names the `PersonalDebug` configuration, apart from the two scripts' `swiftc` lines and the one line of `scripts/bundle-ios-web.sh` that reads the configuration. That covers a workflow, a script, a Makefile, a settings file anywhere, and folders git ignores, such as `Pods`
+- any scheme, shared or not, archives or profiles anything but Release
+- any Swift line names the recorder outside the condition. A condition written inside a comment or a string does not count as one
+
+It reads files. It cannot see a setting typed into an `xcodebuild` command by hand, or one kept in Xcode outside this folder.
