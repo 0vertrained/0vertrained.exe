@@ -274,7 +274,7 @@ describe("native Health and Watch session handling", () => {
       .map(path => [path.slice(ios("").length + 1), publicBuild(stripComments(readFileSync(path, "utf8")), release)]));
   };
 
-  // The Motion & Fitness prompt and the privacy policy describe the public app, so the two tests
+  // The Motion & Fitness prompt and the privacy policy describe the public app, so the three tests
   // after this one read the Watch app as the App Store build compiles it. Code that only a debug
   // build or the owner's personal build compiles is left out, and nothing else is.
   it("leaves out of the public build only what no Release build compiles", () => {
@@ -313,6 +313,8 @@ describe("native Health and Watch session handling", () => {
     }
     expect(coreMotion).toEqual({
       "WatchApp/FreeLiftMotionSession.swift": ["CMMotionActivityManager", "CMMotionManager"],
+      // Asks the system for the athlete's Motion & Fitness answer and reads no motion; the next test pins that.
+      "WatchApp/MotionAccess.swift": ["CMAuthorizationStatus", "CMMotionActivityManager", "CMMotionManager"],
       "WatchApp/RepCounterView.swift": ["CMMotionManager"],
     });
     // The activities both texts name.
@@ -351,6 +353,119 @@ describe("native Health and Watch session handling", () => {
     expect(all.match(/\bstart\(owner:/g)).toHaveLength(2);
     expect(counter.match(/\bstart\(calibration:/g)).toHaveLength(2);
     expect(counter.match(/\bbeginSampling\(\)/g)).toHaveLength(3);
+  });
+
+  // With Motion & Fitness off for the app the Watch reads no wrist motion, in the rep counter or in
+  // free lifting, says why, and leaves manual logging alone. The privacy policy says so too
+  // (netlify/tests/legal-pages.test.js). No Watch runs these files in CI, so the lines that keep the
+  // promise are pinned here. The rule itself, which answers mean off, is run by
+  // ios/Tests/MotionAccessTests.swift.
+  it("reads no wrist motion while Motion & Fitness is off for the app", () => {
+    const code = watchCode();
+    const all = Object.values(code).join("\n");
+    const access = code["WatchApp/MotionAccess.swift"];
+    const session = code["WatchApp/FreeLiftMotionSession.swift"];
+    const counter = code["WatchApp/RepCounterView.swift"];
+    const offText = "Motion & Fitness is off for this app, so wrist motion isn’t read. Turn it on in privacy settings to count reps and find sets.";
+    const waitingText = "Allow Motion & Fitness to find sets, or log sets manually.";
+
+    // Only the Watch app compiles the check, and it does compile it. Its fixture stays in the Swift run.
+    const file = ios("WatchApp/MotionAccess.swift");
+    expect(nativeTargets().filter(target => target.sources.includes(file)).map(target => target.name)).toEqual(["WatchApp"]);
+    expect(readFileSync(ios("App.xcodeproj/project.pbxproj"), "utf8").match(/MotionAccess\.swift in Sources \*\/ = \{isa = PBXBuildFile;/g)).toHaveLength(1);
+    expect(readFileSync(join(root, "scripts/test-watch-workouts.sh"), "utf8")).toContain(
+      'swiftc ios/App/WatchApp/MotionAccess.swift ios/Tests/MotionAccessTests.swift -o "$out/motion-access"\n"$out/motion-access"\n');
+
+    // Checking asks the system for its two answers and touches nothing else in Core Motion. It makes
+    // no manager, so a check can't start a sensor or put the system's question by itself.
+    expect([...new Set(access.match(/\bCM\w+(?:\.\w+|\s*\()?/g))].sort()).toEqual([
+      "CMAuthorizationStatus", "CMMotionActivityManager.authorizationStatus", "CMMotionManager.authorizationStatus"]);
+    expect(access.match(/\bimport\b.*/g)).toEqual(["import CoreMotion"]);
+    // Both answers reach the rule: the sensors answer where the system has one, the activity answer always.
+    expect(body(access, /static var current: MotionAccess/)).toMatch(new RegExp(String.raw`^\s*var sensors: Answer\?\s+`
+      + String.raw`if #available\(watchOS 27\.2, \*\) \{ sensors = answer\(CMMotionManager\.authorizationStatus\) \}\s+`
+      + String.raw`return decide\(activity: answer\(CMMotionActivityManager\.authorizationStatus\(\)\), sensors: sensors\)\s*$`));
+    // Each system status means what it says: "restricted" and "denied" are never read as "not asked".
+    expect(body(access, /private static func answer\(_ status: CMAuthorizationStatus\) -> Answer/)).toMatch(new RegExp(
+      String.raw`^\s*switch status \{\s+case \.notDetermined: return \.notAsked\s+case \.restricted: return \.restricted\s+`
+      + String.raw`case \.denied: return \.refused\s+case \.authorized: return \.allowed\s+@unknown default: return \.notAsked\s+\}\s*$`));
+    expect(access.match(/\bstatic var current\b/g)).toHaveLength(1);
+
+    // Free lifting looks at the answer before it makes a capture or starts either sensor, and off ends the start there.
+    const start = body(session, /func start\(owner: String\)/);
+    expect(start).toMatch(new RegExp(String.raw`guard motion\.isDeviceMotionAvailable else \{[^}]*\}\s+`
+      + String.raw`let step = MotionAccess\.current\.step\(canAsk: CMMotionActivityManager\.isActivityAvailable\(\)\)\s+`
+      + String.raw`if step == \.stop \{ status = MotionAccess\.offText; return \}\s+`
+      + String.raw`self\.owner = owner\s+let capture = FreeLiftCapture\(\)\s+self\.capture = capture\s+isListening = true\s+`
+      + String.raw`if CMMotionActivityManager\.isActivityAvailable\(\) \{\s+activity\.startActivityUpdates\(`));
+    // Until the athlete has answered the system's question, device motion stays off and no "no samples" timeout runs.
+    expect(start).toMatch(/if step == \.read \{ read\(for: capture\) \} else \{ status = MotionAccess\.waitingText \}\s+checkAccess\(for: capture\)\s*$/);
+    expect(start).not.toMatch(/startDeviceMotionUpdates|deviceMotionUpdateInterval|startupTimeout|asyncAfter/);
+    // Device motion starts in one function, reached from the start and from the re-check and nowhere else.
+    const read = body(session, /private func read\(for capture: FreeLiftCapture\)/);
+    expect(session.match(/startDeviceMotionUpdates/g)).toHaveLength(1);
+    expect(session.match(/startActivityUpdates/g)).toHaveLength(1);
+    expect(read).toMatch(/^\s*reading = true\s+status = "Listening for 3 or more rhythmic reps\."/);
+    expect(read).toMatch(/startupTimeout = timeout\s+DispatchQueue\.main\.asyncAfter\(deadline: \.now\(\) \+ 10, execute: timeout\)\s+motion\.deviceMotionUpdateInterval = 1\.0 \/ 25\s+motion\.startDeviceMotionUpdates\(to: input\)/);
+    expect(session.match(/\bread\(for\b/g)).toHaveLength(3);
+    // Every 2 seconds while a capture is current: off stops both sensors and says why, a yes that
+    // arrives late starts the reading once, and a capture that is no longer current is left alone.
+    expect(body(session, /private func checkAccess\(for capture: FreeLiftCapture\)/)).toMatch(new RegExp(
+      String.raw`^\s*let check = DispatchWorkItem \{ \[weak self, weak capture\] in\s+`
+      + String.raw`guard let self, let capture, self\.capture === capture else \{ return \}\s+`
+      + String.raw`switch MotionAccess\.current\.step\(canAsk: CMMotionActivityManager\.isActivityAvailable\(\)\) \{\s+`
+      + String.raw`case \.stop:\s+self\.stop\(\)\s+self\.status = MotionAccess\.offText\s+return\s+`
+      + String.raw`case \.read:\s+if !self\.reading \{ self\.read\(for: capture\) \}\s+case \.wait:\s+break\s+\}\s+`
+      + String.raw`self\.checkAccess\(for: capture\)\s+\}\s+accessCheck = check\s+`
+      + String.raw`DispatchQueue\.main\.asyncAfter\(deadline: \.now\(\) \+ 2, execute: check\)\s*$`));
+    expect(session.match(/\bcheckAccess\(for\b/g)).toHaveLength(3);
+    // Stopping ends the re-check too, so it can't start a sensor after Finish.
+    expect(body(session, /func stop\(\)/)).toMatch(/accessCheck\?\.cancel\(\)\s+accessCheck = nil\s+reading = false\s/);
+    expect(body(session, /\bdeinit\b/)).toContain("accessCheck?.cancel()");
+
+    // The rep counter can't put the system's question, so only off stops it: at Start, again where the
+    // sensor starts (up to 5 seconds later), and on every 50th sample (2 seconds at 25 Hz) after that.
+    const off = String.raw`MotionAccess\.current\.step\(canAsk: false\) == \.stop`;
+    expect(body(counter, /func start\(calibration: RepCalibrationProfile\)/)).toMatch(new RegExp(
+      String.raw`^\s*stopUpdates\(\)\s+evidence = nil\s+if ${off} \{\s+fail\(MotionAccess\.offText\)\s+return\s+\}\s+guard motion\.isDeviceMotionAvailable\b`));
+    const sampling = body(counter, /private func beginSampling\(\)/);
+    expect(sampling).toMatch(new RegExp(String.raw`^\s*if ${off} \{\s+fail\(MotionAccess\.offText\)\s+return\s+\}\s+samples = 0\s+phase = \.calibrating\s`));
+    expect(counter.match(/startDeviceMotionUpdates/g)).toHaveLength(1);
+    expect(sampling).toContain("motion.startDeviceMotionUpdates(to: .main)");
+    expect(sampling).toMatch(new RegExp(String.raw`guard let sample else \{ return \}\s+self\.samples \+= 1\s+`
+      + String.raw`if self\.samples % 50 == 0, ${off} \{\s+if self\.phase == \.counting \{\s+self\.review\(interruption: true\)\s+`
+      + String.raw`\} else \{\s+self\.fail\(MotionAccess\.offText\)\s+\}\s+return\s+\}\s+let g = sample\.gravity\b`));
+
+    // What each reader can say. The off text is the shared one wherever off is the cause, and no
+    // other hint blames Motion access: with access off, the off text is what shows.
+    const check = "MotionAccess.current.step(canAsk: false) == .stop";
+    expect([...counter.matchAll(/\bfail\((.*)\)$/gm)].map(match => match[1])).toEqual([
+      "MotionAccess.offText",
+      '"Motion sensing is unavailable on this watch. Enter reps in the set logger."',
+      "MotionAccess.offText",
+      `${check} ? MotionAccess.offText : "Couldn’t find a still starting position. Hold the starting pose and retry."`,
+      `${check} ? MotionAccess.offText : "Motion data is unavailable. Enter reps in the set logger."`,
+      "MotionAccess.offText",
+    ]);
+    expect([...session.matchAll(/\bstatus = ("[^"\n]*"|[\w.]+)/g)].map(match => match[1])).toEqual([
+      '"Ready"',
+      '"Open the iPhone app to load your account."',
+      '"Motion unavailable. Log sets manually."',
+      "MotionAccess.offText",
+      "MotionAccess.waitingText",
+      '"Listening for 3 or more rhythmic reps."',
+      '"No motion samples. Retry or log manually."',
+      '"Motion interrupted. Retry or log manually."',
+      "MotionAccess.offText",
+      '"Set ready to review"',
+      '"Ready"',
+      '"No clear rep pattern. Log manually or keep lifting."',
+    ]);
+    // One copy of each text about the setting, in the shared file, and the old hints are gone.
+    expect(all.match(/"[^"\n]*(?:Motion & Fitness|Motion access|privacy settings|wrist motion)[^"\n]*"/gi)).toEqual([`"${offText}"`, `"${waitingText}"`]);
+    expect(access).toContain(`static let offText = "${offText}"`);
+    expect(access).toContain(`static let waitingText = "${waitingText}"`);
+    expect(all).not.toMatch(/Check Motion/i);
   });
 
   // The policy says raw motion readings are never saved or sent. The Watch

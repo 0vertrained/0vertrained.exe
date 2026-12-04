@@ -38,12 +38,19 @@ private final class RepCapture: ObservableObject {
     private var timeout: DispatchWorkItem?
     private var generation = 0
     private(set) var setupDeadline = Date()
+    private var samples = 0
 
     init(exercise: RepMotionExercise) { detector = RepMotionDetector(exercise: exercise) }
 
     func start(calibration: RepCalibrationProfile) {
         stopUpdates()
         evidence = nil
+        // The rep counter can't put the system's question to the athlete, so
+        // it reads until Motion & Fitness is off for the app.
+        if MotionAccess.current.step(canAsk: false) == .stop {
+            fail(MotionAccess.offText)
+            return
+        }
         guard motion.isDeviceMotionAvailable else {
             fail("Motion sensing is unavailable on this watch. Enter reps in the set logger.")
             return
@@ -65,12 +72,18 @@ private final class RepCapture: ObservableObject {
     }
 
     private func beginSampling() {
+        // The sensor starts here, up to 5 seconds after Start.
+        if MotionAccess.current.step(canAsk: false) == .stop {
+            fail(MotionAccess.offText)
+            return
+        }
+        samples = 0
         phase = .calibrating
         let token = generation
-        // If access is denied or the bottom position never settles, allow a
+        // If no samples arrive or the bottom position never settles, allow a
         // retry and give manual logging back immediately.
         scheduleTimeout(after: 20) { [weak self] in
-            self?.fail("Couldn’t find a still starting position. Hold the starting pose and retry. Check Motion & Fitness access if this continues.")
+            self?.fail(MotionAccess.current.step(canAsk: false) == .stop ? MotionAccess.offText : "Couldn’t find a still starting position. Hold the starting pose and retry.")
         }
         motion.deviceMotionUpdateInterval = 1 / 25
         motion.startDeviceMotionUpdates(to: .main) { [weak self] sample, error in
@@ -79,11 +92,21 @@ private final class RepCapture: ObservableObject {
                 if self.phase == .counting {
                     self.review(interruption: true)
                 } else {
-                    self.fail("Motion data is unavailable. Check Motion & Fitness access, or enter reps in the set logger.")
+                    self.fail(MotionAccess.current.step(canAsk: false) == .stop ? MotionAccess.offText : "Motion data is unavailable. Enter reps in the set logger.")
                 }
                 return
             }
             guard let sample else { return }
+            // Every 2 seconds at 25 Hz, look at the athlete's choice again.
+            self.samples += 1
+            if self.samples % 50 == 0, MotionAccess.current.step(canAsk: false) == .stop {
+                if self.phase == .counting {
+                    self.review(interruption: true)
+                } else {
+                    self.fail(MotionAccess.offText)
+                }
+                return
+            }
             let g = sample.gravity
             let a = sample.userAcceleration
             self.detector.sample(time: sample.timestamp, gravity: SIMD3(g.x, g.y, g.z), acceleration: SIMD3(a.x, a.y, a.z))

@@ -27,9 +27,12 @@ final class FreeLiftMotionSession: ObservableObject {
     private var capture: FreeLiftCapture?
     private var owner: String?
     private var startupTimeout: DispatchWorkItem?
+    private var accessCheck: DispatchWorkItem?
+    private var reading = false
 
     deinit {
         startupTimeout?.cancel()
+        accessCheck?.cancel()
         motion.stopDeviceMotionUpdates()
         activity.stopActivityUpdates()
     }
@@ -39,18 +42,14 @@ final class FreeLiftMotionSession: ObservableObject {
         stop()
         guard !owner.isEmpty else { status = "Open the iPhone app to load your account."; return }
         guard motion.isDeviceMotionAvailable else { status = "Motion unavailable. Log sets manually."; return }
+        // With Motion & Fitness off for the app, no sensor of either kind starts.
+        let step = MotionAccess.current.step(canAsk: CMMotionActivityManager.isActivityAvailable())
+        if step == .stop { status = MotionAccess.offText; return }
         self.owner = owner
         let capture = FreeLiftCapture()
         self.capture = capture
         isListening = true
-        status = "Listening for 3 or more rhythmic reps."
-        let timeout = DispatchWorkItem { [weak self, weak capture] in
-            guard let self, let capture, self.capture === capture else { return }
-            self.stop()
-            self.status = "No motion samples. Check Motion access or log manually."
-        }
-        startupTimeout = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: timeout)
+        // On a Watch that was never asked, this is what shows the system's question.
         if CMMotionActivityManager.isActivityAvailable() {
             activity.startActivityUpdates(to: input) { state in
                 guard let state else { return }
@@ -58,6 +57,22 @@ final class FreeLiftMotionSession: ObservableObject {
                 if capture.locomotion { capture.detector.reset() }
             }
         }
+        // Until the athlete has answered, wrist motion isn't read.
+        if step == .read { read(for: capture) } else { status = MotionAccess.waitingText }
+        checkAccess(for: capture)
+    }
+
+    // The only place device motion starts.
+    private func read(for capture: FreeLiftCapture) {
+        reading = true
+        status = "Listening for 3 or more rhythmic reps."
+        let timeout = DispatchWorkItem { [weak self, weak capture] in
+            guard let self, let capture, self.capture === capture else { return }
+            self.stop()
+            self.status = "No motion samples. Retry or log manually."
+        }
+        startupTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: timeout)
         motion.deviceMotionUpdateInterval = 1.0 / 25
         motion.startDeviceMotionUpdates(to: input) { [weak self] sample, error in
             guard let sample, error == nil else {
@@ -87,6 +102,27 @@ final class FreeLiftMotionSession: ObservableObject {
         }
     }
 
+    // Looks at the athlete's Motion & Fitness choice again every 2 seconds
+    // for as long as this capture is the current one.
+    private func checkAccess(for capture: FreeLiftCapture) {
+        let check = DispatchWorkItem { [weak self, weak capture] in
+            guard let self, let capture, self.capture === capture else { return }
+            switch MotionAccess.current.step(canAsk: CMMotionActivityManager.isActivityAvailable()) {
+            case .stop:
+                self.stop()
+                self.status = MotionAccess.offText
+                return
+            case .read:
+                if !self.reading { self.read(for: capture) }
+            case .wait:
+                break
+            }
+            self.checkAccess(for: capture)
+        }
+        accessCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: check)
+    }
+
     private func offer(_ found: FreeLiftMotionCandidate, for capture: FreeLiftCapture) {
         guard self.capture === capture, let owner else { return }
         var owned = found
@@ -99,6 +135,9 @@ final class FreeLiftMotionSession: ObservableObject {
     func stop() {
         startupTimeout?.cancel()
         startupTimeout = nil
+        accessCheck?.cancel()
+        accessCheck = nil
+        reading = false
         capture = nil
         owner = nil
         motion.stopDeviceMotionUpdates()
