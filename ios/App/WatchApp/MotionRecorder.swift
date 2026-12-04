@@ -235,7 +235,14 @@ final class MotionRecorder: ObservableObject {
     /// when the workout ends.
     private func stop(_ error: Error) {
         waiting.removeAll()
-        writer?.close()
+        if let writer {
+            writer.close()
+            // A recording that never got a sample has nothing to replay.
+            if writer.samples == 0 {
+                try? FileManager.default.removeItem(at: writer.url)
+                file = nil
+            }
+        }
         writer = nil
         report("Recording stopped: \(error.localizedDescription)")
         refreshStatus()

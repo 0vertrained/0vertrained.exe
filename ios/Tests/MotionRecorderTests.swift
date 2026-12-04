@@ -346,6 +346,31 @@ struct MotionRecorderTests {
         phoneReceives(WCSession.default.files[0])
         watchTakesReceipts()
         reset()
+
+        // The first second of samples is cut short. A recording with no
+        // samples has nothing to replay, so none is kept or sent.
+        begin()
+        precondition(recorder.status.recording && recorder.status.problem == nil, "a recording that starts cleanly clears the last problem")
+        let header = bytes(watch.appendingPathComponent(names(watch)[0]))
+        limit(header + 20)
+        feed(50)
+        limit(nil)
+        precondition(names(watch).isEmpty && recorder.status.stopped && recorder.status.count == 0)
+        feed(50)
+        finish()
+        precondition(names(watch).isEmpty && WCSession.default.files.isEmpty)
+        reset()
+
+        // The header itself does not fit: the recording never starts.
+        limit(MotionRecordingFormat.signature.count + 20)
+        begin()
+        limit(nil)
+        precondition(names(watch).isEmpty && !recorder.status.recording && recorder.status.stopped, "\(recorder.status)")
+        precondition(recorder.status.problem?.hasPrefix("Couldn't start a recording") == true)
+        feed(50)
+        finish()
+        precondition(names(watch).isEmpty && WCSession.default.files.isEmpty && !recorder.status.stopped)
+        reset()
     }
 
     // MARK: - Delete recordings
@@ -446,6 +471,6 @@ struct MotionRecorderTests {
         precondition(FileManager.default.fileExists(atPath: watch.path), "the recorder wrote where this fixture looks")
         try stopsWhenAWriteFails()
         try deletes()
-        print("Motion recorder workout recording, hand-over and receipt, a failed write, status and delete request fixtures passed")
+        print("Motion recorder workout recording, hand-over and receipt, failed writes, status and delete request fixtures passed")
     }
 }
