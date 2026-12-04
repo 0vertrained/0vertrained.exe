@@ -169,6 +169,18 @@ describe("native permission and review declarations", () => {
     expect(write).toMatch(/lifts and cardio .* to Health/);
   });
 
+  // A counted set reads wrist motion from Start until that count ends. Free
+  // lifting listens for the whole workout and asks for the activity type, so
+  // the Motion & Fitness prompt has to cover both. The privacy policy says
+  // the same in more detail (netlify/tests/legal-pages.test.js).
+  it("says in the Motion & Fitness prompt when the Watch reads wrist motion", () => {
+    const prompt = info("WatchApp").NSMotionUsageDescription;
+    for (const words of ["sets you choose to count", "throughout a free lifting workout",
+      "walking, running, cycling and driving", "No set is logged until you confirm it"]) expect(prompt).toContain(words);
+    // One Action button press can log an estimate the athlete hasn't looked at, so the prompt can't promise a check.
+    expect(prompt).not.toMatch(/You check every count/);
+  });
+
   it("shows no beta labels on the Watch", () => {
     for (const name of readdirSync(ios("WatchApp")).filter(file => file.endsWith(".swift"))) {
       expect(readFileSync(ios("WatchApp/" + name), "utf8"), name).not.toMatch(/"[^"\n]*\bbeta\b[^"\n]*"/i);
@@ -195,6 +207,57 @@ describe("native Health and Watch session handling", () => {
     expect(at, String(signature)).toBeGreaterThan(-1);
     return block(source, at);
   };
+  // Every file the Watch target compiles, ios/App/Shared included, without comments.
+  const watchCode = () => Object.fromEntries(nativeTargets().find(target => target.name === "WatchApp").sources
+    .map(path => [path.slice(ios("").length + 1), stripComments(readFileSync(path, "utf8"))]));
+
+  // The Motion & Fitness prompt and the privacy policy say the Watch reads
+  // wrist motion in a set the athlete chooses to count and for the length of
+  // a free lifting workout, and nowhere else. If another part of the Watch
+  // app starts reading motion, another Core Motion service is added, or free
+  // lifting stops being the only workout that listens on its own, both texts
+  // need new wording in the same change.
+  it("reads wrist motion only in the rep counter and in free lifting", () => {
+    const code = watchCode();
+    const coreMotion = {};
+    for (const [name, text] of Object.entries(code)) {
+      const types = [...new Set(text.match(/\bCM[A-Z][A-Za-z]+\b/g) || [])].sort();
+      if (types.length || /\bimport\s+CoreMotion\b/.test(text)) coreMotion[name] = types;
+    }
+    expect(coreMotion).toEqual({
+      "WatchApp/FreeLiftMotionSession.swift": ["CMMotionActivityManager", "CMMotionManager"],
+      "WatchApp/RepCounterView.swift": ["CMMotionManager"],
+    });
+    // The activities both texts name.
+    expect(code["WatchApp/FreeLiftMotionSession.swift"]).toContain(
+      "state.confidence == .high && (state.walking || state.running || state.cycling || state.automotive)");
+    // One listener, started in one place, only in free lifting, stopped at Finish.
+    const all = Object.values(code).join("\n");
+    const store = code["WatchApp/SessionStore.swift"];
+    expect(all.match(/\bFreeLiftMotionSession\(/g)).toHaveLength(1);
+    expect(all.match(/\.start\(owner:/g)).toHaveLength(1);
+    expect(body(store, /func listenForFreeSet\(\)/)).toMatch(
+      /^\s*guard [^{]*\blet free = session\.free\b[^{]*else \{ return \}\s+freeMotion\.start\(owner: owner\)\s*$/);
+    expect(body(store, /func finish\(_ summary: WorkoutSummary\)/)).toMatch(/if session\.free != nil \{\s+freeMotion\.stop\(\)/);
+    // One Start per count, and closing the counter stops the reading.
+    const counter = code["WatchApp/RepCounterView.swift"];
+    expect(counter.match(/\bcapture\.start\(/g)).toHaveLength(1);
+    expect(counter).toMatch(/\.onDisappear \{\s+WatchLiftMirror\.shared\.liveReps = nil\s+capture\.stopUpdates\(\)/);
+  });
+
+  // The policy says raw motion readings are never saved or sent. The Watch
+  // app has no logging and no network code, and the types that hold raw
+  // samples can't be encoded, so a reading has no way out by accident.
+  it("gives raw wrist motion no way to be logged, encoded or sent", () => {
+    const all = Object.values(watchCode()).join("\n");
+    expect(all).not.toMatch(/\b(print|debugPrint|dump|NSLog|os_log)\(|\bLogger\(|\bURLSession\b/);
+    for (const type of ["FreeLiftSample", "FreeLiftSetDetector", "FreeLiftCapture", "RepMotionDetector", "ArcRepTracker",
+      "ArcTempoTracker", "VerticalRepTracker", "RepCapture"]) {
+      const declared = all.match(new RegExp(`\\b(?:struct|class) ${type}\\b[^{]*\\{`));
+      expect(declared, type).toBeTruthy();
+      expect(declared[0], type).not.toMatch(/\b(Codable|Encodable)\b/);
+    }
+  });
 
   it("asks Health about read types added since runs were turned on, before reading them", () => {
     const runs = swift("App/RunsPlugin.swift");
