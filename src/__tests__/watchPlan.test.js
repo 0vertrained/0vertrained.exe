@@ -374,6 +374,20 @@ describe("Watch lifting guidance", () => {
     expect(after.values).not.toHaveProperty("rir");
   });
 
+  it("stores reps left from the Watch only as a whole number from 0 to 10, and only for a lift with an effort target", () => {
+    const stored = (schedule, rir) => applyWatchEvents({ program: schedule, data, events: [setEvent("effort", 0, { weight: 170, reps: 7, rir })] })
+      .days[DAY].workout.exercises["Bench Press"].sets[0];
+    // The Watch's five choices send 0 to 4, and older builds sent up to 10.
+    for (const rir of [0, 4, 10]) expect(stored(prescribed, rir), `rir ${rir}`).toMatchObject({ done: true, weight: "170", reps: "7", rir: String(rir) });
+    // Anything else is no choice: the set is still logged, without reps left.
+    for (const rir of [11, -1, 2.5, "3", null]) {
+      expect(stored(prescribed, rir), `rir ${JSON.stringify(rir)}`).toMatchObject({ done: true, weight: "170", reps: "7", rir: "" });
+    }
+    // The Watch shows no row for a lift without an effort target, so a
+    // value arriving for one isn't the athlete's.
+    expect(stored(program, 2)).toMatchObject({ done: true, weight: "170", reps: "7", rir: "" });
+  });
+
   it("gives an undone Watch set back to the Watch with the reps left the phone still holds for it", () => {
     const undo = targetID => ({ id: `undo-${targetID}`, type: "undo", date: DAY, at: "2026-11-26T15:05:00.000Z",
       session: "main", exercise: "Bench Press", setIndex: 0, targetID });
