@@ -215,8 +215,10 @@ describe("native Health and Watch session handling", () => {
     .flatMap(([, settings]) => (settings.match(/SWIFT_ACTIVE_COMPILATION_CONDITIONS = "?([^";]*)"?;/)?.[1] || "").split(/\s+/).filter(Boolean)));
   // Whether a Release build compiles an #if condition: false when it needs a condition no Release
   // configuration sets, true when it needs only the absence of one, null when that can't be told
-  // (a condition Release sets somewhere, or a platform or import check).
-  const compiled = (text, release) => {
+  // (a condition Release sets somewhere, or a platform or import check). With `platform`, the system
+  // the file's target is built for, a platform check is settled too: the public app runs on that
+  // system, on a device and never in the simulator.
+  const compiled = (text, release, platform) => {
     const tokens = text.match(/&&|\|\||[!()]|[A-Za-z_]\w*|[^\s&|!()]+/g) || [];
     let at = 0;
     const atom = () => {
@@ -225,10 +227,13 @@ describe("native Health and Watch session handling", () => {
       if (token === "(") { const value = either(); at++; return value; }
       if (tokens[at] === "(") {
         // os(watchOS), canImport(Darwin), swift(>=6): skip the call.
+        const from = at;
         for (let depth = 0; at < tokens.length;) {
           if (tokens[at] === "(") depth++;
           if (tokens[at++] === ")" && --depth === 0) break;
         }
+        if (platform && token === "os" && at - from === 3) return tokens[from + 1] === platform;
+        if (platform && token === "targetEnvironment") return false;
         return null;
       }
       if (token === "true" || token === "false") return token === "true";
@@ -248,7 +253,7 @@ describe("native Health and Watch session handling", () => {
   };
   // A Swift source as the public build compiles it: lines in a branch no Release build compiles
   // become empty, and so do the #if lines themselves. When it can't be told, every branch stays.
-  const publicBuild = (source, release) => {
+  const publicBuild = (source, release, platform) => {
     const open = [];
     return source.split("\n").map(line => {
       const directive = line.match(/^\s*#(if|elseif|else|endif)\b(.*)$/);
@@ -256,22 +261,23 @@ describe("native Health and Watch session handling", () => {
       const [, word, rest] = directive;
       if (word === "endif") open.pop();
       else if (word === "if") {
-        const value = compiled(rest, release);
+        const value = compiled(rest, release, platform);
         open.push({ settled: value === true, live: value !== false });
       } else {
         const block = open.at(-1);
-        const value = word === "else" ? true : compiled(rest, release);
+        const value = word === "else" ? true : compiled(rest, release, platform);
         block.live = !block.settled && value !== false;
         block.settled ||= value === true;
       }
       return "";
     }).join("\n");
   };
-  // Every file the Watch target compiles, ios/App/Shared included, without comments, as the public build compiles it.
+  // Every file the Watch target compiles, ios/App/Shared included, without comments, as the public build
+  // compiles it for a Watch: a branch for another system, or for the simulator, is not in view.
   const watchCode = () => {
     const release = releaseConditions();
     return Object.fromEntries(nativeTargets().find(target => target.name === "WatchApp").sources
-      .map(path => [path.slice(ios("").length + 1), publicBuild(stripComments(readFileSync(path, "utf8")), release)]));
+      .map(path => [path.slice(ios("").length + 1), publicBuild(stripComments(readFileSync(path, "utf8")), release, "watchOS")]));
   };
 
   // The Motion & Fitness prompt and the privacy policy describe the public app, so the three tests
@@ -291,6 +297,11 @@ describe("native Health and Watch session handling", () => {
     expect(lines("#if DEBUG || os(watchOS)\na\n#endif\n#if DEBUG && os(watchOS)\nb\n#endif\n#if SHIPPED && !DEBUG\nc\n#endif")).toEqual(["a", "c"]);
     // An inner block is out when its outer block is.
     expect(lines("#if DEBUG\n#if os(watchOS)\na\n#else\nb\n#endif\n#else\n#if PERSONAL\nc\n#else\nd\n#endif\n#endif")).toEqual(["d"]);
+    // Read for the Watch, a branch for another system or for the simulator is out as well. An import check still can't be told.
+    const watch = text => publicBuild(text, release, "watchOS").split("\n").filter(line => line.trim());
+    expect(watch("#if os(iOS)\na\n#else\nb\n#endif\n#if os(watchOS) || os(iOS)\nc\n#endif\n#if !os(watchOS)\nd\n#endif")).toEqual(["b", "c"]);
+    expect(watch("#if os(watchOS) && DEBUG\na\n#elseif os(watchOS)\nb\n#endif\n#if targetEnvironment(simulator)\nc\n#else\nd\n#endif")).toEqual(["b", "d"]);
+    expect(watch("#if canImport(Darwin)\na\n#else\nb\n#endif\n#if os(watchOS) && canImport(Darwin)\nc\n#endif")).toEqual(["a", "b", "c"]);
     // The line count is kept, so a later failure still points at the right line.
     expect(publicBuild("a\n#if DEBUG\nb\n#endif\nc", release).split("\n")).toEqual(["a", "", "", "", "c"]);
     // No Release configuration in this project sets a condition, so DEBUG and the personal build's
@@ -368,6 +379,14 @@ describe("native Health and Watch session handling", () => {
     const counter = code["WatchApp/RepCounterView.swift"];
     const offText = "Motion & Fitness is off for this app, so wrist motion isn’t read. Turn it on in privacy settings to count reps and find sets.";
     const waitingText = "Allow Motion & Fitness to find sets, or log sets manually.";
+
+    // The check and its two readers are in view exactly as the App Store build for the Watch compiles them. None
+    // has a condition this test can't settle, so a check can't sit in a branch the Watch never compiles and count.
+    const release = releaseConditions();
+    for (const name of ["MotionAccess", "FreeLiftMotionSession", "RepCounterView"]) {
+      const conditions = stripComments(readFileSync(ios(`WatchApp/${name}.swift`), "utf8")).match(/^\s*#(?:if|elseif)\b.*$/gm) || [];
+      for (const condition of conditions) expect(compiled(condition.replace(/^\s*#\w+/, ""), release, "watchOS"), `${name}: ${condition.trim()}`).not.toBeNull();
+    }
 
     // Only the Watch app compiles the check, and it does compile it. Its fixture stays in the Swift run.
     const file = ios("WatchApp/MotionAccess.swift");
