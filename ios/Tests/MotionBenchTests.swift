@@ -300,7 +300,8 @@ struct MotionBenchTests {
         precondition(Array(line("Lifts without one").prefix(5)) == ["2", "1", "1", "1", "1"], report)
         precondition(report.contains("Proposals: 6 · matched to a logged set: 4 · false proposals: 2"), report)
         precondition(report.contains("in the order they were logged: 2 sets here."), report)
-        precondition(report.contains("On the Watch during Free lifting: 2 offered · 1 confirmed · 1 discarded"), report)
+        precondition(report.contains("On the Watch during Free lifting: 2 offered · 1 confirmed · 1 discarded · 0 sets logged by hand, with no offer"), report)
+        precondition(report.contains("Confirmed offers that waited while the replay proposed another set: 0."), report)
         precondition(!report.contains("WARNING"), "a folder outside any repository needs no warning")
     }
 
@@ -365,6 +366,9 @@ struct MotionBenchTests {
         precondition(abs(waiting.logged[0].time - (boot + 21)) < 0.05, "a set confirmed from an offer was done when it was offered")
         precondition(waiting.matches.map(\.set.id) == ["free-a", "free-b"] && waiting.matches.map(\.bout) == waiting.bouts,
                      "each set has its own movement: \(waiting.matches)")
+        // The bench cannot see which set the waiting offer was confirmed
+        // for, so it counts the offers that waited through another proposal.
+        precondition(waiting.offered == 1 && waiting.confirmed == 1 && waiting.byHand == 1 && waiting.waited == 1)
     }
 
     static func git(_ arguments: [String], in folder: URL) throws {

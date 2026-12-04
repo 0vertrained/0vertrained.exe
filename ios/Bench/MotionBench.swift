@@ -54,8 +54,13 @@ enum MotionBench {
         var matches: [(set: LoggedSet, bout: Bout)] = []
         var walkingRecorded = false
         var offered = 0
+        /// Offers confirmed, and those of them that waited while the replay
+        /// proposed another set.
         var confirmed = 0
+        var waited = 0
         var discarded = 0
+        /// Free lifting sets logged with no offer.
+        var byHand = 0
         var narrowed = 0
     }
 
@@ -81,6 +86,7 @@ enum MotionBench {
         var attempt: (start: MotionRecording.Event, feed: MotionRecording.Event?, finish: MotionRecording.Event?)?
         var activity: [(time: Double, locomotion: Bool)] = []
         var offers: [String: Double] = [:]
+        var waits: [(offered: Double, confirmed: Double)] = []
         for event in events {
             switch event.type {
             case "rep_start":
@@ -104,12 +110,15 @@ enum MotionBench {
                     workout.logged.append(LoggedSet(id: id, time: event.time, lift: lift, reps: reps(sent["values"])))
                 }
             case "free_confirmed":
-                workout.confirmed += 1
+                // A set logged by hand has no offer behind it.
+                let offer = event.text("candidate")
+                if offer == nil { workout.byHand += 1 } else { workout.confirmed += 1 }
                 if let id = event.text("set") {
                     // An offer can wait while the next set is done. Its set was
                     // over when the Watch offered it, not when it was confirmed.
-                    let time = event.text("candidate").flatMap { offers[$0] } ?? event.time
-                    workout.logged.append(LoggedSet(id: id, time: time, lift: event.text("name") ?? "Unnamed lift",
+                    let offered = offer.flatMap { offers[$0] }
+                    if let offered { waits.append((offered, event.time)) }
+                    workout.logged.append(LoggedSet(id: id, time: offered ?? event.time, lift: event.text("name") ?? "Unnamed lift",
                                                     reps: reps(event.fields["values"])))
                 }
             case "undo":
@@ -128,6 +137,8 @@ enum MotionBench {
         workout.walkingRecorded = !activity.isEmpty
         workout.bouts = bouts(in: samples, activity: activity)
         workout.matches = match(workout.logged, workout.bouts)
+        // The Watch does not listen while an offer waits, but the replay does.
+        workout.waited = waits.filter { wait in workout.bouts.contains { $0.end > wait.offered && $0.end <= wait.confirmed } }.count
 
         let start = events.first { $0.type == "recording_start" }
         let end = events.last { $0.type == "recording_end" }
@@ -427,7 +438,8 @@ enum MotionBench {
                   (walking == workouts.count ? "" : " The others have none (Motion & Fitness access off, or no update arrived), so nothing was set aside in them."),
                   "A proposal matches a logged set when its movement ended in the \(Int(matchWindow)) seconds before the set was logged, and after the set before it.",
                   "Sets logged less than \(Int(backToBack)) seconds apart are taken to have been done before the first of them was logged, so they are " +
-                  "given proposals in the order they were logged: \(together) sets here. A Free lifting set confirmed from an offer counts as logged when the Watch offered it.",
+                  "given proposals in the order they were logged: \(together) sets here.",
+                  "A Free lifting set confirmed from an offer counts as logged when the Watch offered it: the offer is taken to be for the movement that raised it.",
                   "Error is the proposed reps minus the logged reps."]
         func row(_ name: String, _ include: (LoggedSet) -> Bool) -> [String] {
             let sets = logged.filter(include), matched = matches.filter { include($0.set) }
@@ -438,10 +450,13 @@ enum MotionBench {
         lines += table([["", "Logged sets", "Matched", "Missed", "Exact", "Within 1", "Error"],
                         row("Lifts with a named counter", { $0.named }), row("Lifts without one", { !$0.named }), row("All", { _ in true })])
         lines.append("Proposals: \(proposals) · matched to a logged set: \(matches.count) · false proposals: \(proposals - matches.count)")
-        let offered = workouts.reduce(0) { $0 + $1.offered }
-        if offered > 0 {
-            lines.append("On the Watch during Free lifting: \(offered) offered · \(workouts.reduce(0) { $0 + $1.confirmed }) confirmed · " +
-                         "\(workouts.reduce(0) { $0 + $1.discarded }) discarded")
+        let offered = workouts.reduce(0) { $0 + $1.offered }, confirmed = workouts.reduce(0) { $0 + $1.confirmed }
+        let byHand = workouts.reduce(0) { $0 + $1.byHand }
+        if offered + confirmed + byHand > 0 {
+            lines.append("On the Watch during Free lifting: \(offered) offered · \(confirmed) confirmed · " +
+                         "\(workouts.reduce(0) { $0 + $1.discarded }) discarded · \(byHand) sets logged by hand, with no offer")
+            lines.append("Confirmed offers that waited while the replay proposed another set: \(workouts.reduce(0) { $0 + $1.waited }). " +
+                         "If such an offer was confirmed for the set done while it waited, that set is compared with the wrong movement.")
         }
         return lines.joined(separator: "\n")
     }
