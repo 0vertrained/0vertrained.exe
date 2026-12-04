@@ -388,18 +388,22 @@ describe("native Health and Watch session handling", () => {
       for (const condition of conditions) expect(compiled(condition.replace(/^\s*#\w+/, ""), release, "watchOS"), `${name}: ${condition.trim()}`).not.toBeNull();
     }
 
-    // Only the Watch app compiles the check, and it does compile it. Its fixture stays in the Swift run.
+    // Only the Watch app compiles the check, and it does compile it. Its fixture stays in the Swift run, straight
+    // after the free-motion fixture and outside the part of the script that only a Mac runs.
     const file = ios("WatchApp/MotionAccess.swift");
     expect(nativeTargets().filter(target => target.sources.includes(file)).map(target => target.name)).toEqual(["WatchApp"]);
     expect(readFileSync(ios("App.xcodeproj/project.pbxproj"), "utf8").match(/MotionAccess\.swift in Sources \*\/ = \{isa = PBXBuildFile;/g)).toHaveLength(1);
     expect(readFileSync(join(root, "scripts/test-watch-workouts.sh"), "utf8")).toContain(
-      'swiftc ios/App/WatchApp/MotionAccess.swift ios/Tests/MotionAccessTests.swift -o "$out/motion-access"\n"$out/motion-access"\n');
+      '\n"$out/free-motion"\nswiftc ios/App/WatchApp/MotionAccess.swift ios/Tests/MotionAccessTests.swift -o "$out/motion-access"\n"$out/motion-access"\n');
 
     // Checking asks the system for its two answers and touches nothing else in Core Motion. It makes
     // no manager, so a check can't start a sensor or put the system's question by itself.
     expect([...new Set(access.match(/\bCM\w+(?:\.\w+|\s*\()?/g))].sort()).toEqual([
       "CMAuthorizationStatus", "CMMotionActivityManager.authorizationStatus", "CMMotionManager.authorizationStatus"]);
     expect(access.match(/\bimport\b.*/g)).toEqual(["import CoreMotion"]);
+    // Core Motion is imported for the Watch alone: the fixture compiles this file for machines that aren't a Watch,
+    // and a Linux one has no Core Motion to import.
+    expect(readFileSync(file, "utf8").startsWith("#if os(watchOS)\nimport CoreMotion\n#endif\n")).toBe(true);
     // Both answers reach the rule: the sensors answer where the system has one, the activity answer always.
     expect(body(access, /static var current: MotionAccess/)).toMatch(new RegExp(String.raw`^\s*var sensors: Answer\?\s+`
       + String.raw`if #available\(watchOS 27\.2, \*\) \{ sensors = answer\(CMMotionManager\.authorizationStatus\) \}\s+`
