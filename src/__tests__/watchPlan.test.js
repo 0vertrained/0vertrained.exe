@@ -357,9 +357,14 @@ describe("Watch lifting guidance", () => {
     const bench = buildWatchPlan({ program: prescribed, data: actual, dateKey: DAY }).sessions[0].exercises[0];
     expect(bench.sets[0]).toMatchObject({ done: false, values: { weight: 170, reps: 7, rir: 3 } });
     expect(bench.sets[1].values).toEqual({ weight: 170, reps: 7 });
-    const logged = events => applyWatchEvents({ program: prescribed, data: actual, events }).days[DAY].workout.exercises["Bench Press"].sets[0];
+    const logged = (events, held = actual) => applyWatchEvents({ program: prescribed, data: held, events }).days[DAY].workout.exercises["Bench Press"].sets[0];
     expect(logged([setEvent("untouched", 0, { weight: 170, reps: 7 })])).toMatchObject({ done: true, rir: "3" });
     expect(logged([setEvent("chosen", 0, { weight: 170, reps: 7, rir: 1 })])).toMatchObject({ done: true, rir: "1" });
+    // A held fraction stays as it is too. The Watch lights 4+ for a 4.5 and
+    // a tap on the lit 4+ sends nothing (the Swift fixture), so the set comes
+    // back without reps left and the phone must go on holding 4.5.
+    const fraction = { ...data, [DAY]: { workout: { exercises: { "Bench Press": { sets: [{ weight: "170", reps: "7", rir: "4.5" }] } } } } };
+    expect(logged([setEvent("untouched", 0, { weight: 170, reps: 7 })], fraction)).toMatchObject({ done: true, rir: "4.5" });
   });
 
   it("sends an open set's reps left when it is zero, when it is above four, and when the set has no numbers of its own", () => {
@@ -396,7 +401,7 @@ describe("Watch lifting guidance", () => {
     // A whole number from 0 up goes as it is, however far above the five
     // choices. So does a fraction of 4 or more: the phone lights 4+ for it,
     // and the Watch does too and leaves the number alone when 4+ is tapped.
-    for (const [rir, number] of [["4.5", 4.5], [4.5, 4.5], ["7.25", 7.25], ["12", 12], [12, 12], ["0", 0], [0, 0],
+    for (const [rir, number] of [["4.5", 4.5], [4.5, 4.5], ["7.25", 7.25], ["10.5", 10.5], [10.5, 10.5], ["12", 12], [12, 12], ["0", 0], [0, 0],
       ["1000", 1000], [1000, 1000], ["4", 4]]) {
       expect(sent(rir), `rir ${JSON.stringify(rir)}`).toEqual([{ weight: 170, reps: 7, rir: number }, { weight: 170, reps: 7, rir: number }]);
     }
