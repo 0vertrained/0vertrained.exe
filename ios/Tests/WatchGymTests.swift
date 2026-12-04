@@ -103,10 +103,14 @@ struct WatchGymTests {
         let lift = PlanExercise(name: "Press", display: "Press", targetRir: "2", restSeconds: 90, fields: [], sets: [logged, later])
         let key = ExerciseKey(session: "main", name: "Press")
         let store = SessionStore(WatchPlan(v: 1, date: "2026-11-26", sessions: [.init(id: "main", title: "Upper", exercises: [lift])]))
+        // Each set lights its own value: the set after a logged one shows that
+        // set's numbers on the card, but not its reps left.
+        precondition(lift.repsLeft(at: 0, tapped: nil).selected == 1 && lift.repsLeft(at: 1, tapped: nil).selected == nil)
+        precondition(lift.repsLeft(at: 1, tapped: 3) == RepsLeft(stored: nil, tapped: 3) && lift.repsLeft(at: 2, tapped: nil).selected == nil)
         precondition(store.undoLastWatchSet() == key && store.sent.last?["type"] as? String == "undo")
-        let reopened = store.sets(for: key)
-        precondition(!reopened[0].done && RepsLeft(stored: reopened[0].values["rir"], tapped: nil).selected == 1)
-        precondition(RepsLeft(stored: reopened[1].values["rir"], tapped: nil).selected == nil)
+        let reopened = store.today!.exercise(key)!
+        precondition(!reopened.sets[0].done && reopened.repsLeft(at: 0, tapped: nil).selected == 1)
+        precondition(reopened.repsLeft(at: 1, tapped: nil).selected == nil)
 
         // The phone drops a lift's sets when it's swapped, so swapping away
         // and back doesn't light a reps left that only the Watch still has.

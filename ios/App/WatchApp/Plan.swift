@@ -346,6 +346,15 @@ struct RepsLeft: Equatable {
     }
 }
 
+extension PlanExercise {
+    /// Reps left for the set at `index`, lit from that set's own value. The
+    /// numbers the card shows for an open set follow the set before it, and
+    /// that set's reps left must not come along with them.
+    func repsLeft(at index: Int, tapped: Double?) -> RepsLeft {
+        RepsLeft(stored: sets.indices.contains(index) ? sets[index].values["rir"] : nil, tapped: tapped)
+    }
+}
+
 struct ExerciseKey: Codable, Hashable {
     var session: String
     var name: String

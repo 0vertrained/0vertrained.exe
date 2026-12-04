@@ -130,6 +130,17 @@ describe("adaptive custom plans on Watch", () => {
     expect(week.days[1].sessions[0].exercises[0].sets).toHaveLength(3);
   });
 
+  it("keeps an open set's reps left when a substituted lift shows last time's numbers", () => {
+    const data = { [LAST_WEEK]: { workout: { exercises: { "Dumbbell Bench Press": { sets: [{ weight: "60", reps: "8", done: true }] } } } },
+      [DAY]: { workout: { exercises: { "Bench Press": { performedName: "Dumbbell Bench Press", sets: [{ rir: "3" }] } } } } };
+    const press = buildWatchPlan({ data, program: custom, dateKey: DAY }).sessions[0].exercises[0];
+    expect(press).toMatchObject({ display: "Dumbbell Bench Press", targetRir: "2" });
+    expect(press.sets[0]).toMatchObject({ done: false, source: "last", sourceLabel: "Last time" });
+    expect(press.sets[0].values).toEqual({ weight: 60, reps: 8, rir: 3 });
+    expect(press.sets[1]).toMatchObject({ done: false, source: "last" });
+    expect(press.sets[1].values).toEqual({ weight: 60, reps: 8 });
+  });
+
   it("a shared rest verdict also clears the day's planned run on the watch", () => {
     const mixed = { ...custom, Thursday: { ...authored, cardio: { type: "Easy Run", miles: 2, effort: "Easy" } } };
     const watch = buildWatchWeek({ program: mixed, todayKey: DAY, readiness: "rest" });

@@ -129,8 +129,7 @@ struct SetLoggerView: View {
                 }
 
                 if let target = exercise.targetRir {
-                    reserveRow(RepsLeft(stored: exercise.sets[current.index].values["rir"],
-                                        tapped: isEdited(current) ? edits["rir"] : nil),
+                    reserveRow(exercise.repsLeft(at: current.index, tapped: isEdited(current) ? edits["rir"] : nil),
                                target: target, current: current)
                 }
 
