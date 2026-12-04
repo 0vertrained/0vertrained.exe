@@ -24,6 +24,26 @@ function walk(dir, found = []) {
   return found.sort();
 }
 
+// Every file in the working copy that could take part in a build or be
+// committed, wherever it sits: a Makefile at the top, a settings file in a
+// new folder, or one in a folder git ignores, such as Pods. Left out are
+// only what git ignores as installed or built output, test reports,
+// recordings and local secrets, the other working copies under .claude,
+// what Xcode keeps for one user, and pictures, sound, film and fonts.
+const IGNORED = new Set(["node_modules", ".git", ".claude", "dist", ".netlify", "coverage", "artifacts", "playwright-report", "test-results",
+  "motion-recordings", "DerivedData", "xcuserdata", "ios/App/build", "ios/App/output"]);
+const OPAQUE = /\.(png|jpe?g|gif|webp|ico|icns|mp4|mov|mp3|wav|pdf|zip|gz|woff2?|ttf|otf|otmr|log)$/i;
+function everyFile(dir = ".", found = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const name = entry.name;
+    const path = dir === "." ? name : `${dir}/${name}`;
+    if (IGNORED.has(name) || IGNORED.has(path) || /\.(xcassets|xcappdata)$/.test(name)) continue;
+    if (entry.isDirectory()) everyFile(path, found);
+    else if (entry.isFile() && !OPAQUE.test(name) && !name.startsWith(".env") && name !== ".DS_Store") found.push(path);
+  }
+  return found.sort();
+}
+
 /**
  * Every line of a Swift file that names the recorder or its condition where
  * it must not. Only the first branch of `#if MOTION_RECORDER && DEBUG` may
@@ -117,21 +137,40 @@ describe("motion recorder build modes", () => {
     }
   });
 
-  it("keeps the condition out of every xcconfig, scheme, plist, workflow and build script", () => {
-    // These two compile the replay bench and its fixture with swiftc. Neither builds an app.
+  it("keeps the condition and the personal configuration's name out of every other file in the repository", () => {
+    // These two compile the replay bench and the fixtures with swiftc. Neither builds an app.
     const tools = ["scripts/motion-bench.sh", "scripts/test-watch-workouts.sh"];
-    const files = [...walk("scripts"), ...walk(".github"), ...walk("ios").filter(path => !path.endsWith(".swift") && !path.endsWith("/project.pbxproj")),
-      "package.json", "capacitor.config.json", "netlify.toml", "vite.config.js"];
+    // Swift in the app is read line by line further down, the project file
+    // above, and the two tests that read it name what they look for.
+    const read = path => !(path.startsWith("ios/App/") && path.endsWith(".swift")) && !path.endsWith("/project.pbxproj") &&
+      !["src/__tests__/motionRecorderBuildModes.test.js", "src/__tests__/whoopBuildModes.test.js"].includes(path);
+    const files = everyFile().filter(read);
     expect(files).toEqual(expect.arrayContaining(["scripts/bundle-ios-web.sh", "scripts/ios-archive-config.mjs", "scripts/build-ios-web.mjs",
-      "scripts/quality-gate.mjs", ".github/workflows/ci.yml", "ios/debug.xcconfig", "ios/App/WatchApp/Info.plist",
-      `${project}/xcshareddata/xcschemes/App.xcscheme`, `${project}/xcshareddata/xcschemes/WatchApp Personal.xcscheme`, ...tools]));
+      "scripts/quality-gate.mjs", ".github/workflows/ci.yml", "ios/debug.xcconfig", "ios/App/WatchApp/Info.plist", "ios/Bench/MotionBench.swift",
+      `${project}/xcshareddata/xcschemes/App.xcscheme`, `${project}/xcshareddata/xcschemes/WatchApp Personal.xcscheme`,
+      "package.json", "capacitor.config.json", "netlify.toml", "vite.config.js", "docs/personal-motion-recorder.md", ...tools]));
+    // A build can be pointed at the recorder by naming the personal
+    // configuration as well as by setting its condition. Outside the project
+    // and its schemes, these are the only lines that name it.
+    const named = {
+      "scripts/bundle-ios-web.sh": ['if [ "$CONFIGURATION" = PersonalDebug ]; then'],
+      "scripts/test-watch-workouts.sh": ["# No app is built here: the two conditions are the ones PersonalDebug sets."],
+    };
     for (const path of files) {
       const text = readFileSync(path, "utf8");
+      const lines = text.split("\n").map(line => line.trim());
+      // A page of documentation builds nothing.
+      if (path.endsWith(".md")) continue;
+      // No command line or settings file sets a Swift condition of any name,
+      // so none can spell the recorder's in parts.
+      expect(/SWIFT_ACTIVE_COMPILATION_CONDITIONS|OTHER_SWIFT_FLAGS/.test(text), path).toBe(false);
+      // A scheme names a configuration for each action; the tests above read those.
+      if (!path.endsWith(".xcscheme")) expect(lines.filter(line => line.includes("PersonalDebug")), path).toEqual(named[path] || []);
       if (!tools.includes(path)) expect(text.includes(FLAG), path).toBe(false);
       else {
-        const lines = text.split("\n").map(line => line.trim()).filter(line => line.includes(FLAG));
-        expect(lines.length, path).toBeGreaterThan(0);
-        for (const line of lines) expect(line, path).toMatch(/^(if )?swiftc (-O |-typecheck )?(-D DEBUG )?-D MOTION_RECORDER "|^echo "/);
+        const flagged = lines.filter(line => line.includes(FLAG));
+        expect(flagged.length, path).toBeGreaterThan(0);
+        for (const line of flagged) expect(line, path).toMatch(/^(if )?swiftc (-O |-typecheck )?(-D DEBUG )?-D MOTION_RECORDER "|^echo "/);
       }
     }
     // The one line that sets the condition without DEBUG is the check that such a build fails.
@@ -196,6 +235,10 @@ describe("motion recorder build modes", () => {
   it("keeps recordings out of the repository", () => {
     const ignored = readFileSync(".gitignore", "utf8").split("\n");
     expect(ignored).toEqual(expect.arrayContaining(["motion-recordings/", "*.otmr", "*.xcappdata/"]));
+    // What the check of every other file does not open is never committed either.
+    expect(ignored).toEqual(expect.arrayContaining(["node_modules/", "dist/", ".netlify/", "coverage/", "artifacts/", "playwright-report/", "test-results/",
+      ".env", ".env.*", "*.log", ".DS_Store"]));
+    expect(readFileSync("ios/.gitignore", "utf8").split("\n")).toEqual(expect.arrayContaining(["App/build", "App/output", "DerivedData", "xcuserdata"]));
     // The bench reads from, and tells the owner to save into, the ignored folder.
     expect(readFileSync("ios/Bench/MotionBench.swift", "utf8")).toContain('static let defaultFolder = "motion-recordings"');
   });
