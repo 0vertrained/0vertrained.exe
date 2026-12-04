@@ -141,6 +141,17 @@ describe("adaptive custom plans on Watch", () => {
     expect(press.sets[1].values).toEqual({ weight: 60, reps: 8 });
   });
 
+  it("sends a substituted lift's open sets their own reps left, zero included, and never last session's", () => {
+    // Last time's numbers fill the card. Last time's reps left is that set's
+    // own and stays behind, whether or not today's set has one.
+    const data = { [LAST_WEEK]: { workout: { exercises: { "Dumbbell Bench Press": { sets: [{ weight: "60", reps: "8", rir: "1", done: true }] } } } },
+      [DAY]: { workout: { exercises: { "Bench Press": { performedName: "Dumbbell Bench Press", sets: [{ rir: "0" }, {}, { rir: "3" }] } } } } };
+    const press = buildWatchPlan({ data, program: custom, dateKey: DAY }).sessions[0].exercises[0];
+    expect(press.sets.map(set => set.sourceLabel)).toEqual(["Last time", "Last time", "Last time"]);
+    expect(press.sets.map(set => set.values)).toEqual([
+      { weight: 60, reps: 8, rir: 0 }, { weight: 60, reps: 8 }, { weight: 60, reps: 8, rir: 3 }]);
+  });
+
   it("a shared rest verdict also clears the day's planned run on the watch", () => {
     const mixed = { ...custom, Thursday: { ...authored, cardio: { type: "Easy Run", miles: 2, effort: "Easy" } } };
     const watch = buildWatchWeek({ program: mixed, todayKey: DAY, readiness: "rest" });
@@ -341,6 +352,26 @@ describe("Watch lifting guidance", () => {
     const logged = events => applyWatchEvents({ program: prescribed, data: actual, events }).days[DAY].workout.exercises["Bench Press"].sets[0];
     expect(logged([setEvent("untouched", 0, { weight: 170, reps: 7 })])).toMatchObject({ done: true, rir: "3" });
     expect(logged([setEvent("chosen", 0, { weight: 170, reps: 7, rir: 1 })])).toMatchObject({ done: true, rir: "1" });
+  });
+
+  it("sends an open set's reps left when it is zero, when it is above four, and when the set has no numbers of its own", () => {
+    const open = sets => buildWatchPlan({ program: prescribed, dateKey: DAY,
+      data: { ...data, [DAY]: { workout: { exercises: { "Bench Press": { sets } } } } } }).sessions[0].exercises[0].sets;
+    // Zero is a choice the athlete made, not a blank.
+    expect(open([{ weight: "170", reps: "7", rir: "0" }])[0]).toMatchObject({ done: false, values: { weight: 170, reps: 7, rir: 0 } });
+    // 4+ on the Watch stands for every number from four up, so the number
+    // itself is sent and the Watch leaves it alone until another choice is tapped.
+    expect(open([{ weight: "170", reps: "7", rir: "7" }])[0].values).toEqual({ weight: 170, reps: 7, rir: 7 });
+    expect(open([{ weight: "170", reps: "7", rir: "7", done: true }])[0].values).toEqual({ weight: 170, reps: 7, rir: 7 });
+    // The phone's choices write reps left alone, so a set can hold it while
+    // its numbers are still the proposed ones.
+    const [proposed] = open([]);
+    const [chosen, after] = open([{ rir: "1" }]);
+    expect(proposed.values.weight).toBeGreaterThan(0);
+    expect(proposed.values).not.toHaveProperty("rir");
+    expect(chosen).toMatchObject({ done: false, source: proposed.source });
+    expect(chosen.values).toEqual({ ...proposed.values, rir: 1 });
+    expect(after.values).not.toHaveProperty("rir");
   });
 
   it("gives an undone Watch set back to the Watch with the reps left the phone still holds for it", () => {
