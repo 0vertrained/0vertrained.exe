@@ -3,10 +3,11 @@
 // The Watch's reps-left rules are plain Swift, run on the Mac by
 // ios/Tests/WatchGymTests.swift (npm run test:watch-workouts). The lines that
 // call those rules sit in SwiftUI views, the session store and the workout
-// mirror, which no fixture can compile. These tests read those lines as text,
-// the way privacyManifests.test.js reads native call order, so a change to
-// one of them fails here and gets looked at. They show the wiring still reads
-// as it was reviewed, not that anything works on a Watch.
+// mirror, which no fixture can compile. These tests read the ones pinned
+// below as text, the way privacyManifests.test.js reads native call order, so
+// a change to one of those fails here and gets looked at. They show the
+// pinned wiring still reads as it was reviewed, not that anything works on a
+// Watch.
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -84,18 +85,26 @@ describe("reps left on the Watch: what a set keeps and what leaves", () => {
       "exercise.sets[setIndex].watchEventID = id exercise.sets[setIndex].completedAt = at " +
       "session.plan.sessions[section].exercises[row] = exercise");
     // The set is named once to check it is open and once in each of those
-    // four lines, and the lift's place in the session once where it is read
-    // and once where it is written back. So no other line assigns the set,
-    // before or after it is written back, and drops the reps left it kept.
+    // four lines. The lift's sets are named once more, to check the set is
+    // there, and the lift's place in the session once where it is read and
+    // once where it is written back. So no other line names the lift's sets
+    // as `exercise.sets`, or that place, before or after the write-back, to
+    // drop the reps left the set kept. A line that changed the set under
+    // another name would still pass.
     expect(count(logged, "exercise.sets[setIndex]")).toBe(5);
+    expect(count(logged, "exercise.sets")).toBe(6);
     expect(count(logged, ".exercises[row]")).toBe(2);
-    // That kept value must stay here. The set waiting for the phone and the
-    // event the phone gets are built from what was passed in, so reps left
-    // goes only when the athlete tapped a choice.
+    // That kept value must stay here. `values` is never declared again, so
+    // wherever the word stands it is what was passed in or the label it is
+    // passed under. It stands five times: once in the replaceValues line
+    // above, and twice each where the set waiting for the phone and the
+    // event for the phone are built with it as it is. So no other line
+    // reads it, to fill in a copy, or passes anything else under `values:`.
+    expect(logged).not.toMatch(/\b(var|let) values\b/);
+    expect(count(logged, /\bvalues\b/)).toBe(5);
     expect(logged).toMatch(/journal\.pending\.append\(PendingSet\([^()]*\bvalues: values,[^()]*\)\)/);
     expect(logged).toMatch(/let event = SetEvent\([^()]*\bvalues: values,[^()]*\)/);
-    // And nothing in the function reads a set's values back or assigns to
-    // them, which is how a kept value would get out or be lost.
+    // And no line names a set's `.values`, to read them back or assign to them.
     expect(logged).not.toContain(".values");
   });
 
@@ -105,6 +114,22 @@ describe("reps left on the Watch: what a set keeps and what leaves", () => {
     // erase a reps left the phone still holds for the set.
     expect(target).toContain("exercise.sets[index].replaceValues(values)");
     expect(target).not.toContain(".values");
+  });
+
+  it("passes a log or a new target from the iPhone live view on without the reps left beside the card's numbers", () => {
+    const applied = body(mirror, /private func apply\(_ command: LiftMirrorCommand\) -> Bool/);
+    // `original` is the card's numbers, which for an open set can be the set
+    // before's with its reps left. storedValues only looks numbers up in it
+    // and returns the keys it was given (the gym fixture). Its result is
+    // taken as it is, with nothing merged in before the next line, and is
+    // what both calls pass on.
+    expect(applied).toContain("let values = unit.storedValues(entered, preserving: original) focus = key");
+    expect(applied).toContain("store.setNextMirrorTarget(key, index: index, values: values)");
+    expect(applied).toContain("store.logSet(key, setIndex: index, values: values)");
+    // `values` is named eight times: where the command's, the card's and the
+    // crown's are read, in that line, and twice in each call. So no other
+    // line declares a `values` of its own for a call to pass instead.
+    expect(count(applied, /\bvalues\b/)).toBe(8);
   });
 });
 
@@ -143,14 +168,34 @@ describe("reps left on the Watch: the set card", () => {
       "if editsFor != setKey(current) { edits = [:] editsFor = setKey(current) } edits[\"rir\"] = value.map { Double($0) }");
   });
 
+  it("starts a set's edits afresh when a number is changed on another set's card", () => {
+    // The Digital Crown changes a number through this binding's setter. The
+    // setter begins by dropping the edits made for any other set, a tapped
+    // choice among them. Left in, that choice would light this set's row
+    // and go with this set when logged. The set is told apart by setKey,
+    // taken when the binding is made.
+    const number = body(card, /private func binding\(_ field: PlanField, current: SetState\) -> Binding<Double>/);
+    expect(number).toContain("let forSet = setKey(current) return Binding(");
+    expect(number).toContain("set: { newValue in if editsFor != forSet { edits = [:] editsFor = forSet } ");
+  });
+
   it("keeps the line saying where the numbers came from when only a choice was tapped", () => {
     // numbersEdited leaves a reps-left choice out (changesNumbers, in the
-    // fixture). A test of isEdited anywhere in the condition, or around the
+    // fixture). A test of isEdited in the condition, or between it and the
     // line it shows, would make the line vanish on a tap and move the row
     // and Log set under the finger. So the whole condition is read, through
     // to that line.
-    expect(logger()).toContain("if let label = current.sourceLabel, !numbersEdited(current), " +
+    const view = logger();
+    const from = view.indexOf("if let label = current.sourceLabel, !numbersEdited(current), " +
       "label != \"Target\" || exercise.sets[current.index].target == nil { Text(\"From \\(label.lowercased())\")");
+    expect(from).toBeGreaterThan(-1);
+    // isEdited is called once on the card, where the row reads this set's
+    // tap, so it is not tested in an `if` put around that one either.
+    expect(count(view, "isEdited(")).toBe(1);
+    // And the only braces still open where that `if` starts are the scroll
+    // view's and the stack's, so no outer `if` wraps it, however its test is
+    // spelled. A modifier that hid the line would still pass.
+    expect(withoutBrackets(view.slice(0, from))).toMatch(/^ScrollView \{ VStack \{ [^{}]*$/);
     expect(body(card, /private func numbersEdited\(_ current: SetState\) -> Bool/)).toBe("editsFor == setKey(current) && RepsLeft.changesNumbers(edits)");
   });
 
@@ -161,14 +206,14 @@ describe("reps left on the Watch: the set card", () => {
     // for the set it was made for. The value the set already carries is not
     // sent: the phone keeps its own when none arrives, and sending the
     // Watch's copy could overwrite a newer one. Then it is sent. These lines
-    // are read as one run, so nothing else can be put in on the way out,
+    // are read as one run, so no line between them puts anything else in,
     // such as the numbers the card or the set carries with their reps left.
     expect(log).toContain("var logged: [String: Double] = [:] " +
       "for field in exercise.fields { let number = value(field, current: current) " +
       "if field.required || number > 0 || field.prop == \"assistance\" { logged[field.prop] = number } } " +
       "if exercise.targetRir != nil, isEdited(current), let reserve = edits[\"rir\"] { logged[\"rir\"] = reserve } " +
       "guard let setID = store.logSet(key, setIndex: current.index, values: logged) else { return }");
-    // Reps left is named only in that one line of Log, to read the edit and to add it.
+    // "rir" is written only in that one line of Log, to read the edit and to add it.
     expect(count(log, "\"rir\"")).toBe(2);
   });
 
@@ -197,8 +242,8 @@ describe("reps left on the Watch: the set card", () => {
     const to = style.indexOf("configuration.label");
     expect(from).toBeGreaterThan(-1);
     expect(to).toBeGreaterThan(from);
-    // The tick shows only on the chosen one. It is what marks the choice
-    // without colour.
+    // The tick is what marks the choice without colour. One opacity is set
+    // between the tick image and the label: 1 on the chosen one, 0 on the rest.
     const tick = style.slice(from, to);
     const shown = tick.indexOf(".opacity(selected ? 1 : 0)");
     expect(shown).toBeGreaterThan(-1);

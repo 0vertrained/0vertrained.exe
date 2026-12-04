@@ -34,6 +34,10 @@ struct WatchGymTests {
         precondition(metric.displayedValues(["weight": 100, "reps": 8]) == ["weight": 45.36, "reps": 8])
         let mirror = metric.storedValues(["weight": 45.36, "assistance": 20, "reps": 7], preserving: ["weight": 100, "assistance": 50, "reps": 8])
         precondition(mirror == ["weight": 100, "assistance": metric.pounds(20), "reps": 7])
+        // It returns only the keys it was given. The numbers it is asked to
+        // preserve can carry a reps left, which a set logged from the iPhone
+        // live view must not pick up.
+        precondition(metric.storedValues(["reps": 8], preserving: ["reps": 7, "rir": 2]) == ["reps": 8])
         // The iPhone live view is sent the numbers of the lift's own fields in
         // the athlete's unit, and not the reps left the set keeps beside them.
         let load = PlanField(prop: "weight", label: "Weight in pounds", unit: "lb", step: 5, max: 1500, required: true)
