@@ -1,6 +1,6 @@
 import { finishNativeProvider } from "./_ios-provider.js";
 import { claimNativeGrant, confirmResponse, holdNativeGrant, wantsNativeClient } from "./_native-oauth.js";
-import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
+import { clearOAuthBindingCookie, markStartingOrigin, oauthBindingCookie, oauthBindingMatches, relayToStartingOrigin, withCookie } from "./_oauth-binding.js";
 import { providerAuthorizeUrl } from "./_provider-authorize.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 import {
@@ -207,8 +207,9 @@ async function handleAuth(req) {
   if (!envReady()) return json({ error: "Strava not configured" }, 500);
   const userId = await resolveUserIdFromBearer(req);
   if (!userId) return json({ error: "Not authenticated" }, 401);
-  const state = randomState(32);
   const native = wantsNativeClient(req);
+  // A web start marks the production origin it came from (_oauth-binding.js).
+  const state = native ? randomState(32) : markStartingOrigin(randomState(32), req);
   const stored = await storeProviderOAuthState(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state, userId, native });
   if (!stored) return json({ error: "Could not start Strava connection" }, 502);
   const url = providerAuthorizeUrl(PROVIDERS.STRAVA, state, req);
@@ -224,12 +225,18 @@ async function handleCallback(req) {
   const state = url.searchParams.get("state");
   const acceptedScope = url.searchParams.get("scope") || "";
   const error = url.searchParams.get("error");
-  if (error) return redirect(`/?strava_error=${encodeURIComponent(error)}#/settings`);
+  // A refusal for a connection started on the site's other origin is shown there.
+  if (error) {
+    return await relayToStartingOrigin(req, PROVIDERS.STRAVA, state, process.env.STRAVA_REDIRECT_URI)
+      || redirect(`/?strava_error=${encodeURIComponent(error)}#/settings`);
+  }
   if (!code || !state) return json({ error: "Missing code or state" }, 400);
   if (!oauthBindingMatches(req, PROVIDERS.STRAVA, state)) {
     // A connection the iPhone app started waits for the app to confirm it.
+    // One started on the site's other origin finishes there, with its cookie.
     // A state started in another browser (or by someone else) never links.
     return await holdNativeGrant(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state, code, scope: acceptedScope })
+      || await relayToStartingOrigin(req, PROVIDERS.STRAVA, state, process.env.STRAVA_REDIRECT_URI)
       || redirect(`/?strava_error=state_token_mismatch#/settings`);
   }
   const userId = await consumeProviderOAuthState(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.STRAVA, state });

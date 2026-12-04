@@ -1,6 +1,6 @@
 // A provider callback links an account only in the browser that started the
-// connection: the start leaves a cookie with a hash of the state, scoped to the
-// callback path, and the callback refuses a state without its cookie.
+// connection: the start leaves a __Host- cookie (Path=/) with a hash of the
+// state, and the callback refuses a state without its cookie.
 // Connections the iPhone app starts work differently (native-oauth.test.js).
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,26 +43,30 @@ const callback = (provider, state, cookie) => handlers[provider](new Request(
 ));
 
 describe.each(["whoop", "oura", "strava"])("%s account linking", provider => {
-  it("starts with an HttpOnly cookie that binds the state to this browser", async () => {
+  it("starts with an HttpOnly __Host- cookie that binds the state to this browser", async () => {
     const { state, cookie } = await start(provider);
     expect(backend.row(state)).toMatchObject({ user_id: "athlete-1", client: "web" });
-    expect(cookie).toBe(`ot_oauth_${provider}=${hash(state)}; Path=/api/${provider}/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax`);
+    expect(cookie).toBe(`__Host-ot_oauth_${provider}=${hash(state)}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`);
   });
 
   it("links in the browser that started the connection and clears the cookie", async () => {
     const { state } = await start(provider);
-    const response = await callback(provider, state, `other=1; ot_oauth_${provider}=${hash(state)}`);
+    const response = await callback(provider, state, `other=1; __Host-ot_oauth_${provider}=${hash(state)}`);
     expect(backend.exchanges).toEqual([expect.objectContaining({ provider, code: "provider-code" })]);
     expect(backend.linked).toEqual([expect.objectContaining({ user_id: "athlete-1", provider })]);
     expect(backend.row(state)).toBeNull();
     expect(response.headers.get("location")).not.toMatch(/_error=/);
-    expect(response.headers.get("set-cookie")).toContain(`ot_oauth_${provider}=; Path=/api/${provider}/callback; Max-Age=0`);
+    expect(response.headers.get("set-cookie")).toContain(`__Host-ot_oauth_${provider}=; Path=/; Max-Age=0`);
   });
 
   it.each([
     ["missing", () => ""],
-    ["for another state", () => `ot_oauth_${provider}=${hash("someone-elses-state")}`],
-    ["malformed", state => `ot_oauth_${provider}=${state}`],
+    ["for another state", () => `__Host-ot_oauth_${provider}=${hash("someone-elses-state")}`],
+    ["malformed", state => `__Host-ot_oauth_${provider}=${state}`],
+    // Another host can plant a cookie whose name only looks like it, so those bind nothing.
+    ["named without the __Host- prefix", state => `ot_oauth_${provider}=${hash(state)}`],
+    ["named after a no-break space", state => `\u00a0__Host-ot_oauth_${provider}=${hash(state)}`],
+    ["named in another case", state => `__HOST-ot_oauth_${provider}=${hash(state)}`],
   ])("refuses to link when the cookie is %s", async (_case, cookieFor) => {
     const { state } = await start(provider);
     const response = await callback(provider, state, cookieFor(state));

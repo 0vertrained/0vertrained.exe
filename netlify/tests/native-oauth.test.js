@@ -88,7 +88,7 @@ describe.each(["whoop", "oura", "strava"])("%s connection started in the iPhone 
     expect(native.cookies).toEqual([]);
     const web = await start(provider, "athlete-token", { native: false });
     expect(backend.row(web.state)).toMatchObject({ client: "web" });
-    expect(web.cookies).toEqual([expect.stringMatching(new RegExp(`^ot_oauth_${provider}=`))]);
+    expect(web.cookies).toEqual([expect.stringMatching(new RegExp(`^__Host-ot_oauth_${provider}=`))]);
   });
 
   it("opens the session for an open native state without the binding cookie", async () => {
@@ -146,7 +146,7 @@ describe.each(["whoop", "oura", "strava"])("%s connection started in the iPhone 
     expect(backend.linked).toEqual([]);
     expect(landing.headers.getSetCookie()).toEqual(expect.arrayContaining([
       expect.stringMatching(new RegExp(`^ot_auth_${provider}=; .*Max-Age=0`)),
-      expect.stringMatching(new RegExp(`^ot_oauth_${provider}=; .*Max-Age=0`)),
+      expect.stringMatching(new RegExp(`^__Host-ot_oauth_${provider}=; .*Max-Age=0`)),
     ]));
   });
 
@@ -243,7 +243,7 @@ describe.each(["whoop", "oura", "strava"])("someone else's %s connection", provi
     // to the victim, whose browser opens it and signs in to the provider.
     const attacker = await start(provider, "attacker-token");
     const opened = await openSession(provider, attacker.authorize);
-    expect(opened.headers.getSetCookie().some(cookie => cookie.startsWith("ot_oauth_"))).toBe(false);
+    expect(opened.headers.getSetCookie().some(cookie => cookie.includes("ot_oauth_"))).toBe(false);
     const landing = await callback(provider, attacker.state, { code: "victims-code", cookie: jar(opened) });
     // The token goes back to the victim's browser only. Without it the attacker can't confirm.
     const returned = appResult(landing);
@@ -279,7 +279,7 @@ describe("returning to the app", () => {
     const result = finishNativeProvider(request("ot_auth_whoop=" + state), new Response(null, { status: 302, headers: { location: "/?whoop=connected#/settings" } }), "whoop");
     expect(result.headers.get("location")).toBe(APP_RETURN + "whoop=connected");
     const cookies = result.headers.getSetCookie();
-    expect(cookies).toContain("ot_oauth_whoop=; Path=/api/whoop/callback; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
+    expect(cookies).toContain("__Host-ot_oauth_whoop=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
     expect(cookies.some(cookie => cookie.startsWith("ot_auth_whoop=;"))).toBe(true);
   });
 

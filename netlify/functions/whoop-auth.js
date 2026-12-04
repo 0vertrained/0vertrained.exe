@@ -1,6 +1,6 @@
 import { finishNativeProvider } from "./_ios-provider.js";
 import { claimNativeGrant, confirmResponse, holdNativeGrant, wantsNativeClient } from "./_native-oauth.js";
-import { clearOAuthBindingCookie, oauthBindingCookie, oauthBindingMatches, withCookie } from "./_oauth-binding.js";
+import { clearOAuthBindingCookie, markStartingOrigin, oauthBindingCookie, oauthBindingMatches, relayToStartingOrigin, withCookie } from "./_oauth-binding.js";
 import { WHOOP_SCOPES, providerAuthorizeUrl } from "./_provider-authorize.js";
 import { revokeProviderGrants } from "./_provider-revoke.js";
 // netlify/functions/whoop-auth.js
@@ -145,8 +145,9 @@ async function handleAuth(req) {
   catch { userId = null; }
   if (!userId) return json({ error: "Not authenticated" }, 401);
 
-  const state = generateState();
   const native = wantsNativeClient(req);
+  // A web start marks the production origin it came from (_oauth-binding.js).
+  const state = native ? generateState() : markStartingOrigin(generateState(), req);
   const stored = await storeState(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, state, userId, native);
   if (!stored) {
     console.error("Whoop auth: failed to persist oauth state");
@@ -177,13 +178,19 @@ async function handleCallback(req) {
   const state = url.searchParams.get("state");
   const error = url.searchParams.get("error");
 
-  if (error) return redirect(`/?whoop_error=${encodeURIComponent(error)}#/settings`);
+  // A refusal for a connection started on the site's other origin is shown there.
+  if (error) {
+    return await relayToStartingOrigin(req, PROVIDERS.WHOOP, state, WHOOP_REDIRECT_URI)
+      || redirect(`/?whoop_error=${encodeURIComponent(error)}#/settings`);
+  }
   if (!code || !state) return json({ error: "Missing code or state" }, 400);
   if (state.length !== STATE_LEN) return json({ error: "Invalid state" }, 400);
   if (!oauthBindingMatches(req, PROVIDERS.WHOOP, state)) {
     // A connection the iPhone app started waits for the app to confirm it.
+    // One started on the site's other origin finishes there, with its cookie.
     // A state started in another browser (or by someone else) never links.
     return await holdNativeGrant(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { provider: PROVIDERS.WHOOP, state, code })
+      || await relayToStartingOrigin(req, PROVIDERS.WHOOP, state, WHOOP_REDIRECT_URI)
       || redirect(`/?whoop_error=state_token_mismatch#/settings`);
   }
 
