@@ -134,8 +134,12 @@ function planExercise({ owner, data, exercise, exData, dateKey, adaptive, dayNam
       required: !field.optional && field.prop !== "assistance",
     })),
     sets: sets.map((set, setIndex) => {
-      if (set.done === true) return { done: true, values: { ...numbers(set, fields),
-        ...(toNumber(set.rir) != null && { rir: toNumber(set.rir) }) },
+      // Reps left the set already has goes with it, done or open. An open set
+      // has it when it was entered on the phone or left by a Watch set that
+      // was undone, and logging from the Watch without one keeps it. So the
+      // Watch shows it instead of a blank.
+      const reserve = toNumber(set.rir) != null ? { rir: toNumber(set.rir) } : {};
+      if (set.done === true) return { done: true, values: { ...numbers(set, fields), ...reserve },
         ...(set.watchEventID && { watchEventID: set.watchEventID, completedAt: set.completedAt }) };
       const proposal = proposeSet({ set, setIndex, sets, exercise: movement, prescription, lastRaw });
       const target = proposal.options.find(option => option.key === "target");
@@ -144,11 +148,11 @@ function planExercise({ owner, data, exercise, exData, dateKey, adaptive, dayNam
       // recovery reduced today's work, leave unfamiliar weights to the lifter.
       if (swapped && adaptive && !reduced && !proposal.set.weight && lastRaw?.date >= addDays(dateKey, -42)) {
         const previous = lastRaw.sets[setIndex] || lastRaw.sets.at(-1);
-        return { done: false, ...targetInfo, values: numbers(previous, fields), source: "last", sourceLabel: "Last time" };
+        return { done: false, ...targetInfo, values: { ...numbers(previous, fields), ...reserve }, source: "last", sourceLabel: "Last time" };
       }
       return {
         done: false,
-        ...targetInfo, values: numbers(proposal.set, fields),
+        ...targetInfo, values: { ...numbers(proposal.set, fields), ...reserve },
         ...(proposal.source ? { source: proposal.source.key, sourceLabel: proposal.source.name } : {}),
       };
     }),

@@ -322,6 +322,46 @@ describe("Watch lifting guidance", () => {
       .exercises[0].sets[0].values.rir).toBe(0);
   });
 
+  it("shows the Watch the reps left an open set already has, which only the Watch's own value replaces", () => {
+    const actual = { ...data, [DAY]: { workout: { exercises: { "Bench Press": { sets: [{ weight: "170", reps: "7", rir: "3" }, { weight: "170", reps: "7" }] } } } } };
+    const bench = buildWatchPlan({ program: prescribed, data: actual, dateKey: DAY }).sessions[0].exercises[0];
+    expect(bench.sets[0]).toMatchObject({ done: false, values: { weight: 170, reps: 7, rir: 3 } });
+    expect(bench.sets[1].values).toEqual({ weight: 170, reps: 7 });
+    const logged = events => applyWatchEvents({ program: prescribed, data: actual, events }).days[DAY].workout.exercises["Bench Press"].sets[0];
+    expect(logged([setEvent("untouched", 0, { weight: 170, reps: 7 })])).toMatchObject({ done: true, rir: "3" });
+    expect(logged([setEvent("chosen", 0, { weight: 170, reps: 7, rir: 1 })])).toMatchObject({ done: true, rir: "1" });
+  });
+
+  it("gives an undone Watch set back to the Watch with the reps left the phone still holds for it", () => {
+    const undo = targetID => ({ id: `undo-${targetID}`, type: "undo", date: DAY, at: "2026-11-26T15:05:00.000Z",
+      session: "main", exercise: "Bench Press", setIndex: 0, targetID });
+    const first = days => buildWatchPlan({ program: prescribed, data: days, dateKey: DAY }).sessions[0].exercises[0].sets[0];
+    const stored = result => result.days[DAY].workout.exercises["Bench Press"].sets[0];
+
+    // The phone can't tell whose value it is once the set is logged, so it
+    // stays on the reopened set, and the Watch is told so it shows the same.
+    const undone = applyWatchEvents({ program: prescribed, data,
+      events: [setEvent("effort", 0, { weight: 170, reps: 7, rir: 1 }), undo("effort")] });
+    expect(undone.applied).toBe(2);
+    expect(stored(undone)).toMatchObject({ done: false, weight: "170", reps: "7", rir: "1" });
+    expect(stored(undone).watchEventID).toBeUndefined();
+    expect(first(undone.days)).toMatchObject({ done: false, values: { rir: 1 } });
+    expect(first(undone.days).watchEventID).toBeUndefined();
+
+    // Logged again without a choice it keeps that value; with one, the new one.
+    const again = applyWatchEvents({ program: prescribed, data: undone.days, events: [setEvent("again", 0, { weight: 170, reps: 7 })] });
+    expect(stored(again)).toMatchObject({ done: true, rir: "1", watchEventID: "again" });
+    expect(first(again.days).values.rir).toBe(1);
+    const harder = applyWatchEvents({ program: prescribed, data: undone.days, events: [setEvent("harder", 0, { weight: 170, reps: 7, rir: 0 })] });
+    expect(stored(harder)).toMatchObject({ done: true, rir: "0" });
+
+    // A value entered on the phone first survives the Watch's set and its undo.
+    const preset = { ...data, [DAY]: { workout: { exercises: { "Bench Press": { sets: [{ weight: "170", reps: "7", rir: "3" }] } } } } };
+    const kept = applyWatchEvents({ program: prescribed, data: preset, events: [setEvent("plain", 0, { weight: 170, reps: 7 }), undo("plain")] });
+    expect(stored(kept)).toMatchObject({ done: false, rir: "3" });
+    expect(first(kept.days).values).toEqual({ weight: 170, reps: 7, rir: 3 });
+  });
+
   it("can replay offline warm-ups and corrections without creating working sets or completing the session", () => {
     const tick = warmup("tick", true, "2026-11-26T07:00:01Z");
     const undo = warmup("untick", false, "2026-11-26T07:01:01Z");
