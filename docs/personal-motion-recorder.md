@@ -37,7 +37,7 @@ A recording is the eight bytes `OTMR 01 0A 00 00` followed by records, and it on
 - Kind 1 is one JSON object: the header, a tap, an activity update. Each has `type`, `t` (seconds since the Watch booted, the samples' clock), `wall` (Unix time) and `s` (the newest sample's own timestamp when it was written).
 - Kind 2 is a batch of samples, a second at a time.
 
-A reader stops at the first record that is cut short or fails its checksum, so a crash can cost the last record and nothing before it. A reader skips kinds it doesn't know. The format lives in `ios/App/Shared/MotionRecording.swift`, which the Watch, the iPhone and the bench all compile. Binary was chosen over JSON or CSV for size and for exact timestamps; the labels stay JSON so a new one needs no format change.
+A reader stops at the first record that is cut short or fails its checksum, so a crash can cost the last record and nothing before it. If a write fails part-way, the Watch stops writing that recording, so nothing lands behind the half record. A reader skips kinds it doesn't know. The format lives in `ios/App/Shared/MotionRecording.swift`, which the Watch, the iPhone and the bench all compile. Binary was chosen over JSON or CSV for size and for exact timestamps; the labels stay JSON so a new one needs no format change.
 
 The floats are narrower than Core Motion's doubles. The Watch counts every value that did not fit exactly and writes the count at the end of the recording, so the bench can say whether a replay saw the same numbers the Watch did.
 

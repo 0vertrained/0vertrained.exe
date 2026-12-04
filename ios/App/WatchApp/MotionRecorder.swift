@@ -221,7 +221,20 @@ final class MotionRecorder: ObservableObject {
         // The newest sample's own timestamp, so the bench can check that the
         // two clocks agree.
         event["s"] = lastSample
-        do { try writer.append(event: event) } catch { report("Couldn't write a label: \(error.localizedDescription)") }
+        do { try writer.append(event: event) } catch {
+            // A label the file refused is lost and the recording goes on. A
+            // write that failed stops it, as it does for samples.
+            if writer.failed { stop(error) } else { report("Couldn't write a label: \(error.localizedDescription)") }
+        }
+    }
+
+    /// Ends writing early. What the file already holds stays, and is sent
+    /// when the workout ends.
+    private func stop(_ error: Error) {
+        waiting.removeAll()
+        writer?.close()
+        writer = nil
+        report("Recording stopped: \(error.localizedDescription)")
     }
 
     // MARK: - Samples
@@ -295,10 +308,7 @@ final class MotionRecorder: ObservableObject {
                 if writer.bytes > store.capBytes { throw CocoaError(.fileWriteOutOfSpace) }
             }
         } catch {
-            waiting.removeAll()
-            writer.close()
-            self.writer = nil
-            report("Recording stopped: \(error.localizedDescription)")
+            stop(error)
         }
     }
 

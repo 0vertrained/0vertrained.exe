@@ -76,6 +76,9 @@ final class MotionRecordingWriter {
     private let handle: FileHandle
     private(set) var bytes: Int
     private(set) var samples = 0
+    /// True once a write has failed. The file may end in half a record, and
+    /// a reader stops at one, so nothing more is added to this file.
+    private(set) var failed = false
 
     /// Starts a new file. A recording is never reopened: appending after a
     /// record a crash cut short would hide everything written after it.
@@ -88,11 +91,17 @@ final class MotionRecordingWriter {
     }
 
     private func append(_ kind: UInt8, _ payload: Data) throws {
+        guard !failed else { throw CocoaError(.fileWriteUnknown) }
         let record = MotionRecordingFormat.record(kind, payload)
-        try handle.write(contentsOf: record)
+        do { try handle.write(contentsOf: record) } catch {
+            failed = true
+            throw error
+        }
         bytes += record.count
     }
 
+    /// A label that isn't JSON is refused before anything is written, so
+    /// the recording can go on without it.
     func append(event: [String: Any]) throws {
         guard JSONSerialization.isValidJSONObject(event) else { throw CocoaError(.propertyListWriteInvalid) }
         try append(MotionRecordingFormat.eventKind, JSONSerialization.data(withJSONObject: event, options: [.sortedKeys]))

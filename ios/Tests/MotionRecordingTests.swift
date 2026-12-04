@@ -18,12 +18,13 @@ struct MotionRecordingTests {
         let writer = try MotionRecordingWriter(url: url)
         try writer.append(event: ["type": "recording_start", "t": boot, "title": "Arms", "free": false])
         try writer.append(samples: Array(samples[..<50]))
+        // A label that isn't JSON is refused whole, and the recording goes on.
+        precondition((try? writer.append(event: ["type": "bad", "t": Double.nan])) == nil && !writer.failed, "labels must be valid JSON")
         try writer.append(event: ["type": "log_set", "t": boot + 1.5, "event": ["id": "one", "values": ["reps": 6.0]]])
         try writer.append(samples: Array(samples[50...]))
         writer.close()
         precondition(writer.samples == 120)
         precondition((try? MotionRecordingWriter(url: url)) == nil, "a recording is never reopened")
-        precondition((try? writer.append(event: ["type": "bad", "t": Double.nan])) == nil, "labels must be valid JSON")
 
         let whole = try Data(contentsOf: url)
         precondition(whole.count == writer.bytes && whole.prefix(4) == Data("OTMR".utf8))
@@ -58,6 +59,40 @@ struct MotionRecordingTests {
         var decimator = MotionRecordingDecimator(interval: 0.04)
         let times = [0, 1, 2, 3, 5, 6, 7, 8, 9].map { boot + Double($0) / rate }
         precondition(times.filter { decimator.passes($0) }.map { Int((($0 - boot) * rate).rounded()) } == [0, 2, 5, 7, 9])
+    }
+
+    /// A full disk can cut a record short. Whatever is appended after that
+    /// would be hidden behind it, so the writer takes nothing more.
+    static func shortWrite(in folder: URL) throws {
+        let url = folder.appendingPathComponent("short.otmr")
+        let samples = (0..<50).map { i in
+            MotionRecordingSample(time: boot + Double(i) / rate, gravity: SIMD3(0, 0, -1), acceleration: SIMD3(0, 0, 0), rotation: SIMD3(0, 0, 0))
+        }
+        let writer = try MotionRecordingWriter(url: url)
+        try writer.append(event: ["type": "recording_start", "t": boot])
+        try writer.append(samples: samples)
+        let whole = writer.bytes
+        // A limit on file size stands in for the full disk: the next record
+        // gets twenty bytes in and stops.
+        signal(SIGXFSZ, SIG_IGN)
+        var limit = rlimit()
+        precondition(getrlimit(RLIMIT_FSIZE, &limit) == 0)
+        let unlimited = limit
+        limit.rlim_cur = rlim_t(whole + 20)
+        precondition(setrlimit(RLIMIT_FSIZE, &limit) == 0)
+        let cut = (try? writer.append(event: ["type": "log_set", "t": boot + 1, "note": String(repeating: "x", count: 200)])) == nil
+        limit = unlimited
+        precondition(setrlimit(RLIMIT_FSIZE, &limit) == 0)
+        precondition(cut && writer.failed && writer.bytes == whole, "the label did not fit")
+        let half = try Data(contentsOf: url)
+        precondition(half.count == whole + 20, "half a record is in the file")
+        // The disk has room again, and still nothing goes in after the half record.
+        precondition((try? writer.append(samples: samples)) == nil && (try? writer.append(event: ["type": "rest_start", "t": boot + 2])) == nil)
+        writer.close()
+        let kept = try Data(contentsOf: url)
+        let read = try MotionRecording(data: kept)
+        precondition(kept.count == whole + 20 && writer.samples == 50)
+        precondition(!read.complete && read.samples == samples && read.events.map(\.type) == ["recording_start"])
     }
 
     static func excluded(_ url: URL) -> Bool {
@@ -95,7 +130,8 @@ struct MotionRecordingTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         try format(in: folder)
+        try shortWrite(in: folder)
         try storage(in: folder)
-        print("Motion recording format, cut-short and damaged files, 25 Hz thinning, backup exclusion and storage cap fixtures passed")
+        print("Motion recording format, cut-short and damaged files, a write cut short, 25 Hz thinning, backup exclusion and storage cap fixtures passed")
     }
 }
