@@ -90,9 +90,15 @@ struct WatchGymTests {
         precondition(stored.tapped == nil && stored.value == 7)
         // What the athlete tapped on this card wins over what the set carries.
         precondition(RepsLeft(stored: 3, tapped: 0).selected == 0 && RepsLeft(stored: 10, tapped: nil).selected == 4)
-        for unusable in [-1, Double.nan, Double.infinity] {
+        // A number too large to count is no reps left at all, and must not
+        // stop the app when it's read.
+        for unusable in [-1, Double.nan, Double.infinity, -Double.infinity, 1e19, 1e300, Double.greatestFiniteMagnitude] {
             precondition(RepsLeft(stored: unusable, tapped: unusable) == RepsLeft(stored: nil, tapped: nil))
         }
+        // A fraction, as an older phone build could send, lights the choice
+        // below it: 2.5 reps left is 2 whole ones, not 3.
+        precondition(RepsLeft(stored: 2.5, tapped: nil).stored == 2 && RepsLeft(stored: 2.5, tapped: nil).selected == 2)
+        precondition(RepsLeft(stored: 0.5, tapped: nil).selected == 0 && RepsLeft(stored: 3.9, tapped: nil).selected == 3)
         // A choice leaves the set's numbers as they came, so the line saying
         // where they came from stays and the row doesn't move when tapped.
         precondition(!RepsLeft.changesNumbers([:]) && !RepsLeft.changesNumbers(["rir": 1]))
