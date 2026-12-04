@@ -19,14 +19,23 @@ describe("privacy policy", () => {
     expect(watch).toContain("Counting a set with the rep counter is your choice each time");
     expect(watch).toMatch(/A free lifting workout is different\. The Watch listens for sets throughout the workout/);
     expect(watch).toMatch(/walking, running, cycling or driving, so that these aren’t offered as a set/);
-    expect(watch).toContain("Free lifting has no switch to turn this off");
+    expect(watch).toContain("it keeps reading wrist motion to find each set and suggest which lift it was");
+    expect(watch).toContain("Free lifting has no switch to turn the listening off");
+    expect(watch).toContain("The Watch shows each count first");
     expect(watch).toContain("No set is logged until you confirm it");
     expect(watch).toMatch(/Raw motion readings are held in the Watch’s memory [^.]*\. They are never saved or sent/);
+    // Not every summary holds every item: a detected set has no lift until it is confirmed.
+    expect(watch).toContain("A summary can include which lift it was and when");
     expect(watch).toMatch(/summaries stay on the Watch and are left out of its backups/);
+    expect(watch).toContain("The Watch keeps a limited number of the most recent ones for each lift");
     expect(watch).toMatch(/Rep learning is on for each lift until you turn it off/);
+    // Only deleting the account in the iPhone app reaches the Watch, so the policy says what to do otherwise.
+    expect(watch).toContain("Deleting your account in the iPhone app erases these summaries from the paired Watch the next time the two connect");
+    expect(watch).toContain("If you delete your account another way, removing the app from the Watch erases them");
+    expect(watch).toContain("it reads measurements such as heart rate, active energy and distance, and saves the workout");
     expect(watch).toMatch(/including the rep count as the Watch counts\. The iPhone displays that count and does not save it/);
     // One Action button press can log an estimate unseen, so the policy can't promise that every count is checked.
-    expect(text).not.toMatch(/You check every count|optional rep counting/);
+    expect(text).not.toMatch(/You check every count|optional rep counting|HealthKit|Deleting your account in the app erases/);
   });
 
   it("names the services that receive lookups straight from the device", () => {
