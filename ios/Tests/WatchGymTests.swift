@@ -107,6 +107,15 @@ struct WatchGymTests {
         let reopened = store.sets(for: key)
         precondition(!reopened[0].done && RepsLeft(stored: reopened[0].values["rir"], tapped: nil).selected == 1)
         precondition(RepsLeft(stored: reopened[1].values["rir"], tapped: nil).selected == nil)
+
+        // The phone drops a lift's sets when it's swapped, so swapping away
+        // and back doesn't light a reps left that only the Watch still has.
+        let other = PlanVariation(name: "Dumbbell Press", fields: [], sets: [later, later])
+        store.today?.mutateExercise(key) { $0.swaps = [other] }
+        store.swapExercise(key, to: other.name)
+        precondition(store.today?.exercise(key)?.display == other.name)
+        store.swapExercise(key, to: lift.name)
+        precondition(store.today?.exercise(key)?.display == lift.name && store.sets(for: key) == [later, later])
     }
     static func main() throws {
         try metricLoads()
