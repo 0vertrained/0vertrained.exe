@@ -229,6 +229,7 @@ struct MotionBenchTests {
         precondition(moved.repSets.map(\.replayed) == [6, 6] && moved.repSets.allSatisfy(\.sameSamples))
         precondition(moved.matches.map(\.set.id) == first.matches.map(\.set.id) && moved.summary.joined().contains("WARNING"))
         precondition(!first.summary.joined().contains("WARNING"))
+        precondition(zip(moved.logged, first.logged).allSatisfy { abs($0.time - $1.time) < 0.05 }, "every tap is moved back onto the samples' clock")
 
         // With no feed label the replay goes by the taps, and says so.
         let bare = try planned(feeds: false)
@@ -236,6 +237,13 @@ struct MotionBenchTests {
         try write(bareURL, bare.samples, bare.labels)
         let approximate = MotionBench.analyze(try MotionRecording(contentsOf: bareURL), file: "bare")
         precondition(approximate.repSets.map(\.replayed) == [6, 6] && approximate.repSets.allSatisfy { !$0.sameSamples })
+        // Then the taps alone say where a set's samples start, so taps left
+        // three seconds late would start the replay in the middle of a rep.
+        let adrift = try planned(late: 3, feeds: false)
+        let adriftURL = folder.appendingPathComponent("adrift.otmr")
+        try write(adriftURL, adrift.samples, adrift.labels, late: 3)
+        let steadied = MotionBench.analyze(try MotionRecording(contentsOf: adriftURL), file: "adrift")
+        precondition(steadied.repSets.map(\.replayed) == [6, 6] && steadied.repSets.allSatisfy { !$0.sameSamples }, "\(steadied.repSets)")
 
         // Free lifting: one set confirmed, one proposal discarded, no walking
         // signal, and the app stopped before the recording was closed.
