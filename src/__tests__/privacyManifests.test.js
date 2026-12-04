@@ -243,6 +243,27 @@ describe("native Health and Watch session handling", () => {
     const counter = code["WatchApp/RepCounterView.swift"];
     expect(counter.match(/\bcapture\.start\(/g)).toHaveLength(1);
     expect(counter).toMatch(/\.onDisappear \{\s+WatchLiftMirror\.shared\.liveReps = nil\s+capture\.stopUpdates\(\)/);
+    // Which Core Motion calls each reader makes, and which activities free lifting looks at.
+    const members = text => [...new Set(text.match(/\b(?:motion|activity|state)\.\w+/g) || [])].sort();
+    const session = code["WatchApp/FreeLiftMotionSession.swift"];
+    expect(members(session)).toEqual(["activity.startActivityUpdates", "activity.stopActivityUpdates",
+      "motion.deviceMotionUpdateInterval", "motion.isDeviceMotionAvailable", "motion.startDeviceMotionUpdates",
+      "motion.stopDeviceMotionUpdates", "state.automotive", "state.confidence", "state.cycling", "state.running", "state.walking"]);
+    expect(members(counter)).toEqual(["motion.deviceMotionUpdateInterval", "motion.isDeviceMotionAvailable",
+      "motion.startDeviceMotionUpdates", "motion.stopDeviceMotionUpdates"]);
+    // No other sensor stream and no activity history anywhere in the Watch app, whatever the variable
+    // is called. stopUpdates is the rep counter's own function.
+    expect([...new Set(all.match(/\b(?:start|stop|query)\w*(?:Updates|Starting)\b/g) || [])].sort()).toEqual([
+      "startActivityUpdates", "startDeviceMotionUpdates", "stopActivityUpdates", "stopDeviceMotionUpdates", "stopUpdates"]);
+    expect(all).not.toMatch(/\.(?:accelerometerData|gyroData|magnetometerData|deviceMotion)\b/);
+    // Stopping really stops the sensors, and Finish reaches the function that stops the listener.
+    expect(body(session, /func stop\(\)/)).toMatch(/motion\.stopDeviceMotionUpdates\(\)\s+activity\.stopActivityUpdates\(\)/);
+    expect(body(counter, /func stopUpdates\(\)/)).toContain("motion.stopDeviceMotionUpdates()");
+    expect(body(code["WatchApp/WorkoutManager.swift"], /func finishFreeLift\(id: String\)/)).toMatch(/store\.finish\(summary\)/);
+    // Neither reader restarts itself: each start is declared once and called once.
+    expect(all.match(/\bstart\(owner:/g)).toHaveLength(2);
+    expect(counter.match(/\bstart\(calibration:/g)).toHaveLength(2);
+    expect(counter.match(/\bbeginSampling\(\)/g)).toHaveLength(3);
   });
 
   // The policy says raw motion readings are never saved or sent. The Watch
@@ -256,7 +277,17 @@ describe("native Health and Watch session handling", () => {
       const declared = all.match(new RegExp(`\\b(?:struct|class) ${type}\\b[^{]*\\{`));
       expect(declared, type).toBeTruthy();
       expect(declared[0], type).not.toMatch(/\b(Codable|Encodable)\b/);
+      expect(all, type).not.toMatch(new RegExp(`\\bextension\\s+${type}\\b[^{]*\\b(?:Codable|Encodable)\\b`));
     }
+    // Every way the Watch app sends to the iPhone or writes a file. A new one needs a look at the
+    // Motion & Fitness prompt and the privacy policy: what it carries must not include raw motion readings.
+    const count = pattern => (all.match(pattern) || []).length;
+    expect(Object.fromEntries(["transferUserInfo", "transferFile", "sendMessage", "sendMessageData", "updateApplicationContext",
+      "transferCurrentComplicationUserInfo", "sendToRemoteWorkoutSession", "replyHandler"]
+      .map(name => [name, count(new RegExp(`\\b${name}\\(`, "g"))]))).toEqual({ transferUserInfo: 4, transferFile: 1, sendMessage: 0,
+      sendMessageData: 0, updateApplicationContext: 0, transferCurrentComplicationUserInfo: 0, sendToRemoteWorkoutSession: 1, replyHandler: 3 });
+    expect(count(/\.write\(to/g)).toBe(2);
+    expect(all).not.toMatch(/https?:\/\/|\b(?:FileHandle|OutputStream|NWConnection)\b/);
   });
 
   it("asks Health about read types added since runs were turned on, before reading them", () => {
