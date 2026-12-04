@@ -4,6 +4,7 @@ import Foundation
 struct RepExerciseCatalogTests {
     static func main() {
         func match(_ input: String) -> RepMotionExercise? { RepMotionExercise(name: input) }
+        func names(_ lifts: Set<RepMotionExercise>) -> String { lifts.map(\.displayName).sorted().joined(separator: ", ") }
         // The first lookup builds the name table, which traps if two cases
         // normalize to one name. The loop then catches an alias taking one.
         for exercise in RepMotionExercise.allCases {
@@ -93,11 +94,18 @@ struct RepExerciseCatalogTests {
             .overheadPress, .seatedDumbbellPress, .standingDumbbellPress,
             .seatedBarbellPress, .arnoldPress, .machineShoulderPress, .smithMachineShoulderPress, .zPress
         ]
-        precondition(Set(RepMotionExercise.allCases.filter { $0.verticalStart == -1 }) == downFirst)
-        precondition(Set(RepMotionExercise.allCases.filter { $0.verticalStart == 1 }) == upFirst)
+        let countedDownFirst = Set(RepMotionExercise.allCases.filter { $0.verticalStart == -1 })
+        let countedUpFirst = Set(RepMotionExercise.allCases.filter { $0.verticalStart == 1 })
+        precondition(countedDownFirst == downFirst, "Counted lower-first in the catalog or in the list above, not in both: "
+                     + names(countedDownFirst.symmetricDifference(downFirst)))
+        precondition(countedUpFirst == upFirst, "Counted press-first in the catalog or in the list above, not in both: "
+                     + names(countedUpFirst.symmetricDifference(upFirst)))
         // The cue is the only thing that tells the athlete how to hold still and
         // which way to move first. Each of the 15 texts is written out once, with
-        // the released lifts that show it and then the added ones.
+        // the released lifts that show it and then the added ones. The 31
+        // released lifts' texts are the ones on main, so a failure on one of them
+        // means the catalog changed a released cue, not that the table needs
+        // editing.
         let squatCue = "Stand still with the weight in position. Start each rep by squatting down."
         let lowerCue = "Hold the weight steady above your chest with both arms extended. Lower it first."
         let cues: [(text: String, released: [RepMotionExercise], added: [RepMotionExercise])] = [
@@ -139,8 +147,13 @@ struct RepExerciseCatalogTests {
             }
         }
         // The vertical counter needs the first direction the cue gives. These
-        // read the direction and the cue from the lift, so they still fail when
-        // a cue is changed in the table above and in the catalog together.
+        // read the first direction and the cue from the lift, so they still
+        // fail when the table above and the catalog are changed together and
+        // the squat cue loses "squatting down", the other lower-first cue loses
+        // "Lower it first", a lower-first lift shows any other text, a
+        // press-first cue loses "Press up" or gains "lower" or "Lower", or an
+        // arc lift's cue gains "Press up", "Lower it first" or "squatting down".
+        // A cue that sends the athlete the wrong way in other words passes.
         precondition(squatCue.contains("squatting down") && lowerCue.contains("Lower it first"),
                      "A lower-first cue must name the first move")
         for lift in downFirst {
@@ -199,16 +212,21 @@ struct RepExerciseCatalogTests {
         }
         // No lower-first lift takes tempo and every press-first lift does.
         let timed = Set(RepMotionExercise.allCases.filter(\.supportsTempo))
-        precondition(timed.isDisjoint(with: downFirst) && upFirst.isSubset(of: timed))
+        precondition(timed.isDisjoint(with: downFirst) && upFirst.isSubset(of: timed),
+                     "A lower-first lift takes tempo or a press-first lift does not: "
+                     + names(timed.intersection(downFirst).union(upFirst.subtracting(timed))))
         // An added curl or raise uses the rise angle of the released lift it
         // copies. These compare the two lifts, so they still fail when one of
         // the pair is given another angle in the table above and in the catalog.
         for curl in [RepMotionExercise.barbellCurl, .reverseEzBarCurl, .ropeHammerCurl] {
-            precondition(curl.riseAngle == RepMotionExercise.ezBarCurl.riseAngle)
+            precondition(curl.riseAngle == RepMotionExercise.ezBarCurl.riseAngle,
+                         "Rise angle differs from EZ Bar Curl's: " + curl.displayName)
         }
-        precondition(RepMotionExercise.spiderCurl.riseAngle == RepMotionExercise.preacherCurl.riseAngle)
+        precondition(RepMotionExercise.spiderCurl.riseAngle == RepMotionExercise.preacherCurl.riseAngle,
+                     "Rise angle differs from Preacher Curl's: Spider Curl")
         for raise in [RepMotionExercise.dumbbellFrontRaise, .plateFrontRaise] {
-            precondition(raise.riseAngle == RepMotionExercise.lateralRaise.riseAngle)
+            precondition(raise.riseAngle == RepMotionExercise.lateralRaise.riseAngle,
+                         "Rise angle differs from Lateral Raise's: " + raise.displayName)
         }
         for name in ["Leg Press", "Lying Leg Curl", "Push-Up", "Assisted Pull-Up", "Machine Lateral Raise",
                      "Pec Deck / Cable Fly", "Cable Fly", "Reverse Pec Deck", "Pallof Press", "Single-Arm DB Press"] {
