@@ -18,6 +18,8 @@ enum MotionBench {
 
     struct RepSet {
         let exercise: RepMotionExercise
+        /// When Start was tapped, to find a set noted by hand.
+        let started: Date?
         let confirmed: Int
         /// What the Watch showed at Finish.
         let live: Int?
@@ -59,7 +61,7 @@ enum MotionBench {
 
     // MARK: - One recording
 
-    static func analyze(_ recording: MotionRecording, file: String) -> Workout {
+    static func analyze(_ recording: MotionRecording, file: String, timeZone: TimeZone = .current) -> Workout {
         var workout = Workout(file: file)
         let samples = recording.samples.sorted { $0.time < $1.time }
         // A tap is stamped with the Watch's uptime and a sample by Core
@@ -130,8 +132,15 @@ enum MotionBench {
         let start = events.first { $0.type == "recording_start" }
         let end = events.last { $0.type == "recording_end" }
         workout.narrowed = end?.whole("narrowed") ?? 0
+        let clock = DateFormatter()
+        clock.calendar = Calendar(identifier: .gregorian)
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.timeZone = timeZone
         var heading = file + "  " + (start?.text("title") ?? "Lifting") + (start?.flag("free") == true ? " · Free lifting" : " · planned")
-        if let wall = start?.number("wall") { heading += " · " + ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: wall)) }
+        if let wall = start?.number("wall") {
+            clock.dateFormat = "yyyy-MM-dd HH:mm:ss xxx"
+            heading += " · " + clock.string(from: Date(timeIntervalSince1970: wall))
+        }
         workout.summary.append(heading)
         workout.summary.append("  " + signal(samples, start: start, end: end) +
                                (recording.complete ? "" : " · ends in a cut-short or damaged record; everything before it was read"))
@@ -142,6 +151,17 @@ enum MotionBench {
         workout.summary.append("  rep counter sets \(workout.repSets.count) · logged sets \(workout.logged.count) · " +
                                "proposals \(workout.bouts.count), \(workout.matches.count) matched · walking signal " +
                                (workout.walkingRecorded ? "recorded" : "not recorded"))
+        let missed = workout.logged.filter { set in !workout.matches.contains { $0.set.id == set.id } }
+        workout.summary.append("  free-lift detector: reps error on matched sets \(spread(errors(workout.matches))) · " +
+                               "false proposals \(workout.bouts.count - workout.matches.count) · missed sets \(missed.count) " +
+                               "(\(missed.filter(\.named).count) with a named counter, \(missed.filter { !$0.named }.count) without)")
+        // One line for each rep counter set, to find the ones noted by hand.
+        clock.dateFormat = "HH:mm:ss"
+        workout.summary += table(workout.repSets.map { set in
+            ["    " + (set.started.map(clock.string(from:)) ?? "--:--:--") + "  " + set.exercise.rawValue, "confirmed \(set.confirmed)",
+             "Watch " + (set.live.map(String.init) ?? "-"), "replayed \(set.replayed)",
+             "tempo " + (set.exercise.supportsTempo ? (set.tempo ? "yes" : "no") : "-")]
+        })
         return workout
     }
 
@@ -175,8 +195,8 @@ enum MotionBench {
                        finish: MotionRecording.Event, confirmed: Int, samples: [MotionRecordingSample]) -> RepSet {
         let profile = start.object("profile").flatMap { try? JSONSerialization.data(withJSONObject: $0) }
             .flatMap { try? JSONDecoder().decode(RepCalibrationProfile.self, from: $0) } ?? RepCalibrationProfile()
-        let date = start.number("wall").map { Date(timeIntervalSince1970: $0) } ?? Date()
-        var detector = RepMotionDetector(exercise: exercise, calibration: profile, asOf: date)
+        let started = start.number("wall").map { Date(timeIntervalSince1970: $0) }
+        var detector = RepMotionDetector(exercise: exercise, calibration: profile, asOf: started ?? Date())
         // The feed label names the first and last sample the Watch's detector
         // was given. Without one (the app stopped first), go by the taps: a
         // vertical lift's counter waits five seconds after Start.
@@ -202,7 +222,7 @@ enum MotionBench {
         }
         // The Watch shows no tempo after an interruption, its own or the detector's.
         let interrupted = detector.interrupted || finish.flag("interrupted")
-        return RepSet(exercise: exercise, confirmed: confirmed, live: finish.whole("detected"), replayed: detector.count,
+        return RepSet(exercise: exercise, started: started, confirmed: confirmed, live: finish.whole("detected"), replayed: detector.count,
                       tempo: !interrupted && detector.evidence.summary(confirmed: confirmed) != nil, sameSamples: expected == given)
     }
 
@@ -330,6 +350,11 @@ enum MotionBench {
         }
     }
 
+    /// The proposed reps minus the logged reps, for each match whose set has reps.
+    private static func errors(_ matches: [(set: LoggedSet, bout: Bout)]) -> [Int] {
+        matches.compactMap { match in match.set.reps.map { match.bout.reps - $0 } }
+    }
+
     /// "-1 ×2  0 ×9  +1 ×3": how often each error came up.
     private static func spread(_ errors: [Int]) -> String {
         guard !errors.isEmpty else { return "none" }
@@ -337,7 +362,7 @@ enum MotionBench {
         return counts.keys.sorted().map { ($0 > 0 ? "+\($0)" : "\($0)") + " ×\(counts[$0] ?? 0)" }.joined(separator: "  ")
     }
 
-    static func report(folder: URL) -> String {
+    static func report(folder: URL, timeZone: TimeZone = .current) -> String {
         var lines = ["Motion bench", "Folder: " + folder.path]
         if let warning = ignoreWarning(for: folder) { lines += ["", warning] }
         let files = recordings(in: folder)
@@ -354,12 +379,14 @@ enum MotionBench {
         var unreadable: [String] = []
         for url in files {
             if let recording = try? MotionRecording(contentsOf: url) {
-                workouts.append(analyze(recording, file: url.lastPathComponent))
+                workouts.append(analyze(recording, file: url.lastPathComponent, timeZone: timeZone))
             } else {
                 unreadable.append(url.lastPathComponent)
             }
         }
-        lines += ["", "Workouts (\(workouts.count))"] + workouts.flatMap(\.summary)
+        lines += ["", "Workouts (\(workouts.count))",
+                  "Times are this Mac's (\(timeZone.identifier)). Under each workout is one line for each rep counter set, at the time Start was tapped."]
+            + workouts.flatMap(\.summary)
         if !unreadable.isEmpty { lines.append("Not recordings, or damaged from the first byte: " + unreadable.joined(separator: ", ")) }
 
         let repSets = workouts.flatMap(\.repSets)
@@ -401,7 +428,7 @@ enum MotionBench {
                   "Error is the proposed reps minus the logged reps."]
         func row(_ name: String, _ include: (LoggedSet) -> Bool) -> [String] {
             let sets = logged.filter(include), matched = matches.filter { include($0.set) }
-            let errors = matched.compactMap { match in match.set.reps.map { match.bout.reps - $0 } }
+            let errors = Self.errors(matched)
             return [name, "\(sets.count)", "\(matched.count)", "\(sets.count - matched.count)", "\(errors.filter { $0 == 0 }.count)",
                     "\(errors.filter { abs($0) <= 1 }.count)", spread(errors)]
         }

@@ -8,6 +8,9 @@ struct MotionBenchTests {
     /// The Watch's uptime at a recording's first sample, and that moment's date.
     static let boot = 5000.0
     static let wall = 1_800_000_000.0
+    /// The report's times are the Mac's. Here that is an hour ahead of UTC,
+    /// so a time left in UTC would show.
+    static let zone = TimeZone(secondsFromGMT: 3600) ?? .current
 
     /// A wrist's angle from hanging down for each 50 Hz sample, and any
     /// straight up-and-down acceleration in g.
@@ -206,7 +209,7 @@ struct MotionBenchTests {
         let plannedURL = nested.appendingPathComponent("20270115T080000Z-FIXTUREP.otmr")
         try write(plannedURL, workout.samples, workout.labels)
 
-        let first = MotionBench.analyze(try MotionRecording(contentsOf: plannedURL), file: "planned")
+        let first = MotionBench.analyze(try MotionRecording(contentsOf: plannedURL), file: "planned", timeZone: zone)
         precondition(first.repSets.count == 2 && first.repSets.allSatisfy { $0.sameSamples && $0.live == $0.replayed })
         precondition(first.repSets.map(\.replayed) == [6, 6] && first.repSets.map(\.confirmed) == [6, 7])
         // The Watch shows a tempo only when the count it made is the count confirmed.
@@ -270,12 +273,19 @@ struct MotionBenchTests {
 
         try late(motion.samples(), in: folder)
 
-        let report = MotionBench.report(folder: folder.appendingPathComponent("recordings"))
+        let report = MotionBench.report(folder: folder.appendingPathComponent("recordings"), timeZone: zone)
         func line(_ start: String) -> [String] {
             let found = report.split(separator: "\n").first { $0.hasPrefix(start) } ?? ""
             return found.dropFirst(start.count).split(separator: " ").map(String.init)
         }
-        precondition(report.contains("Workouts (2)") && report.contains("Arms · planned") && report.contains("Free lifting · Free lifting"), report)
+        precondition(report.contains("Workouts (2)") && report.contains("Arms · planned · 2027-01-15 08:59:59 +01:00"), report)
+        precondition(report.contains("Free lifting · Free lifting · 2027-01-16 09:00:00 +01:00"), report)
+        // Each rep counter set has its own line, at the time Start was tapped.
+        precondition(report.contains("    09:00:05  Dumbbell Curl  confirmed 6  Watch 6  replayed 6  tempo yes"), report)
+        precondition(report.contains("    09:02:20  Dumbbell Curl  confirmed 7  Watch 6  replayed 6   tempo no"), report)
+        // And each workout its own false proposals and missed sets.
+        precondition(report.contains("reps error on matched sets -1 ×1  0 ×2 · false proposals 1 · missed sets 1 (0 with a named counter, 1 without)"), report)
+        precondition(report.contains("reps error on matched sets -1 ×1 · false proposals 1 · missed sets 0 (0 with a named counter, 0 without)"), report)
         precondition(report.contains("battery 90% to 88%") && report.contains("battery not recorded") && report.contains("0.0% missing"), report)
         precondition(report.contains("cut-short or damaged record") && report.contains("junk.otmr"), report)
         // Lift: sets, exact, within one, tempo, same as the Watch, then the errors.

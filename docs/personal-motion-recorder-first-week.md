@@ -51,11 +51,11 @@ It reads every recording under `motion-recordings/`, however deep, and prints a 
 
 The report has three parts:
 
-- **Workouts:** each recording's length, missing samples, battery use, and whether the taps and the samples agree on the time.
+- **Workouts:** each recording's start, length, missing samples, battery use, and whether the taps and the samples agree on the time. Under each workout come its own false proposals and missed sets, and one line for each rep counter set: the time you tapped Start, the lift, the count you confirmed, the count the Watch showed, the replayed count, and whether a tempo summary would have appeared. Times are in the Mac's time zone.
 - **Rep counter:** each confirmed set replayed through the rep detector, by lift: how many sets, how many exact, how many within one rep, how often a tempo summary would have appeared, and the spread of the errors.
 - **Free-lift detector:** the Free lifting detector run over every whole workout: the sets it would have proposed, how many match a set you logged, how far off the reps were, the proposals that match nothing, and the sets it missed, split by lifts with and without their own rep counter.
 
-Compare your strict and swung sets by finding their workouts in the first part and their lifts in the second.
+Compare your strict and swung sets by finding their lines in the first part: look under the workout for the lift at the time you noted. The second part adds every set of a lift together, so it cannot tell the two apart.
 
 The report states the rules that decide which proposal a logged set is compared with. A set gets the latest proposal from the two minutes before you logged it, and none from before the set before it was logged. Sets logged less than 20 seconds apart count as done before the first of them was logged, and get proposals in the order you logged them, so a superset logged afterwards still lines up. A Free lifting set you confirm from an offer counts from the moment the Watch offered it. If you log sets late in a different order from the one you did them in, their numbers in the third part will be wrong.
 
