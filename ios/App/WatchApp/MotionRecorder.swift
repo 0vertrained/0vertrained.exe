@@ -23,6 +23,9 @@ final class MotionRecorder: ObservableObject {
 
     struct Status: Equatable {
         var recording = false
+        /// A workout is open and nothing is being written for it: its
+        /// recording could not start, or a failed write stopped it.
+        var stopped = false
         var count = 0
         var bytes = 0
         var sending = 0
@@ -235,6 +238,7 @@ final class MotionRecorder: ObservableObject {
         writer?.close()
         writer = nil
         report("Recording stopped: \(error.localizedDescription)")
+        refreshStatus()
     }
 
     // MARK: - Samples
@@ -457,14 +461,17 @@ final class MotionRecorder: ObservableObject {
 
     func refreshStatus() {
         onMain {
-            let recording = self.workoutID != nil
+            let open = self.workoutID != nil
             let linked = WCSession.isSupported() && WCSession.default.activationState == .activated
             let sending = linked ? WCSession.default.outstandingFileTransfers.filter(self.isRecording).count : 0
             self.queue.async {
+                // An open workout is being recorded only while its file is being written.
+                let writing = self.writer != nil
                 let files = self.store.recordings()
                 let bytes = files.reduce(0) { $0 + self.store.bytes(of: $1) }
                 DispatchQueue.main.async {
-                    self.status.recording = recording
+                    self.status.recording = open && writing
+                    self.status.stopped = open && !writing
                     self.status.count = files.count
                     self.status.bytes = bytes
                     self.status.sending = sending
@@ -602,7 +609,8 @@ struct MotionRecorderLink: View {
         NavigationLink {
             List {
                 let status = recorder.status
-                Text(status.recording ? "Recording this workout's wrist motion." : "Records wrist motion during lifting workouts.")
+                Text(status.recording ? "Recording this workout's wrist motion." :
+                        status.stopped ? "Not recording this workout." : "Records wrist motion during lifting workouts.")
                 Text("\(status.count) on this Watch · \(status.bytes / 1_000_000) MB" + (status.sending > 0 ? " · \(status.sending) sending" : ""))
                     .font(.footnote).foregroundStyle(Ledger.ink2)
                 if let problem = status.problem { Text(problem).font(.footnote) }

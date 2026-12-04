@@ -262,7 +262,7 @@ struct MotionRecorderTests {
     static func records() throws {
         precondition(!recorder.status.recording && CMMotionManager.made.count == 1 && CMMotionManager.made[0].handler == nil)
         begin(free: true)
-        precondition(recorder.status.recording && recorder.status.count == 1 && recorder.status.problem == nil)
+        precondition(recorder.status.recording && !recorder.status.stopped && recorder.status.count == 1 && recorder.status.problem == nil)
         precondition(CMMotionManager.made[0].deviceMotionUpdateInterval == 0.02)
         feed(120)
         recorder.stamp("rest_start", ["seconds": 60, "next": nil])
@@ -278,7 +278,7 @@ struct MotionRecorderTests {
         settle()
         precondition(WCSession.default.files.isEmpty && names(watch) == open)
         finish()
-        precondition(!recorder.status.recording && CMMotionManager.made[0].handler == nil)
+        precondition(!recorder.status.recording && !recorder.status.stopped && CMMotionManager.made[0].handler == nil)
 
         let recording = try MotionRecording(contentsOf: watch.appendingPathComponent(open[0]))
         precondition(recording.complete && recording.samples.count == 120 && recording.samples.last?.time == clock)
@@ -314,6 +314,37 @@ struct MotionRecorderTests {
         precondition(names(watch).count == 1 && recorder.status.recording)
         finish()
         precondition(names(watch).isEmpty && WCSession.default.files.isEmpty && recorder.status.count == 0)
+        reset()
+    }
+
+    // MARK: - Writes that fail
+
+    static func stopsWhenAWriteFails() throws {
+        // A label is cut short. The recording stops there, and the row says so.
+        begin()
+        feed(100)
+        let name = names(watch)[0], url = watch.appendingPathComponent(name)
+        let whole = bytes(url)
+        limit(whole + 20)
+        recorder.stamp("rest_start", ["seconds": 90, "next": String(repeating: "x", count: 200)])
+        settle()
+        limit(nil)
+        precondition(bytes(url) == whole + 20, "half a label is in the file")
+        precondition(!recorder.status.recording && recorder.status.stopped && recorder.status.problem?.hasPrefix("Recording stopped") == true,
+                     "\(recorder.status)")
+        feed(100)
+        recorder.stamp("log_set")
+        settle()
+        precondition(bytes(url) == whole + 20, "nothing goes in behind the half label")
+        finish()
+        precondition(!recorder.status.stopped && !recorder.status.recording)
+        // What was written before it is still sent.
+        precondition(WCSession.default.files.map { $0.file.metadata?["motionRecording"] as? String } == [name])
+        let kept = try MotionRecording(contentsOf: url)
+        precondition(!kept.complete && kept.samples.count == 100 && kept.events.map(\.type) == ["recording_start"])
+        carried(WCSession.default.files[0])
+        phoneReceives(WCSession.default.files[0])
+        watchTakesReceipts()
         reset()
     }
 
@@ -413,7 +444,8 @@ struct MotionRecorderTests {
 
         try records()
         precondition(FileManager.default.fileExists(atPath: watch.path), "the recorder wrote where this fixture looks")
+        try stopsWhenAWriteFails()
         try deletes()
-        print("Motion recorder workout recording, hand-over and receipt, and delete request fixtures passed")
+        print("Motion recorder workout recording, hand-over and receipt, a failed write, status and delete request fixtures passed")
     }
 }
