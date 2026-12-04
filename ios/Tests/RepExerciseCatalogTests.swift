@@ -9,6 +9,8 @@ struct RepExerciseCatalogTests {
         for exercise in RepMotionExercise.allCases {
             precondition(match(exercise.displayName) == exercise, "Catalog name must reopen the same calibration")
             precondition(!exercise.startCue.isEmpty)
+            // The longest cue that has shipped is 85 characters.
+            precondition(exercise.startCue.count <= 85, "Start cue is longer than any released one: " + exercise.displayName)
             if exercise.verticalStart == nil { precondition((30...90).contains(exercise.riseAngle)) }
         }
         // A later alias replaces an earlier one with the same normalized name

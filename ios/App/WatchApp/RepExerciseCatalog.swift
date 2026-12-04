@@ -141,7 +141,7 @@ enum RepMotionExercise: String, CaseIterable, Codable {
              .smithMachineShoulderPress, .zPress:
             return "Hold the weight steady at shoulder height. Press up with both arms."
         case .arnoldPress:
-            return "Hold the dumbbells steady at your shoulders, palms facing you. Press up with both arms."
+            return "Hold the dumbbells at your shoulders, palms facing you. Press up with both arms."
         case .machineShoulderPress:
             return "Hold the handles steady at shoulder height. Press up with both arms."
         }
