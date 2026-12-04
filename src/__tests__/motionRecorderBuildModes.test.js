@@ -75,6 +75,18 @@ describe("motion recorder build modes", () => {
     expect([...scheme.querySelectorAll("BuildableReference")].map(reference => reference.getAttribute("BlueprintName"))).toEqual(["WatchApp", "WatchApp", "WatchApp"]);
   });
 
+  it("archives and profiles the public Release build from every shared scheme", () => {
+    // Archiving PersonalDebug is the one way the recorder could reach a build that is handed out.
+    const schemes = walk("ios").filter(path => path.endsWith(".xcscheme"));
+    expect(schemes).toEqual(expect.arrayContaining(["App", "App Personal", "WatchApp Personal"].map(name => `${project}/xcshareddata/xcschemes/${name}.xcscheme`)));
+    for (const path of schemes) {
+      const scheme = new DOMParser().parseFromString(readFileSync(path, "utf8"), "application/xml");
+      for (const action of ["ArchiveAction", "ProfileAction"]) {
+        expect(scheme.querySelector(action)?.getAttribute("buildConfiguration"), `${path} ${action}`).toBe("Release");
+      }
+    }
+  });
+
   it("keeps the condition out of every xcconfig, scheme, plist, workflow and build script", () => {
     // These two compile the replay bench and its fixture with swiftc. Neither builds an app.
     const tools = ["scripts/motion-bench.sh", "scripts/test-watch-workouts.sh"];
