@@ -180,6 +180,9 @@ describe("motion recorder build modes", () => {
     const read = path => !(path.startsWith("ios/App/") && path.endsWith(".swift")) && !path.endsWith("/project.pbxproj") &&
       !["src/__tests__/motionRecorderBuildModes.test.js", "src/__tests__/whoopBuildModes.test.js"].includes(path);
     const files = everyFile().filter(read);
+    // A test that reads the project's build settings as text may name the setting it reads. It builds
+    // nothing, and it is still read here for the condition and the personal configuration's name.
+    const settingReaders = ["src/__tests__/privacyManifests.test.js"];
     expect(files).toEqual(expect.arrayContaining(["scripts/bundle-ios-web.sh", "scripts/ios-archive-config.mjs", "scripts/build-ios-web.mjs",
       "scripts/quality-gate.mjs", ".github/workflows/ci.yml", "ios/debug.xcconfig", "ios/App/WatchApp/Info.plist", "ios/Bench/MotionBench.swift",
       `${project}/xcshareddata/xcschemes/App.xcscheme`, `${project}/xcshareddata/xcschemes/WatchApp Personal.xcscheme`,
@@ -198,7 +201,7 @@ describe("motion recorder build modes", () => {
       if (path.endsWith(".md")) continue;
       // No command line or settings file sets a Swift condition of any name,
       // so none can spell the recorder's in parts.
-      expect(/SWIFT_ACTIVE_COMPILATION_CONDITIONS|OTHER_SWIFT_FLAGS/.test(text), path).toBe(false);
+      if (!settingReaders.includes(path)) expect(/SWIFT_ACTIVE_COMPILATION_CONDITIONS|OTHER_SWIFT_FLAGS/.test(text), path).toBe(false);
       // A scheme names a configuration for each action; the tests above read those.
       if (!path.endsWith(".xcscheme")) expect(lines.filter(line => line.includes("PersonalDebug")), path).toEqual(named[path] || []);
       if (!tools.includes(path)) expect(text.includes(FLAG), path).toBe(false);
@@ -258,7 +261,7 @@ describe("motion recorder build modes", () => {
       const source = readFileSync(path, "utf8");
       expect(recorderLeaks(source), path).toEqual([]);
       if (!source.includes(CONDITION)) continue;
-      if (!/\/Motion[A-Za-z]*\.swift$/.test(path)) { hooked.push(path); continue; }
+      if (!/\/MotionRecord[A-Za-z]*\.swift$/.test(path)) { hooked.push(path); continue; }
       // A recorder-only file is one block from its first line to its last,
       // and refuses to compile when the condition is set without DEBUG.
       whole.push(path);
@@ -277,7 +280,7 @@ describe("motion recorder build modes", () => {
     for (const target of nativeTargets()) {
       for (const path of target.sources.map(source => source.split("\\").join("/"))) {
         expect(path.includes("/ios/Bench/") || path.includes("/ios/Tests/"), path).toBe(false);
-        const name = path.match(/\/(Motion[A-Za-z]*\.swift)$/)?.[1];
+        const name = path.match(/\/(MotionRecord[A-Za-z]*\.swift)$/)?.[1];
         if (name) members[name] = [...(members[name] || []), target.name].sort();
       }
     }
