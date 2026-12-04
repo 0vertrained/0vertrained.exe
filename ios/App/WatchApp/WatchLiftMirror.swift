@@ -128,7 +128,7 @@ final class WatchLiftMirror {
         let following = key.flatMap { store.supersetTransition(after: $0)?.next ?? store.nextExercise(after: $0) }
         var cursor = LiftMirrorCursor(owner: owner, workoutID: lift.id, revision: lift.mirrorRevision ?? lift.id,
                                       section: key?.session, exercise: key?.name, index: current?.index, lastSetID: store.lastWatchSet?.id)
-        var values = current?.values ?? [:]
+        var values = exercise?.fieldValues(current?.values ?? [:]) ?? [:]
         if includeDraft, let draft, draft.cursor == cursor {
             values.merge(draft.values) { _, edited in edited }
             cursor.revision = draft.revision

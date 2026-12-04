@@ -353,6 +353,15 @@ extension PlanExercise {
     func repsLeft(at index: Int, tapped: Double?) -> RepsLeft {
         RepsLeft(stored: sets.indices.contains(index) ? sets[index].values["rir"] : nil, tapped: tapped)
     }
+
+    /// A set's numbers for the lift's own fields, without what the set keeps
+    /// beside them. The iPhone live view is sent these. Reps left isn't a
+    /// field: it leaves the Watch only with a set the athlete logged after
+    /// tapping a choice, and the numbers shown for an open set can be those
+    /// of the set before it, whose reps left isn't this set's.
+    func fieldValues(_ values: [String: Double]) -> [String: Double] {
+        values.filter { value in fields.contains { $0.prop == value.key } }
+    }
 }
 
 struct ExerciseKey: Codable, Hashable {

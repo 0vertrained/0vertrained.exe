@@ -34,6 +34,16 @@ struct WatchGymTests {
         precondition(metric.displayedValues(["weight": 100, "reps": 8]) == ["weight": 45.36, "reps": 8])
         let mirror = metric.storedValues(["weight": 45.36, "assistance": 20, "reps": 7], preserving: ["weight": 100, "assistance": 50, "reps": 8])
         precondition(mirror == ["weight": 100, "assistance": metric.pounds(20), "reps": 7])
+        // The iPhone live view is sent the numbers of the lift's own fields in
+        // the athlete's unit, and not the reps left the set keeps beside them.
+        let load = PlanField(prop: "weight", label: "Weight in pounds", unit: "lb", step: 5, max: 1500, required: true)
+        let count = PlanField(prop: "reps", label: "Reps", unit: "reps", step: 1, max: 100, required: true)
+        let press = PlanExercise(name: "Press", display: "Press", targetRir: "2", restSeconds: 90, fields: [load, count], sets: [])
+        precondition(press.fieldValues(["weight": 100, "reps": 8, "rir": 3]) == ["weight": 100, "reps": 8])
+        precondition(metric.displayedValues(press.fieldValues(["weight": 100, "reps": 8, "rir": 3])) == ["weight": 45.36, "reps": 8])
+        precondition(press.fieldValues(["reps": 8, "rir": 0]) == ["reps": 8] && press.fieldValues(["rir": 1]).isEmpty)
+        let assisted = PlanExercise(name: "Dip", display: "Dip", restSeconds: 90, fields: [field, count], sets: [])
+        precondition(assisted.fieldValues(["assistance": 50, "reps": 8, "weight": 100, "rir": 2]) == ["assistance": 50, "reps": 8])
         let rules = BarbellRules(bar: 20, plates: [20, 15, 10, 5, 2.5, 1.25], rampMinimum: 40, increment: 2.5, emptyReps: 10, steps: [.init(fraction: 0.55, reps: 5)])
         let key = ExerciseKey(session: "am", name: "Bench")
         let lift = PlanExercise(name: "Bench", display: "Bench", restSeconds: 90, fields: [], sets: [], barbell: true)
