@@ -8,9 +8,10 @@ struct MotionBenchTests {
     /// The Watch's uptime at a recording's first sample, and that moment's date.
     static let boot = 5000.0
     static let wall = 1_800_000_000.0
-    /// The report's times are the Mac's. Here that is an hour ahead of UTC,
-    /// so a time left in UTC would show.
-    static let zone = TimeZone(secondsFromGMT: 3600) ?? .current
+    /// The report's times are the Mac's. Here that is six hours ahead of
+    /// UTC, so a time left in UTC would show, and so would an afternoon
+    /// time printed on a 12-hour clock.
+    static let zone = TimeZone(secondsFromGMT: 6 * 3600) ?? .current
 
     /// A wrist's angle from hanging down for each 50 Hz sample, and any
     /// straight up-and-down acceleration in g.
@@ -125,7 +126,8 @@ struct MotionBenchTests {
                    "values": ["reps": reps, "weight": 12.5]] as [String: Any]]
     }
     /// A planned workout: two sets with the rep counter (one of them learned
-    /// and one rep short), a set logged with no movement, a lift with no
+    /// and one rep short, on which the Watch showed one rep fewer than the
+    /// replay counts), a set logged with no movement, a lift with no
     /// counter, a set undone, movement nobody logged, and a walk.
     static func planned(late: Double = 0, feeds: Bool = true) throws -> (samples: [MotionRecordingSample], labels: [[String: Any]], clean: RepMotionDetector, learned: RepMotionDetector) {
         var motion = Motion()
@@ -160,8 +162,8 @@ struct MotionBenchTests {
         precondition(clean.detector.count == 6 && learned.detector.count == 6)
         precondition(counted(samples, from: 140, to: 161.4).detector.count == 4, "the factory setting misses the shallow reps")
 
-        func finish(_ detector: RepMotionDetector) -> [String: Any] {
-            ["detected": detector.count, "counts": detector.evidence.counts, "interrupted": false, "consistent": detector.consistent]
+        func finish(_ detector: RepMotionDetector, shown: Int? = nil) -> [String: Any] {
+            ["detected": shown ?? detector.count, "counts": detector.evidence.counts, "interrupted": false, "consistent": detector.consistent]
         }
         var labels: [[String: Any]] = [
             ["type": "recording_start", "t": boot - 0.5 + late, "wall": wall - 0.5, "v": 1, "rate": rate, "workout": "FIXTURE-PLANNED",
@@ -180,8 +182,8 @@ struct MotionBenchTests {
             label("activity", at: 100, late: late, ["locomotion": true, "confidence": 2, "state": "walking"]),
             label("activity", at: 131, late: late, ["locomotion": false, "confidence": 2, "state": "stationary"]),
             label("rep_start", at: 140, late: late, ["exercise": "Dumbbell Curl", "setting": -1, "profile": try json(profile)]),
-            label("rep_finish", at: 161.4, late: late, finish(learned.detector)),
-            label("rep_confirmed", at: 162.5, late: late, ["exercise": "Dumbbell Curl", "count": 7, "detected": 6, "tempo": false]),
+            label("rep_finish", at: 161.4, late: late, finish(learned.detector, shown: 5)),
+            label("rep_confirmed", at: 162.5, late: late, ["exercise": "Dumbbell Curl", "count": 7, "detected": 5, "tempo": false]),
             label("log_set", at: 163.5, late: late, set("set-5", "Dumbbell Curl", reps: 7)),
             label("recording_end", at: 169.9, late: late, ["battery": 0.88, "charging": false, "samples": samples.count, "narrowed": 0]),
         ]
@@ -210,8 +212,8 @@ struct MotionBenchTests {
         try write(plannedURL, workout.samples, workout.labels)
 
         let first = MotionBench.analyze(try MotionRecording(contentsOf: plannedURL), file: "planned", timeZone: zone)
-        precondition(first.repSets.count == 2 && first.repSets.allSatisfy { $0.sameSamples && $0.live == $0.replayed })
-        precondition(first.repSets.map(\.replayed) == [6, 6] && first.repSets.map(\.confirmed) == [6, 7])
+        precondition(first.repSets.count == 2 && first.repSets.allSatisfy(\.sameSamples))
+        precondition(first.repSets.map(\.replayed) == [6, 6] && first.repSets.map(\.confirmed) == [6, 7] && first.repSets.map(\.live) == [6, 5])
         // The Watch shows a tempo only when the count it made is the count confirmed.
         precondition(first.repSets.map(\.tempo) == [workout.clean.evidence.summary(confirmed: 6) != nil, false])
         precondition(first.repSets[0].tempo, "six clean timed curls give a tempo summary")
@@ -221,6 +223,7 @@ struct MotionBenchTests {
         precondition(first.bouts.count == 4, "\(first.bouts)")
         precondition(first.matches.map(\.set.id) == ["set-1", "set-3", "set-5"], "set-2 had no movement and the presses no set")
         precondition(first.matches[1].bout.reps == 8 && first.unsure.isEmpty)
+        precondition(first.summary.contains { $0.contains("logged sets 4 · proposals 4, 3 matched") }, "\(first.summary)")
         let unguarded = MotionBench.bouts(in: workout.samples, activity: [])
         precondition(unguarded.count == 5, "without the walking signal the walk looks like a set: \(unguarded)")
 
@@ -275,6 +278,8 @@ struct MotionBenchTests {
                                              "values": ["reps": 10.0, "weight": 10.0], "counter": false]),
         ])
         let free = MotionBench.analyze(try MotionRecording(contentsOf: freeURL), file: "free")
+        precondition(abs(free.logged[0].time - (boot + 21)) < 0.05, "an offer confirmed two seconds later still counts from the offer")
+        precondition(abs(free.logged[1].time - (boot + 52)) < 0.05, "a set logged by hand counts from when it was logged")
         // One movement and two sets logged after it: either could be the one missed.
         precondition(free.matches.map(\.set.id) == ["free-1"] && free.unsure.map { $0.sets.map(\.id) } == [["free-2", "free-3"]], "\(free.matches) \(free.unsure)")
         precondition(free.unsure[0].bouts == [free.bouts[1]])
@@ -285,6 +290,7 @@ struct MotionBenchTests {
         try Data("junk".utf8).write(to: nested.appendingPathComponent("junk.otmr"))
 
         try late(motion.samples(), in: folder)
+        try oneSet(in: folder)
 
         let report = MotionBench.report(folder: folder.appendingPathComponent("recordings"), timeZone: zone)
         /// The first line that starts this way, or the last: both tables have a row for all.
@@ -292,19 +298,21 @@ struct MotionBenchTests {
             let lines = report.split(separator: "\n").filter { $0.hasPrefix(start) }
             return ((last ? lines.last : lines.first) ?? "").dropFirst(start.count).split(separator: " ").map(String.init)
         }
-        precondition(report.contains("Workouts (2)") && report.contains("Arms · planned · 2027-01-15 08:59:59 +01:00"), report)
-        precondition(report.contains("Free lifting · Free lifting · 2027-01-16 09:00:00 +01:00"), report)
+        precondition(report.contains("Workouts (2)") && report.contains("Arms · planned · 2027-01-15 13:59:59 +06:00"), report)
+        precondition(report.contains("Free lifting · Free lifting · 2027-01-16 14:00:00 +06:00"), report)
         // Each rep counter set has its own line, at the time Start was tapped.
-        precondition(report.contains("    09:00:05  Dumbbell Curl  confirmed 6  Watch 6  replayed 6  tempo yes"), report)
-        precondition(report.contains("    09:02:20  Dumbbell Curl  confirmed 7  Watch 6  replayed 6   tempo no"), report)
+        // On the second the Watch showed 5 and the replay counts 6.
+        precondition(report.contains("    14:00:05  Dumbbell Curl  confirmed 6  Watch 6  replayed 6  tempo yes"), report)
+        precondition(report.contains("    14:02:20  Dumbbell Curl  confirmed 7  Watch 5  replayed 6   tempo no"), report)
         // And each workout its own false proposals and missed sets.
         precondition(report.contains("reps error on matched sets -1 ×1  0 ×2 · false proposals 1 · missed sets 1 (0 with a named counter, 1 without)"), report)
         precondition(report.contains("reps error on matched sets -1 ×1 · false proposals 0 · missed sets 0 (0 with a named counter, 0 without)"), report)
         precondition(report.contains("  not attributed: 2 sets logged back to back with 1 proposal among them, so there is no telling which were missed"), report)
         precondition(report.contains("battery 90% to 88%") && report.contains("battery not recorded") && report.contains("0.0% missing"), report)
         precondition(report.contains("cut-short or damaged record") && report.contains("junk.otmr"), report)
-        // Lift: sets, exact, within one, tempo, same as the Watch, then the errors.
-        precondition(Array(line("Dumbbell Curl").prefix(5)) == ["2", "1", "2", "1", "2"] && report.contains("-1 ×1  0 ×1"), report)
+        // Lift: sets, exact, within one, tempo, same as the Watch, then the
+        // errors, which are the replay's and not the Watch's.
+        precondition(Array(line("Dumbbell Curl").prefix(5)) == ["2", "1", "2", "1", "1"] && report.contains("-1 ×1  0 ×1"), report)
         precondition(report.contains("Every set was replayed on exactly the samples") && report.contains("say 0 values did not fit"), report)
         precondition(report.contains("Walking signal: recorded in 1 of 2 workouts"), report)
         // Logged, matched, missed, not attributed, exact, within one.
@@ -337,15 +345,27 @@ struct MotionBenchTests {
         // Both logged after both movements: the first logged is the first done.
         precondition(pairs([logged("A", at: 100), logged("B", at: 105)], [60, 90]) == ["A 60", "B 90"])
         precondition(pairs([logged("B", at: 110), logged("C", at: 119), logged("A", at: 100)], [20, 40, 60, 80]) == ["A 40", "B 60", "C 80"])
+        // The second set done between the two logs keeps its own movement.
+        precondition(pairs([logged("A", at: 62), logged("B", at: 80)], [60, 76]) == ["A 60", "B 76"])
         // A set takes the latest of the proposals before it, and a set logged
         // well after it does not reach back past it for the one left over.
         precondition(pairs([logged("A", at: 70)], [50, 60]) == ["A 60"])
         precondition(pairs([logged("A", at: 70), logged("B", at: 105)], [50, 60]) == ["A 60"])
-        // Twenty seconds apart is no longer back to back.
+        // Nor back past the last set of a run for one the run left over.
+        precondition(pairs([logged("A", at: 100), logged("B", at: 110), logged("C", at: 140)], [50, 103, 107]) == ["A 50", "B 107"])
+        // A proposal is given once, even one that ended inside the next set's reach.
+        precondition(pairs([logged("A", at: 100), logged("B", at: 130)], [101]) == ["A 101"])
+        // Just under twenty seconds apart is back to back. Twenty is not.
+        precondition(pairs([logged("A", at: 100), logged("B", at: 119.5)], [60, 90]) == ["A 60", "B 90"])
         precondition(pairs([logged("A", at: 100), logged("B", at: 120)], [60, 90]) == ["A 90"])
+        // The twenty seconds run from the set before, so a chain is one run.
+        precondition(pairs([logged("A", at: 100), logged("B", at: 115), logged("C", at: 130)], [40, 60, 80]) == ["A 40", "B 60", "C 80"])
         // The window, and the two seconds of grace.
         precondition(pairs([logged("A", at: 200)], [80, 81, 203]) == ["A 81"])
         precondition(pairs([logged("A", at: 200)], [202]) == ["A 202"])
+        // Each set of a run has its own window.
+        precondition(pairs([logged("A", at: 200), logged("B", at: 215)], [90, 150]) == ["A 90", "B 150"])
+        precondition(pairs([logged("A", at: 200), logged("B", at: 215)], [90]) == ["A 90"])
 
         // A run with fewer proposals than sets. One movement and two sets
         // that could each be its own: neither is paired, and the run says so.
@@ -377,11 +397,14 @@ struct MotionBenchTests {
         try write(supersetURL, samples, [
             ["type": "recording_start", "t": boot - 0.5, "wall": wall, "v": 1, "rate": rate, "workout": "FIXTURE-SUPERSET",
              "free": false, "title": "Back", "battery": 0.5, "charging": false],
+            // No planned set is ever dated by an offer, should one be here.
+            label("free_candidate", at: 21, ["candidate": "C1", "reps": 8, "seconds": 14.8, "rhythm": 0.9]),
             label("log_set", at: 50, set("late-1", "Seated Cable Row", reps: 8)),
             label("log_set", at: 56, set("late-2", "Chest Press", reps: 6)),
         ])
         let superset = MotionBench.analyze(try MotionRecording(contentsOf: supersetURL), file: "superset")
         precondition(superset.bouts.count == 2 && superset.bouts[0].reps == 8, "\(superset.bouts)")
+        precondition(zip(superset.logged, [50.0, 56.0]).allSatisfy { abs($0.time - (boot + $1)) < 0.05 }, "a planned set counts from its own log")
         precondition(superset.matches.map(\.set.id) == ["late-1", "late-2"] && superset.matches.map(\.bout) == superset.bouts,
                      "each set has its own movement: \(superset.matches)")
 
@@ -404,6 +427,32 @@ struct MotionBenchTests {
         // The bench cannot see which set the waiting offer was confirmed
         // for, so it counts the offers that waited through another proposal.
         precondition(waiting.offered == 1 && waiting.confirmed == 1 && waiting.byHand == 1 && waiting.waited == 1)
+    }
+
+    /// A workout with one rep counter set still lists it. Its Start label
+    /// has no date, which the Watch always writes, so the line has no time.
+    static func oneSet(in folder: URL) throws {
+        var motion = Motion()
+        motion.still(until: 8.6)
+        motion.curls(Array(repeating: 104, count: 6))
+        motion.still(until: 30)
+        let samples = motion.samples()
+        let counter = counted(samples, from: 5, to: 26.4)
+        precondition(counter.detector.count == 6)
+        var start = label("rep_start", at: 5, ["exercise": "Dumbbell Curl", "setting": 0, "profile": try json(RepCalibrationProfile())])
+        start["wall"] = nil
+        let url = folder.appendingPathComponent("one-set.otmr")
+        try write(url, samples, [
+            ["type": "recording_start", "t": boot - 0.5, "wall": wall, "v": 1, "rate": rate, "workout": "FIXTURE-ONE",
+             "free": false, "title": "Arms", "battery": 0.5, "charging": false],
+            start,
+            label("feed", at: 26.39, counter.feed),
+            label("rep_finish", at: 26.4, ["detected": 6, "counts": counter.detector.evidence.counts, "interrupted": false, "consistent": true]),
+            label("rep_confirmed", at: 27.5, ["exercise": "Dumbbell Curl", "count": 6, "detected": 6, "tempo": true]),
+        ])
+        let workout = MotionBench.analyze(try MotionRecording(contentsOf: url), file: "one-set", timeZone: zone)
+        precondition(workout.repSets.count == 1 && workout.repSets[0].started == nil && workout.repSets[0].sameSamples)
+        precondition(workout.summary.contains { $0.hasPrefix("    --:--:--  Dumbbell Curl  confirmed 6  Watch 6  replayed 6") }, "\(workout.summary)")
     }
 
     static func git(_ arguments: [String], in folder: URL) throws {
