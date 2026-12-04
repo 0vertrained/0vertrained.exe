@@ -44,6 +44,8 @@ struct WatchGymTests {
         precondition(press.fieldValues(["reps": 8, "rir": 0]) == ["reps": 8] && press.fieldValues(["rir": 1]).isEmpty)
         let assisted = PlanExercise(name: "Dip", display: "Dip", restSeconds: 90, fields: [field, count], sets: [])
         precondition(assisted.fieldValues(["assistance": 50, "reps": 8, "weight": 100, "rir": 2]) == ["assistance": 50, "reps": 8])
+        // Zero is a number the athlete set, such as no assistance; dropped, the iPhone view would show the field blank.
+        precondition(assisted.fieldValues(["assistance": 0, "reps": 8, "rir": 0]) == ["assistance": 0, "reps": 8])
         let rules = BarbellRules(bar: 20, plates: [20, 15, 10, 5, 2.5, 1.25], rampMinimum: 40, increment: 2.5, emptyReps: 10, steps: [.init(fraction: 0.55, reps: 5)])
         let key = ExerciseKey(session: "am", name: "Bench")
         let lift = PlanExercise(name: "Bench", display: "Bench", restSeconds: 90, fields: [], sets: [], barbell: true)
