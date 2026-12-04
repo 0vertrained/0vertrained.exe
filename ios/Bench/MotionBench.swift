@@ -1,0 +1,381 @@
+import Foundation
+
+/// Replays the personal build's wrist-motion recordings through the detectors
+/// the Watch runs, and compares them with what the athlete confirmed
+/// (docs/personal-motion-recorder.md). It runs on the Mac, outside the Xcode
+/// project: scripts/motion-bench.sh.
+enum MotionBench {
+    static let defaultFolder = "motion-recordings"
+    /// How long FreeLiftSetDetector waits after the last movement before it
+    /// proposes a set. Its own constant is private.
+    private static let restGap = 3.1
+    /// A proposal belongs to a logged set when its movement ended within
+    /// this long before the set was logged.
+    private static let matchWindow = 120.0
+
+    struct RepSet {
+        let exercise: RepMotionExercise
+        let confirmed: Int
+        /// What the Watch showed at Finish.
+        let live: Int?
+        let replayed: Int
+        let tempo: Bool
+        /// The replay was given exactly the samples the Watch's detector was.
+        let sameSamples: Bool
+    }
+
+    struct LoggedSet {
+        let id: String
+        let time: Double
+        let lift: String
+        let reps: Int?
+        var named: Bool { RepMotionExercise(name: lift) != nil }
+    }
+
+    struct Bout: Equatable {
+        /// When the movement ended, on the samples' clock.
+        let end: Double
+        let reps: Int
+    }
+
+    struct Workout {
+        let file: String
+        var summary: [String] = []
+        var repSets: [RepSet] = []
+        var logged: [LoggedSet] = []
+        var bouts: [Bout] = []
+        var matches: [(set: LoggedSet, bout: Bout)] = []
+        var walkingRecorded = false
+        var offered = 0
+        var confirmed = 0
+        var discarded = 0
+        var narrowed = 0
+    }
+
+    // MARK: - One recording
+
+    static func analyze(_ recording: MotionRecording, file: String) -> Workout {
+        var workout = Workout(file: file)
+        let samples = recording.samples.sorted { $0.time < $1.time }
+        // A tap is stamped with the Watch's uptime and a sample by Core
+        // Motion. Each tap also carries the newest sample's own time, which
+        // shows whether the two clocks agree. If they don't, the taps move.
+        let lags = recording.events.compactMap { event in event.number("s").map { event.time - $0 } }.sorted()
+        let lag = lags.isEmpty ? 0 : lags[lags.count / 2]
+        let shift = abs(lag) > 0.25 ? lag : 0
+        var ordered: [(order: Int, event: MotionRecording.Event)] = []
+        for (order, event) in recording.events.enumerated() {
+            ordered.append((order, MotionRecording.Event(type: event.type, time: event.time - shift, fields: event.fields)))
+        }
+        // Labels written in the same instant keep the order they were written in.
+        ordered.sort { $0.event.time == $1.event.time ? $0.order < $1.order : $0.event.time < $1.event.time }
+        let events = ordered.map(\.event)
+
+        var attempt: (start: MotionRecording.Event, feed: MotionRecording.Event?, finish: MotionRecording.Event?)?
+        var activity: [(time: Double, locomotion: Bool)] = []
+        for event in events {
+            switch event.type {
+            case "rep_start":
+                attempt = (event, nil, nil)
+            case "feed":
+                if event.text("reader") == "rep", attempt != nil, attempt?.feed == nil { attempt?.feed = event }
+            case "rep_finish":
+                attempt?.finish = event
+            case "rep_failed":
+                attempt = nil
+            case "rep_confirmed":
+                if let current = attempt, let finish = current.finish, let confirmed = event.whole("count"),
+                   let exercise = current.start.text("exercise").flatMap(RepMotionExercise.init(rawValue:)) {
+                    workout.repSets.append(replay(exercise, start: current.start, feed: current.feed, finish: finish,
+                                                  confirmed: confirmed, samples: samples))
+                }
+                attempt = nil
+            case "log_set":
+                if let sent = event.object("event"), let id = sent["id"] as? String {
+                    let lift = sent["performedName"] as? String ?? sent["exercise"] as? String ?? "Unnamed lift"
+                    workout.logged.append(LoggedSet(id: id, time: event.time, lift: lift, reps: reps(sent["values"])))
+                }
+            case "free_confirmed":
+                workout.confirmed += 1
+                if let id = event.text("set") {
+                    workout.logged.append(LoggedSet(id: id, time: event.time, lift: event.text("name") ?? "Unnamed lift",
+                                                    reps: reps(event.fields["values"])))
+                }
+            case "undo":
+                if let target = event.text("target") { workout.logged.removeAll { $0.id == target } }
+            case "free_candidate":
+                workout.offered += 1
+            case "free_discarded":
+                workout.discarded += 1
+            case "activity":
+                activity.append((event.time, event.flag("locomotion")))
+            default:
+                break
+            }
+        }
+        workout.walkingRecorded = !activity.isEmpty
+        workout.bouts = bouts(in: samples, activity: activity)
+        workout.matches = match(workout.logged, workout.bouts)
+
+        let start = events.first { $0.type == "recording_start" }
+        let end = events.last { $0.type == "recording_end" }
+        workout.narrowed = end?.whole("narrowed") ?? 0
+        var heading = file + "  " + (start?.text("title") ?? "Lifting") + (start?.flag("free") == true ? " · Free lifting" : " · planned")
+        if let wall = start?.number("wall") { heading += " · " + ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: wall)) }
+        workout.summary.append(heading)
+        workout.summary.append("  " + signal(samples, start: start, end: end) +
+                               (recording.complete ? "" : " · ends in a cut-short or damaged record; everything before it was read"))
+        if !lags.isEmpty {
+            workout.summary.append("  taps land \(Int((lag * 1000).rounded())) ms after the newest sample (median of \(lags.count))" +
+                                   (shift == 0 ? "" : ". WARNING: the two clocks disagree, so every tap was moved by that much"))
+        }
+        workout.summary.append("  rep counter sets \(workout.repSets.count) · logged sets \(workout.logged.count) · " +
+                               "proposals \(workout.bouts.count), \(workout.matches.count) matched · walking signal " +
+                               (workout.walkingRecorded ? "recorded" : "not recorded"))
+        return workout
+    }
+
+    private static func reps(_ values: Any?) -> Int? {
+        ((values as? [String: Any])?["reps"] as? Double).map { Int($0.rounded()) }
+    }
+
+    private static func signal(_ samples: [MotionRecordingSample], start: MotionRecording.Event?, end: MotionRecording.Event?) -> String {
+        guard let first = samples.first, let last = samples.last, samples.count > 1 else { return "no samples" }
+        let span = last.time - first.time
+        let rate = start?.number("rate") ?? MotionRecordingFormat.sampleRate
+        let expected = Int((span * rate).rounded()) + 1
+        var gap = 0.0
+        for (earlier, later) in zip(samples, samples.dropFirst()) { gap = max(gap, later.time - earlier.time) }
+        var text = String(format: "%.1f min · %d samples · %.1f%% missing · longest gap %.2f s", span / 60, samples.count,
+                          100 * Double(max(0, expected - samples.count)) / Double(expected), gap)
+        if let before = start?.number("battery"), let after = end?.number("battery"), before >= 0, after >= 0 {
+            text += String(format: " · battery %.0f%% to %.0f%%", before * 100, after * 100)
+            if span > 600 { text += String(format: " (%.1f points an hour)", (before - after) * 100 / (span / 3600)) }
+        } else {
+            text += " · battery not recorded"
+        }
+        return text
+    }
+
+    // MARK: - Rep counter
+
+    /// Runs RepMotionDetector as the Watch did: built from the calibration
+    /// saved at Start, as of that moment, and given the same 25 Hz samples.
+    static func replay(_ exercise: RepMotionExercise, start: MotionRecording.Event, feed: MotionRecording.Event?,
+                       finish: MotionRecording.Event, confirmed: Int, samples: [MotionRecordingSample]) -> RepSet {
+        let profile = start.object("profile").flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+            .flatMap { try? JSONDecoder().decode(RepCalibrationProfile.self, from: $0) } ?? RepCalibrationProfile()
+        let date = start.number("wall").map { Date(timeIntervalSince1970: $0) } ?? Date()
+        var detector = RepMotionDetector(exercise: exercise, calibration: profile, asOf: date)
+        // The feed label names the first and last sample the Watch's detector
+        // was given. Without one (the app stopped first), go by the taps: a
+        // vertical lift's counter waits five seconds after Start.
+        var from = start.time + (exercise.verticalStart == nil ? 0 : 5), to = finish.time
+        var expected: Int?
+        if let feed, let first = feed.number("first"), let last = feed.number("last") {
+            from = first - 1e-6
+            to = last + 1e-6
+            expected = feed.whole("count")
+        }
+        var decimator = MotionRecordingDecimator(interval: feed?.number("interval") ?? 0.04)
+        var given = 0
+        var low = 0, high = samples.count
+        while low < high {
+            let middle = (low + high) / 2
+            if samples[middle].time < from { low = middle + 1 } else { high = middle }
+        }
+        for sample in samples[low...] {
+            if sample.time > to { break }
+            guard decimator.passes(sample.time) else { continue }
+            detector.sample(time: sample.time, gravity: SIMD3<Double>(sample.gravity), acceleration: SIMD3<Double>(sample.acceleration))
+            given += 1
+        }
+        // The Watch shows no tempo after an interruption, its own or the detector's.
+        let interrupted = detector.interrupted || finish.flag("interrupted")
+        return RepSet(exercise: exercise, confirmed: confirmed, live: finish.whole("detected"), replayed: detector.count,
+                      tempo: !interrupted && detector.evidence.summary(confirmed: confirmed) != nil, sameSamples: expected == given)
+    }
+
+    // MARK: - Free-lift detector
+
+    /// Runs FreeLiftSetDetector over the whole workout at 25 Hz, with the
+    /// walking signal the Watch recorded, and lists every set it proposes.
+    static func bouts(in samples: [MotionRecordingSample], activity: [(time: Double, locomotion: Bool)]) -> [Bout] {
+        var detector = FreeLiftSetDetector()
+        var decimator = MotionRecordingDecimator(interval: 0.04)
+        var locomotion = false
+        var next = 0
+        var found: [Bout] = []
+        for sample in samples {
+            while next < activity.count, activity[next].time <= sample.time {
+                // As the Watch's listener does when an activity update arrives.
+                locomotion = activity[next].locomotion
+                if locomotion { detector.reset() }
+                next += 1
+            }
+            guard decimator.passes(sample.time) else { continue }
+            if let candidate = detector.sample(time: sample.time, gravity: SIMD3<Double>(sample.gravity),
+                                               acceleration: SIMD3<Double>(sample.acceleration),
+                                               gyro: SIMD3<Double>(sample.rotation), locomotion: locomotion) {
+                found.append(Bout(end: sample.time - restGap, reps: candidate.reps))
+            }
+        }
+        return found
+    }
+
+    /// Each logged set takes the latest unclaimed proposal whose movement
+    /// ended after the set before it was logged, and inside the window.
+    static func match(_ sets: [LoggedSet], _ bouts: [Bout]) -> [(set: LoggedSet, bout: Bout)] {
+        var free = bouts
+        var matches: [(set: LoggedSet, bout: Bout)] = []
+        var previous = -Double.infinity
+        for set in sets.sorted(by: { $0.time < $1.time }) {
+            let earliest = max(previous, set.time - matchWindow)
+            // Two seconds of grace: the movement's end is the detector's estimate.
+            if let index = free.lastIndex(where: { $0.end > earliest && $0.end <= set.time + 2 }) {
+                matches.append((set, free.remove(at: index)))
+            }
+            previous = set.time
+        }
+        return matches
+    }
+
+    // MARK: - The report
+
+    static func recordings(in folder: URL) -> [URL] {
+        var found: [String: URL] = [:]
+        // A container downloaded from the iPhone keeps them several folders down.
+        let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
+        while let url = walker?.nextObject() as? URL {
+            if url.pathExtension == MotionRecordingFormat.fileExtension, found[url.lastPathComponent] == nil { found[url.lastPathComponent] = url }
+        }
+        return found.keys.sorted().compactMap { found[$0] }
+    }
+
+    private static func git(_ arguments: [String]) -> (status: Int32, output: String)? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["git"] + arguments
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = Pipe()
+        guard (try? process.run()) != nil else { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// Recordings are the athlete's own body data. They must never be
+    /// committed, so say so when the folder is somewhere git would take them.
+    static func ignoreWarning(for folder: URL) -> String? {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue,
+              let top = git(["-C", folder.path, "rev-parse", "--show-toplevel"]), top.status == 0,
+              git(["-C", folder.path, "check-ignore", "-q", "."])?.status != 0 else { return nil }
+        return "WARNING: \(folder.path) is inside the git repository at \(top.output) and git does not ignore it. " +
+            "Recordings must never be committed. Keep them in \(defaultFolder)/, which is ignored, or outside the repository."
+    }
+
+    private static func table(_ rows: [[String]]) -> [String] {
+        let widths = (0..<(rows.map(\.count).max() ?? 0)).map { column in rows.map { $0.count > column ? $0[column].count : 0 }.max() ?? 0 }
+        return rows.map { row in
+            row.enumerated().map { column, cell in
+                let padding = String(repeating: " ", count: widths[column] - cell.count)
+                return column == 0 ? cell + padding : padding + cell
+            }.joined(separator: "  ")
+        }
+    }
+
+    /// "-1 ×2  0 ×9  +1 ×3": how often each error came up.
+    private static func spread(_ errors: [Int]) -> String {
+        guard !errors.isEmpty else { return "none" }
+        let counts = Dictionary(grouping: errors, by: { $0 }).mapValues(\.count)
+        return counts.keys.sorted().map { ($0 > 0 ? "+\($0)" : "\($0)") + " ×\(counts[$0] ?? 0)" }.joined(separator: "  ")
+    }
+
+    static func report(folder: URL) -> String {
+        var lines = ["Motion bench", "Folder: " + folder.path]
+        if let warning = ignoreWarning(for: folder) { lines += ["", warning] }
+        let files = recordings(in: folder)
+        guard !files.isEmpty else {
+            return (lines + ["", "No recordings here.", "",
+                "To get some (docs/personal-motion-recorder-first-week.md has every step):",
+                "  1. In Xcode, run the App Personal scheme on the iPhone and the WatchApp Personal scheme on the Watch.",
+                "  2. Do a lifting workout on the Watch. It is recorded from start to end and handed to the iPhone when it ends.",
+                "  3. In Xcode: Window > Devices and Simulators > the iPhone > 0VERTRAINED > Download Container.",
+                "     Save it inside \(defaultFolder)/ in this repository, which git ignores.",
+                "  4. npm run bench:motion"]).joined(separator: "\n")
+        }
+        var workouts: [Workout] = []
+        var unreadable: [String] = []
+        for url in files {
+            if let recording = try? MotionRecording(contentsOf: url) {
+                workouts.append(analyze(recording, file: url.lastPathComponent))
+            } else {
+                unreadable.append(url.lastPathComponent)
+            }
+        }
+        lines += ["", "Workouts (\(workouts.count))"] + workouts.flatMap(\.summary)
+        if !unreadable.isEmpty { lines.append("Not recordings, or damaged from the first byte: " + unreadable.joined(separator: ", ")) }
+
+        let repSets = workouts.flatMap(\.repSets)
+        lines += ["", "Rep counter: \(repSets.count) confirmed sets replayed through RepMotionDetector",
+                  "Each set gets the samples between Start and Finish, thinned to 25 Hz as on the Watch, and the calibration saved at Start.",
+                  "Error is the replayed count minus the count the athlete confirmed."]
+        if !repSets.isEmpty {
+            func row(_ name: String, _ sets: [RepSet], tempo: Bool) -> [String] {
+                let errors = sets.map { $0.replayed - $0.confirmed }
+                return [name, "\(sets.count)", "\(errors.filter { $0 == 0 }.count)", "\(errors.filter { abs($0) <= 1 }.count)",
+                        tempo ? "\(sets.filter(\.tempo).count)" : "-", "\(sets.filter { $0.live == $0.replayed }.count)", spread(errors)]
+            }
+            var rows = [["Lift", "Sets", "Exact", "Within 1", "Tempo", "Same as Watch", "Error"]]
+            for exercise in RepMotionExercise.allCases {
+                let sets = repSets.filter { $0.exercise == exercise }
+                if !sets.isEmpty { rows.append(row(exercise.rawValue, sets, tempo: exercise.supportsTempo)) }
+            }
+            rows.append(row("All", repSets, tempo: true))
+            lines += table(rows)
+            lines.append("Tempo: sets for which the Watch would have shown a tempo summary. Same as Watch: the replay counted what the Watch showed at Finish.")
+            let approximate = repSets.filter { !$0.sameSamples }.count
+            let narrowed = workouts.reduce(0) { $0 + $1.narrowed }
+            lines.append("Differences from the Watch: samples are stored as 32-bit floats, and these recordings say \(narrowed) values did not fit exactly. " +
+                         (approximate == 0 ? "Every set was replayed on exactly the samples its detector was given." :
+                            "\(approximate) sets were replayed from the tap times, because their recording does not say which samples the detector was given."))
+        }
+
+        let logged = workouts.flatMap(\.logged), matches = workouts.flatMap(\.matches)
+        let proposals = workouts.reduce(0) { $0 + $1.bouts.count }
+        let walking = workouts.filter(\.walkingRecorded).count
+        lines += ["", "Free-lift detector: FreeLiftSetDetector run over each whole workout at 25 Hz",
+                  "Walking signal: recorded in \(walking) of \(workouts.count) workouts. The recorder keeps Core Motion's activity updates for the " +
+                  "whole workout so the replay can set walking aside as the Watch does." +
+                  (walking == workouts.count ? "" : " The others have none (Motion & Fitness access off, or no update arrived), so nothing was set aside in them."),
+                  "A proposal matches a logged set when its movement ended in the \(Int(matchWindow)) seconds before the set was logged, and after the set before it.",
+                  "Error is the proposed reps minus the logged reps."]
+        func row(_ name: String, _ include: (LoggedSet) -> Bool) -> [String] {
+            let sets = logged.filter(include), matched = matches.filter { include($0.set) }
+            let errors = matched.compactMap { match in match.set.reps.map { match.bout.reps - $0 } }
+            return [name, "\(sets.count)", "\(matched.count)", "\(sets.count - matched.count)", "\(errors.filter { $0 == 0 }.count)",
+                    "\(errors.filter { abs($0) <= 1 }.count)", spread(errors)]
+        }
+        lines += table([["", "Logged sets", "Matched", "Missed", "Exact", "Within 1", "Error"],
+                        row("Lifts with a named counter", { $0.named }), row("Lifts without one", { !$0.named }), row("All", { _ in true })])
+        lines.append("Proposals: \(proposals) · matched to a logged set: \(matches.count) · false proposals: \(proposals - matches.count)")
+        let offered = workouts.reduce(0) { $0 + $1.offered }
+        if offered > 0 {
+            lines.append("On the Watch during Free lifting: \(offered) offered · \(workouts.reduce(0) { $0 + $1.confirmed }) confirmed · " +
+                         "\(workouts.reduce(0) { $0 + $1.discarded }) discarded")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// A folder with no recordings is not a failure: the report says how to get some.
+    static func run(arguments: [String], output: (String) -> Void = { print($0) }) -> Int32 {
+        if arguments.contains("--help") || arguments.contains("-h") {
+            output("usage: npm run bench:motion -- [folder]\nReads every .otmr recording under the folder (default: \(defaultFolder)) and prints a report.")
+            return 0
+        }
+        output(report(folder: URL(fileURLWithPath: arguments.first ?? defaultFolder)))
+        return 0
+    }
+}

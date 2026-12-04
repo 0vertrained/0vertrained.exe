@@ -1,0 +1,316 @@
+import Foundation
+
+/// The replay bench, on recordings made here: no real wrist data is in the
+/// repository.
+@main
+struct MotionBenchTests {
+    static let rate = 50.0
+    /// The Watch's uptime at a recording's first sample, and that moment's date.
+    static let boot = 5000.0
+    static let wall = 1_800_000_000.0
+
+    /// A wrist's angle from hanging down for each 50 Hz sample, and any
+    /// straight up-and-down acceleration in g.
+    struct Motion {
+        var angle: [Double] = []
+        var push: [Double] = []
+        var seconds: Double { Double(angle.count) / MotionBenchTests.rate }
+
+        private mutating func add(_ degrees: Double, push force: Double = 0) {
+            angle.append(degrees * .pi / 180)
+            push.append(force)
+        }
+
+        mutating func still(until end: Double) {
+            while seconds < end { add(0) }
+        }
+
+        /// Curls with a pause at the bottom, the shape RepMotionTests times.
+        mutating func curls(_ peaks: [Double], lift: Double = 1.0, lower: Double = 1.4) {
+            let rise = Int((lift * MotionBenchTests.rate).rounded()), fall = Int((lower * MotionBenchTests.rate).rounded())
+            for peak in peaks {
+                for i in 0..<rise { add(peak / 2 * (1 - cos(.pi * Double(i) / Double(rise)))) }
+                for i in 0..<fall { add(peak / 2 * (1 + cos(.pi * Double(i) / Double(fall)))) }
+                for _ in 0..<18 { add(0) }
+            }
+        }
+
+        /// An even swing with no pause, the shape FreeLiftMotionTests uses.
+        mutating func swings(_ reps: Int, period: Double) {
+            let step = 2 * .pi / (period * MotionBenchTests.rate)
+            for i in 0..<Int((Double(reps) * period * MotionBenchTests.rate).rounded()) {
+                add(0.72 * (1 - cos(step * Double(i))) * 180 / .pi)
+            }
+        }
+
+        /// A press: the wrist travels without turning.
+        mutating func presses(_ reps: Int, period: Double) {
+            let step = 2 * .pi / (period * MotionBenchTests.rate)
+            for i in 0..<Int((Double(reps) * period * MotionBenchTests.rate).rounded()) {
+                add(0, push: 0.22 * cos(step * Double(i)))
+            }
+        }
+
+        func samples() -> [MotionRecordingSample] {
+            var samples: [MotionRecordingSample] = []
+            for i in 0..<angle.count {
+                let turning = (angle[min(i + 1, angle.count - 1)] - angle[max(i - 1, 0)]) * MotionBenchTests.rate / 2
+                let gravity = SIMD3<Double>(sin(angle[i]), 0, -cos(angle[i]))
+                let acceleration = gravity * push[i] + SIMD3<Double>(0.04 * turning, 0, 0)
+                samples.append(MotionRecordingSample(time: MotionBenchTests.boot + Double(i) / MotionBenchTests.rate,
+                                                     gravity: SIMD3<Float>(gravity), acceleration: SIMD3<Float>(acceleration),
+                                                     rotation: SIMD3<Float>(0, Float(turning), 0)))
+            }
+            return samples
+        }
+    }
+
+    /// A label as the Watch stamps it: its own clock, the date, and the
+    /// newest sample's time. `late` is how far the Watch's clock runs ahead
+    /// of the samples' clock, which should be nothing.
+    static func label(_ type: String, at seconds: Double, late: Double = 0, _ details: [String: Any] = [:]) -> [String: Any] {
+        var event = details
+        event["type"] = type
+        event["t"] = boot + seconds + 0.012 + late
+        event["wall"] = wall + seconds
+        event["s"] = boot + (seconds * rate).rounded(.down) / rate
+        return event
+    }
+
+    /// Writes a recording the way the Watch does: a second of samples at a
+    /// time, and each label as soon as it happens.
+    static func write(_ url: URL, _ samples: [MotionRecordingSample], _ labels: [[String: Any]], late: Double = 0) throws {
+        let writer = try MotionRecordingWriter(url: url)
+        var waiting = labels.sorted { ($0["t"] as? Double ?? 0) < ($1["t"] as? Double ?? 0) }[...]
+        for start in stride(from: 0, to: samples.count, by: 50) {
+            let batch = Array(samples[start..<min(start + 50, samples.count)])
+            while let next = waiting.first, (next["t"] as? Double ?? 0) - late <= batch[batch.count - 1].time {
+                try writer.append(event: next)
+                waiting.removeFirst()
+            }
+            try writer.append(samples: batch)
+        }
+        for label in waiting { try writer.append(event: label) }
+        writer.close()
+    }
+
+    /// The Watch's rep counter between Start and Finish: a detector given
+    /// every other sample of the recorder's stream.
+    static func counted(_ samples: [MotionRecordingSample], from start: Double, to finish: Double,
+                        profile: RepCalibrationProfile = .init()) -> (detector: RepMotionDetector, feed: [String: Any]) {
+        var detector = RepMotionDetector(exercise: .curl, calibration: profile, asOf: Date(timeIntervalSince1970: wall + start))
+        var decimator = MotionRecordingDecimator(interval: 0.04)
+        var first: Double?
+        var last = 0.0
+        var given = 0
+        for sample in samples where sample.time >= boot + start && sample.time <= boot + finish {
+            guard decimator.passes(sample.time) else { continue }
+            detector.sample(time: sample.time, gravity: SIMD3<Double>(sample.gravity), acceleration: SIMD3<Double>(sample.acceleration))
+            first = first ?? sample.time
+            last = sample.time
+            given += 1
+        }
+        return (detector, ["reader": "rep", "interval": 0.04, "first": first ?? 0, "last": last, "count": given])
+    }
+
+    static func json<Value: Encodable>(_ value: Value) throws -> Any {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+    }
+
+    static func set(_ id: String, _ lift: String, reps: Double) -> [String: Any] {
+        ["event": ["v": 1, "type": "set", "id": id, "exercise": lift, "performedName": lift, "setIndex": 0,
+                   "values": ["reps": reps, "weight": 12.5]] as [String: Any]]
+    }
+    /// A planned workout: two sets with the rep counter (one of them learned
+    /// and one rep short), a lift with no counter, a set logged with no
+    /// movement, a set undone, movement nobody logged, and a walk.
+    static func planned(late: Double = 0, feeds: Bool = true) throws -> (samples: [MotionRecordingSample], labels: [[String: Any]], clean: RepMotionDetector, learned: RepMotionDetector) {
+        var motion = Motion()
+        motion.still(until: 8.6)
+        motion.curls(Array(repeating: 104, count: 6))
+        motion.still(until: 40)
+        motion.swings(8, period: 1.85)
+        motion.still(until: 70)
+        motion.presses(6, period: 2.45)
+        motion.still(until: 100.5)
+        motion.swings(30, period: 0.97)
+        motion.still(until: 143.6)
+        motion.curls([95, 95, 53, 95, 95, 53])
+        motion.still(until: 170)
+        let samples = motion.samples()
+
+        // Three earlier sets taught this lift's counter to accept shallower reps.
+        var teaching = Motion()
+        teaching.still(until: 3.6)
+        teaching.curls(Array(repeating: 95, count: 8) + [53, 53])
+        teaching.still(until: teaching.seconds + 1.2)
+        let example = counted(teaching.samples(), from: 0, to: teaching.seconds).detector.evidence
+        precondition(example.detected == 8 && example.counts[1] == 10)
+        var profile = RepCalibrationProfile()
+        for i in 0..<3 {
+            precondition(profile.review(example, confirmed: 10, setID: "earlier-\(i)", on: Date(timeIntervalSince1970: wall - 86_400)))
+        }
+        precondition(profile.setting(asOf: Date(timeIntervalSince1970: wall + 140)) == -1)
+
+        let clean = counted(samples, from: 5, to: 26.4)
+        let learned = counted(samples, from: 140, to: 161.4, profile: profile)
+        precondition(clean.detector.count == 6 && learned.detector.count == 6)
+        precondition(counted(samples, from: 140, to: 161.4).detector.count == 4, "the factory setting misses the shallow reps")
+
+        func finish(_ detector: RepMotionDetector) -> [String: Any] {
+            ["detected": detector.count, "counts": detector.evidence.counts, "interrupted": false, "consistent": detector.consistent]
+        }
+        var labels: [[String: Any]] = [
+            ["type": "recording_start", "t": boot - 0.5 + late, "wall": wall - 0.5, "v": 1, "rate": rate, "workout": "FIXTURE-PLANNED",
+             "free": false, "title": "Arms", "battery": 0.9, "charging": false],
+            label("exercise_open", at: 2, late: late, ["session": "a", "exercise": "Dumbbell Curl", "lift": "Dumbbell Curl"]),
+            label("rep_start", at: 5, late: late, ["exercise": "Dumbbell Curl", "setting": 0, "profile": try json(RepCalibrationProfile())]),
+            label("rep_counting", at: 7.7, late: late),
+            label("rep_finish", at: 26.4, late: late, finish(clean.detector)),
+            label("rep_confirmed", at: 27.5, late: late, ["exercise": "Dumbbell Curl", "count": 6, "detected": 6, "tempo": true]),
+            label("log_set", at: 28.5, late: late, set("set-1", "Dumbbell Curl", reps: 6)),
+            label("rest_start", at: 28.6, late: late, ["seconds": 90]),
+            label("log_set", at: 60, late: late, set("set-2", "Seated Cable Row", reps: 8)),
+            label("log_set", at: 66, late: late, set("set-3", "Seated Cable Row", reps: 5)),
+            label("log_set", at: 90, late: late, set("set-4", "Seated Cable Row", reps: 9)),
+            label("undo", at: 92, late: late, ["target": "set-4", "event": ["type": "undo", "targetID": "set-4"]]),
+            label("activity", at: 100, late: late, ["locomotion": true, "confidence": 2, "state": "walking"]),
+            label("activity", at: 131, late: late, ["locomotion": false, "confidence": 2, "state": "stationary"]),
+            label("rep_start", at: 140, late: late, ["exercise": "Dumbbell Curl", "setting": -1, "profile": try json(profile)]),
+            label("rep_finish", at: 161.4, late: late, finish(learned.detector)),
+            label("rep_confirmed", at: 162.5, late: late, ["exercise": "Dumbbell Curl", "count": 7, "detected": 6, "tempo": false]),
+            label("log_set", at: 163.5, late: late, set("set-5", "Dumbbell Curl", reps: 7)),
+            label("recording_end", at: 169.9, late: late, ["battery": 0.88, "charging": false, "samples": samples.count, "narrowed": 0]),
+        ]
+        if feeds {
+            labels.append(label("feed", at: 26.39, late: late, clean.feed))
+            labels.append(label("feed", at: 161.39, late: late, learned.feed))
+        }
+        return (samples, labels, clean.detector, learned.detector)
+    }
+
+    static func bench(in folder: URL) throws {
+        let empty = folder.appendingPathComponent("none")
+        precondition(MotionBench.report(folder: empty).contains("No recordings here."), "a folder that isn't there yet")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        precondition(MotionBench.report(folder: empty).contains("npm run bench:motion"))
+        var printed: [String] = []
+        precondition(MotionBench.run(arguments: [empty.path]) { printed.append($0) } == 0, "no recordings is not a failure")
+        precondition(MotionBench.run(arguments: ["--help"]) { printed.append($0) } == 0)
+        precondition(printed.count == 2 && printed[0].contains("No recordings here.") && printed[1].hasPrefix("usage:"))
+
+        // A downloaded iPhone container keeps recordings several folders down.
+        let nested = folder.appendingPathComponent("recordings/AppData/Library/Application Support/MotionRecordings")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let workout = try planned()
+        let plannedURL = nested.appendingPathComponent("20270115T080000Z-FIXTUREP.otmr")
+        try write(plannedURL, workout.samples, workout.labels)
+
+        let first = MotionBench.analyze(try MotionRecording(contentsOf: plannedURL), file: "planned")
+        precondition(first.repSets.count == 2 && first.repSets.allSatisfy { $0.sameSamples && $0.live == $0.replayed })
+        precondition(first.repSets.map(\.replayed) == [6, 6] && first.repSets.map(\.confirmed) == [6, 7])
+        // The Watch shows a tempo only when the count it made is the count confirmed.
+        precondition(first.repSets.map(\.tempo) == [workout.clean.evidence.summary(confirmed: 6) != nil, false])
+        precondition(first.repSets[0].tempo, "six clean timed curls give a tempo summary")
+        precondition(first.logged.map(\.id) == ["set-1", "set-2", "set-3", "set-5"], "the undone set is gone")
+        precondition(first.logged.map(\.named) == [true, false, false, true] && first.walkingRecorded)
+        // Curls, rows, presses and the learned curls: four proposals, and none for the walk.
+        precondition(first.bouts.count == 4, "\(first.bouts)")
+        precondition(first.matches.map(\.set.id) == ["set-1", "set-2", "set-5"], "set-3 had no movement and the presses no set")
+        precondition(first.matches[1].bout.reps == 8)
+        let unguarded = MotionBench.bouts(in: workout.samples, activity: [])
+        precondition(unguarded.count == 5, "without the walking signal the walk looks like a set: \(unguarded)")
+
+        // A Watch clock three seconds off the samples' clock is put right.
+        let skewed = try planned(late: 3)
+        let skewedURL = folder.appendingPathComponent("skewed.otmr")
+        try write(skewedURL, skewed.samples, skewed.labels, late: 3)
+        let moved = MotionBench.analyze(try MotionRecording(contentsOf: skewedURL), file: "skewed")
+        precondition(moved.repSets.map(\.replayed) == [6, 6] && moved.repSets.allSatisfy(\.sameSamples))
+        precondition(moved.matches.map(\.set.id) == first.matches.map(\.set.id) && moved.summary.joined().contains("WARNING"))
+        precondition(!first.summary.joined().contains("WARNING"))
+
+        // With no feed label the replay goes by the taps, and says so.
+        let bare = try planned(feeds: false)
+        let bareURL = folder.appendingPathComponent("bare.otmr")
+        try write(bareURL, bare.samples, bare.labels)
+        let approximate = MotionBench.analyze(try MotionRecording(contentsOf: bareURL), file: "bare")
+        precondition(approximate.repSets.map(\.replayed) == [6, 6] && approximate.repSets.allSatisfy { !$0.sameSamples })
+
+        // Free lifting: one set confirmed, one proposal discarded, no walking
+        // signal, and the app stopped before the recording was closed.
+        var motion = Motion()
+        motion.still(until: 3)
+        motion.swings(8, period: 1.85)
+        motion.still(until: 30)
+        motion.presses(6, period: 2.45)
+        motion.still(until: 60)
+        let freeURL = nested.appendingPathComponent("20270116T080000Z-FIXTUREF.otmr")
+        try write(freeURL, motion.samples(), [
+            ["type": "recording_start", "t": boot - 0.5, "wall": wall + 86_400, "v": 1, "rate": rate, "workout": "FIXTURE-FREE",
+             "free": true, "title": "Free lifting", "battery": 0.5, "charging": false],
+            label("free_candidate", at: 21, ["candidate": "C1", "reps": 8, "seconds": 14.8, "rhythm": 0.9]),
+            label("free_confirmed", at: 23, ["set": "free-1", "movement": "dumbbell-curl", "name": "Dumbbell Curl",
+                                             "values": ["reps": 9.0, "weight": 10.0], "candidate": "C1", "detected": 8, "counter": false]),
+            label("free_candidate", at: 48, ["candidate": "C2", "reps": 6, "seconds": 14.7, "rhythm": 0.9]),
+            label("free_discarded", at: 50, ["candidate": "C2"]),
+        ])
+        var torn = try Data(contentsOf: freeURL)
+        torn.append(contentsOf: [2, 44, 0, 0, 0, 1, 2, 3])
+        try torn.write(to: freeURL)
+        try Data("junk".utf8).write(to: nested.appendingPathComponent("junk.otmr"))
+
+        let report = MotionBench.report(folder: folder.appendingPathComponent("recordings"))
+        func line(_ start: String) -> [String] {
+            let found = report.split(separator: "\n").first { $0.hasPrefix(start) } ?? ""
+            return found.dropFirst(start.count).split(separator: " ").map(String.init)
+        }
+        precondition(report.contains("Workouts (2)") && report.contains("Arms · planned") && report.contains("Free lifting · Free lifting"), report)
+        precondition(report.contains("battery 90% to 88%") && report.contains("battery not recorded") && report.contains("0.0% missing"), report)
+        precondition(report.contains("cut-short or damaged record") && report.contains("junk.otmr"), report)
+        // Lift: sets, exact, within one, tempo, same as the Watch, then the errors.
+        precondition(Array(line("Dumbbell Curl").prefix(5)) == ["2", "1", "2", "1", "2"] && report.contains("-1 ×1  0 ×1"), report)
+        precondition(report.contains("Every set was replayed on exactly the samples") && report.contains("say 0 values did not fit"), report)
+        precondition(report.contains("Walking signal: recorded in 1 of 2 workouts"), report)
+        // Logged, matched, missed, exact, within one.
+        precondition(Array(line("Lifts with a named counter").prefix(5)) == ["3", "3", "0", "1", "3"], report)
+        precondition(Array(line("Lifts without one").prefix(5)) == ["2", "1", "1", "1", "1"], report)
+        precondition(report.contains("Proposals: 6 · matched to a logged set: 4 · false proposals: 2"), report)
+        precondition(report.contains("On the Watch during Free lifting: 2 offered · 1 confirmed · 1 discarded"), report)
+        precondition(!report.contains("WARNING"), "a folder outside any repository needs no warning")
+    }
+
+    static func git(_ arguments: [String], in folder: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["git", "-C", folder.path] + arguments
+        process.standardOutput = Pipe()
+        process.standardError = Pipe()
+        try process.run()
+        process.waitUntilExit()
+        precondition(process.terminationStatus == 0, "git \(arguments)")
+    }
+
+    /// Recordings must never be committed: the bench says so when a folder is
+    /// somewhere git would pick them up.
+    static func ignoring(in folder: URL) throws {
+        let repository = folder.appendingPathComponent("repository")
+        let ignored = repository.appendingPathComponent("motion-recordings/2027-01"), tracked = repository.appendingPathComponent("exports")
+        for url in [ignored, tracked] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        precondition(MotionBench.ignoreWarning(for: tracked) == nil, "not a repository yet")
+        try git(["init", "--quiet"], in: repository)
+        try Data("motion-recordings/\n".utf8).write(to: repository.appendingPathComponent(".gitignore"))
+        precondition(MotionBench.ignoreWarning(for: ignored) == nil)
+        precondition(MotionBench.ignoreWarning(for: repository.appendingPathComponent("missing")) == nil)
+        precondition(MotionBench.ignoreWarning(for: tracked)?.hasPrefix("WARNING") == true)
+        precondition(MotionBench.report(folder: tracked).contains("git does not ignore it"))
+    }
+    static func main() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("motion-bench-tests-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try bench(in: folder)
+        try ignoring(in: folder)
+        print("Motion bench rep replay, learned calibration, free-lift matching, walking signal, clock repair and repository warning fixtures passed")
+    }
+}

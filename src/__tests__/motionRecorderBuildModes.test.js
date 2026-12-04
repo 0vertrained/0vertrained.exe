@@ -76,8 +76,8 @@ describe("motion recorder build modes", () => {
   });
 
   it("keeps the condition out of every xcconfig, scheme, plist, workflow and build script", () => {
-    // This one compiles the recording format's fixture with swiftc. It builds no app.
-    const tools = ["scripts/test-watch-workouts.sh"];
+    // These two compile the replay bench and its fixture with swiftc. Neither builds an app.
+    const tools = ["scripts/motion-bench.sh", "scripts/test-watch-workouts.sh"];
     const files = [...walk("scripts"), ...walk(".github"), ...walk("ios").filter(path => !path.endsWith(".swift") && !path.endsWith("/project.pbxproj")),
       "package.json", "capacitor.config.json", "netlify.toml", "vite.config.js"];
     expect(files).toEqual(expect.arrayContaining(["scripts/bundle-ios-web.sh", "scripts/ios-archive-config.mjs", "scripts/build-ios-web.mjs",
@@ -135,11 +135,11 @@ describe("motion recorder build modes", () => {
       "ios/App/WatchApp/SessionStore.swift", "ios/App/WatchApp/TodayView.swift"]);
   });
 
-  it("compiles the recorder into the iPhone and Watch apps only, and no fixture into either", () => {
+  it("compiles the recorder into the iPhone and Watch apps only, and the bench into neither", () => {
     const members = {};
     for (const target of nativeTargets()) {
       for (const path of target.sources.map(source => source.split("\\").join("/"))) {
-        expect(path.includes("/ios/Tests/"), path).toBe(false);
+        expect(path.includes("/ios/Bench/") || path.includes("/ios/Tests/"), path).toBe(false);
         const name = path.match(/\/(Motion[A-Za-z]*\.swift)$/)?.[1];
         if (name) members[name] = [...(members[name] || []), target.name].sort();
       }
@@ -154,5 +154,7 @@ describe("motion recorder build modes", () => {
   it("keeps recordings out of the repository", () => {
     const ignored = readFileSync(".gitignore", "utf8").split("\n");
     expect(ignored).toEqual(expect.arrayContaining(["motion-recordings/", "*.otmr", "*.xcappdata/"]));
+    // The bench reads from, and tells the owner to save into, the ignored folder.
+    expect(readFileSync("ios/Bench/MotionBench.swift", "utf8")).toContain('static let defaultFolder = "motion-recordings"');
   });
 });

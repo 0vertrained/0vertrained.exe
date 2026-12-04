@@ -41,6 +41,10 @@ if [ "$(uname -s)" = Darwin ]; then
         echo "MOTION_RECORDER compiled without DEBUG" >&2
         exit 1
     fi
+    # The bench that replays recordings through the detectors, and its entry point.
+    swiftc -D DEBUG -D MOTION_RECORDER "$recording" "$private" "$catalog" "$tempo" "$profile" "$vertical" ios/App/WatchApp/RepMotionDetector.swift ios/App/WatchApp/FreeLiftMotion.swift ios/Bench/MotionBench.swift ios/Tests/MotionBenchTests.swift -o "$out/motion-bench"
+    "$out/motion-bench"
+    swiftc -typecheck -D DEBUG -D MOTION_RECORDER "$recording" "$private" "$catalog" "$tempo" "$profile" "$vertical" ios/App/WatchApp/RepMotionDetector.swift ios/App/WatchApp/FreeLiftMotion.swift ios/Bench/MotionBench.swift ios/Bench/MotionBenchMain.swift
 fi
 swiftc "$private" "$catalog" "$tempo" "$profile" "$store" "$zones" ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/GymSession.swift ios/Tests/WatchGymTests.swift -o "$out/gym"
 "$out/gym"
