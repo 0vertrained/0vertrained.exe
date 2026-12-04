@@ -494,11 +494,20 @@ describe("native Health and Watch session handling", () => {
       '"Ready"',
       '"No clear rep pattern. Log manually or keep lifting."',
     ]);
+    // Each reader sets its text whole, in the places listed above and in review(interruption:), and adds
+    // nothing to it afterwards. Each screen shows that text as it is, so a screen has no hint of its own either.
+    expect(session.match(/\bstatus\b/g)).toHaveLength(12);
+    expect(counter.match(/\bmessage\b/g)).toHaveLength(5);
+    const shown = (text, name) => text.match(new RegExp(String.raw`.*\b${name}\b.*`, "g")).map(line => line.trim());
+    expect(shown(code["WatchApp/FreeLiftWatchView.swift"], String.raw`motion\.status`)).toEqual(["} footer: { Text(motion.status) }"]);
+    expect(shown(counter, String.raw`capture\.message`)).toEqual([
+      "Text(capture.phase == .ready ? exercise.startCue : capture.message)", "Text(capture.message).font(.footnote)"]);
     // One copy of each text about the setting, in the shared file, and the old hints are gone.
     expect(all.match(/"[^"\n]*(?:Motion & Fitness|Motion access|privacy settings|wrist motion)[^"\n]*"/gi)).toEqual([`"${offText}"`, `"${waitingText}"`]);
     expect(access).toContain(`static let offText = "${offText}"`);
     expect(access).toContain(`static let waitingText = "${waitingText}"`);
-    expect(all).not.toMatch(/Check Motion/i);
+    // Nothing else on the Watch speaks of Motion access, permission or settings in words of its own.
+    expect(all).not.toMatch(/Check Motion|Motion (?:access|permission|settings)/i);
   });
 
   // The policy says raw motion readings are never saved or sent. The Watch
