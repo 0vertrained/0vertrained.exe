@@ -409,6 +409,12 @@ describe("native Health and Watch session handling", () => {
       String.raw`^\s*switch status \{\s+case \.notDetermined: return \.notAsked\s+case \.restricted: return \.restricted\s+`
       + String.raw`case \.denied: return \.refused\s+case \.authorized: return \.allowed\s+@unknown default: return \.notAsked\s+\}\s*$`));
     expect(access.match(/\bstatic var current\b/g)).toHaveLength(1);
+    // Both readers ask that one check. Nothing else on the Watch is named MotionAccess, so no type of a
+    // reader's own can stand in front of it, and nothing outside the file adds to it.
+    const elsewhere = Object.entries(code).filter(([name]) => name !== "WatchApp/MotionAccess.swift").map(([, text]) => text).join("\n");
+    expect([...new Set(elsewhere.match(/\bMotionAccess\b(?:\.\w+)*/g))].sort()).toEqual([
+      "MotionAccess.current.step", "MotionAccess.offText", "MotionAccess.waitingText"]);
+    expect(access.match(/\b(?:enum|struct|class|actor|protocol|typealias|extension)\s+MotionAccess\b/g)).toEqual(["enum MotionAccess", "extension MotionAccess"]);
 
     // Free lifting looks at the answer before it makes a capture or starts either sensor, and off ends the start there.
     // A start for the owner already being listened to changes nothing; any other start stops what ran before it.
