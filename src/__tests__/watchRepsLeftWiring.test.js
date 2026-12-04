@@ -33,6 +33,16 @@ const body = (source, signature) => {
   return block(source, at).replace(/\s+/g, " ").trim();
 };
 const count = (text, part) => text.split(part).length - 1;
+// What is left of a run of Swift once every balanced (...), [...] and {...}
+// is taken out, innermost first. A chain of modifiers leaves only their names.
+const withoutBrackets = (text) => {
+  let rest = text;
+  for (let last = ""; last !== rest;) {
+    last = rest;
+    rest = rest.replace(/\([^()[\]{}]*\)|\[[^()[\]{}]*\]|\{[^()[\]{}]*\}/g, "");
+  }
+  return rest;
+};
 
 describe("reps left on the Watch: what a set keeps and what leaves", () => {
   const mirror = swift("WatchLiftMirror.swift");
@@ -45,12 +55,19 @@ describe("reps left on the Watch: what a set keeps and what leaves", () => {
     const taken = snapshot.indexOf("var values = exercise?.fieldValues(current?.values ?? [:]) ?? [:]");
     expect(taken).toBeGreaterThan(-1);
     expect(count(snapshot, "current?.values")).toBe(1);
-    // Unit conversion still follows, and what was converted is what's sent.
+    // The crown's edits are merged in next, then the unit is converted, and
+    // what was converted is what's sent.
+    const merged = snapshot.indexOf("values.merge(draft.values) { _, edited in edited }");
+    expect(merged).toBeGreaterThan(taken);
     const shown = snapshot.indexOf("values = plan.liftingUnit.displayedValues(values)");
-    expect(shown).toBeGreaterThan(taken);
+    expect(shown).toBeGreaterThan(merged);
     expect(snapshot.indexOf("fields: fields, values: values,")).toBeGreaterThan(shown);
-    // The crown's edits are merged in between, and they are cut down to the
-    // fields too, so a tapped choice doesn't ride along with them.
+    // Those four lines name `values` twice each and nothing else in the
+    // function names it, so no other line puts the set's own numbers, with
+    // its reps left, back in under any spelling.
+    expect(count(snapshot, /\bvalues\b/)).toBe(8);
+    // The crown's edits are cut down to the fields too before they are
+    // kept, so a tapped choice doesn't ride along with them.
     const draft = body(mirror, /func updateDraft\(for key: ExerciseKey, index: Int, edits: \[String: Double\]\)/);
     expect(draft).toContain("let visible = edits.filter { edit in state.fields.contains { $0.prop == edit.key } }");
     expect(draft).toContain("draft = WristDraft(cursor: state.cursor, revision: UUID().uuidString, values: visible)");
@@ -59,15 +76,26 @@ describe("reps left on the Watch: what a set keeps and what leaves", () => {
   it("queues and sends a logged set with the numbers the card passed in, while the Watch's copy keeps its reps left", () => {
     const logged = body(swift("SessionStore.swift"), /func logSet\(_ key: ExerciseKey, setIndex: Int, values: \[String: Double\]\) -> String\?/);
     // The Watch's own copy of the set keeps the reps left it carries when
-    // the card sends none, as the phone's does (replaceValues, in the fixture).
-    expect(logged).toContain("exercise.sets[setIndex].replaceValues(values)");
+    // the card sends none, as the phone's does (replaceValues, in the
+    // fixture). The set is marked done, given the numbers and stamped, and
+    // only then written back into the session, so the Watch's copy holds
+    // the logged numbers.
+    expect(logged).toContain("exercise.sets[setIndex].done = true exercise.sets[setIndex].replaceValues(values) " +
+      "exercise.sets[setIndex].watchEventID = id exercise.sets[setIndex].completedAt = at " +
+      "session.plan.sessions[section].exercises[row] = exercise");
+    // The set is named once to check it is open and once in each of those
+    // four lines, and the lift's place in the session once where it is read
+    // and once where it is written back. So no other line assigns the set,
+    // before or after it is written back, and drops the reps left it kept.
+    expect(count(logged, "exercise.sets[setIndex]")).toBe(5);
+    expect(count(logged, ".exercises[row]")).toBe(2);
     // That kept value must stay here. The set waiting for the phone and the
     // event the phone gets are built from what was passed in, so reps left
     // goes only when the athlete tapped a choice.
     expect(logged).toMatch(/journal\.pending\.append\(PendingSet\([^()]*\bvalues: values,[^()]*\)\)/);
     expect(logged).toMatch(/let event = SetEvent\([^()]*\bvalues: values,[^()]*\)/);
-    // And nothing in the function reads a set's values back or assigns them
-    // whole, which is how a kept value would get out or be lost.
+    // And nothing in the function reads a set's values back or assigns to
+    // them, which is how a kept value would get out or be lost.
     expect(logged).not.toContain(".values");
   });
 
@@ -90,10 +118,14 @@ describe("reps left on the Watch: the set card", () => {
     // repsLeft(at:) reads the set's own value; the card's numbers for an
     // open set follow the set before it and would bring that set's along.
     // isEdited is what ties the card's edits to the set they were made for,
-    // so a choice left from another set doesn't light this one.
+    // so a choice left from another set doesn't light this one. It tells
+    // sets apart by setKey, which names the day, the session, the lift and
+    // the set's place in it.
     expect(logger()).toContain("if let target = exercise.targetRir { " +
       "reserveRow(exercise.repsLeft(at: current.index, tapped: isEdited(current) ? edits[\"rir\"] : nil), target: target, current: current) }");
     expect(body(card, /private func isEdited\(_ current: SetState\) -> Bool/)).toBe("editsFor == setKey(current) && !edits.isEmpty");
+    expect(body(card, /private func setKey\(_ current: SetState\) -> String/)).toBe(
+      "\"\\(store.today?.date ?? \"\")/\\(key.session)/\\(key.name)#\\(current.index)\"");
     // Declared once and shown once, so there is no second row without the condition.
     expect(count(card, "reserveRow(")).toBe(2);
   });
@@ -113,23 +145,31 @@ describe("reps left on the Watch: the set card", () => {
 
   it("keeps the line saying where the numbers came from when only a choice was tapped", () => {
     // numbersEdited leaves a reps-left choice out (changesNumbers, in the
-    // fixture). With isEdited here the line would vanish on a tap and move
-    // the row and Log set under the finger.
-    expect(logger()).toContain("if let label = current.sourceLabel, !numbersEdited(current),");
+    // fixture). A test of isEdited anywhere in the condition, or around the
+    // line it shows, would make the line vanish on a tap and move the row
+    // and Log set under the finger. So the whole condition is read, through
+    // to that line.
+    expect(logger()).toContain("if let label = current.sourceLabel, !numbersEdited(current), " +
+      "label != \"Target\" || exercise.sets[current.index].target == nil { Text(\"From \\(label.lowercased())\")");
     expect(body(card, /private func numbersEdited\(_ current: SetState\) -> Bool/)).toBe("editsFor == setKey(current) && RepsLeft.changesNumbers(edits)");
   });
 
   it("sends reps left with a logged set only when a choice was tapped on this card for this set", () => {
     const log = body(card, /private func log\(_ exercise: PlanExercise, current: SetState\)/);
-    // Only the card's own edit goes, and only for the set it was made for.
-    // The value the set already carries is not sent: the phone keeps its own
-    // when none arrives, and sending the Watch's copy could overwrite a
-    // newer one.
-    const chosen = log.indexOf("if exercise.targetRir != nil, isEdited(current), let reserve = edits[\"rir\"] { logged[\"rir\"] = reserve }");
-    expect(chosen).toBeGreaterThan(-1);
-    // No other line reads or writes reps left on the way out.
+    // What is sent starts empty and takes the card's number for each of the
+    // lift's fields. Only the card's own reps-left edit is added, and only
+    // for the set it was made for. The value the set already carries is not
+    // sent: the phone keeps its own when none arrives, and sending the
+    // Watch's copy could overwrite a newer one. Then it is sent. These lines
+    // are read as one run, so nothing else can be put in on the way out,
+    // such as the numbers the card or the set carries with their reps left.
+    expect(log).toContain("var logged: [String: Double] = [:] " +
+      "for field in exercise.fields { let number = value(field, current: current) " +
+      "if field.required || number > 0 || field.prop == \"assistance\" { logged[field.prop] = number } } " +
+      "if exercise.targetRir != nil, isEdited(current), let reserve = edits[\"rir\"] { logged[\"rir\"] = reserve } " +
+      "guard let setID = store.logSet(key, setIndex: current.index, values: logged) else { return }");
+    // Reps left is named only in that one line of Log, to read the edit and to add it.
     expect(count(log, "\"rir\"")).toBe(2);
-    expect(log.indexOf("store.logSet(key, setIndex: current.index, values: logged)")).toBeGreaterThan(chosen);
   });
 
   it("leaves Double Tap and the Action button with Log set, so a choice never logs the set", () => {
@@ -157,10 +197,15 @@ describe("reps left on the Watch: the set card", () => {
     const to = style.indexOf("configuration.label");
     expect(from).toBeGreaterThan(-1);
     expect(to).toBeGreaterThan(from);
-    // The tick is always laid out, so the row keeps its height, and shows
-    // only on the chosen one. It is what marks the choice without colour.
+    // The tick shows only on the chosen one. It is what marks the choice
+    // without colour.
     const tick = style.slice(from, to);
-    expect(tick).toContain(".opacity(selected ? 1 : 0)");
+    const shown = tick.indexOf(".opacity(selected ? 1 : 0)");
+    expect(shown).toBeGreaterThan(-1);
     expect(count(tick, ".opacity(")).toBe(1);
+    // The opacity is the tick image's own. Between the image and it there is
+    // only a chain of modifiers, so it isn't set on something laid over or
+    // behind the tick while the tick itself shows on every choice.
+    expect(withoutBrackets(tick.slice("Image(systemName: \"checkmark\")".length, shown))).toMatch(/^(\s*\.\w+)*\s*$/);
   });
 });
