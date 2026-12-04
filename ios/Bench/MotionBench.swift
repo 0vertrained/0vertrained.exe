@@ -18,6 +18,9 @@ enum MotionBench {
     /// Sets logged less than this long after the one before them were logged
     /// back to back: no set was done in between.
     private static let backToBack = 20.0
+    /// A set logged this long after the one before, or longer, was not
+    /// logged late: there was time for it between the two logs.
+    private static let lateLog = 60.0
 
     struct RepSet {
         let exercise: RepMotionExercise
@@ -68,6 +71,9 @@ enum MotionBench {
         var bouts: [Bout] = []
         var matches: [(set: LoggedSet, bout: Bout)] = []
         var unsure: [Unsure] = []
+        /// Sets logged a little too long after the one before to be back to
+        /// back, with no proposal between the two logs.
+        var lateLogs = 0
         var walkingRecorded = false
         var offered = 0
         /// Offers confirmed, and those of them that waited while the replay
@@ -155,6 +161,7 @@ enum MotionBench {
         let matching = match(workout.logged, workout.bouts)
         workout.matches = matching.pairs
         workout.unsure = matching.unsure
+        workout.lateLogs = lateLogs(workout.logged, workout.bouts)
         // The Watch does not listen while an offer waits, but the replay does.
         workout.waited = waits.filter { wait in workout.bouts.contains { $0.end > wait.offered && $0.end <= wait.confirmed } }.count
 
@@ -194,6 +201,10 @@ enum MotionBench {
         if !unsure.sets.isEmpty {
             workout.summary.append("  not attributed: \(unsure.sets.count) sets logged back to back with \(unsure.bouts) " +
                                    "\(unsure.bouts == 1 ? "proposal" : "proposals") among them, so there is no telling which were missed")
+        }
+        if workout.lateLogs > 0 {
+            workout.summary.append("  missed or logged late: \(workout.lateLogs) \(workout.lateLogs == 1 ? "set" : "sets") logged \(Int(backToBack)) to " +
+                                   "\(Int(lateLog)) seconds after the one before, with no proposal between the two logs")
         }
         // One line for each rep counter set, to find the ones noted by hand.
         clock.dateFormat = "HH:mm:ss"
@@ -355,6 +366,17 @@ enum MotionBench {
         return ways[bouts.count]
     }
 
+    /// Sets logged too long after the one before to count as back to back,
+    /// but not long after, with no proposal between the two logs. Either
+    /// the detector missed the set or it was logged late.
+    static func lateLogs(_ sets: [LoggedSet], _ bouts: [Bout]) -> Int {
+        let ordered = sets.sorted { $0.time < $1.time }
+        return zip(ordered, ordered.dropFirst()).filter { earlier, later in
+            let wait = later.time - earlier.time
+            return wait >= backToBack && wait < lateLog && !bouts.contains { $0.end > earlier.time && $0.end <= later.time + grace }
+        }.count
+    }
+
     // MARK: - The report
 
     static func recordings(in folder: URL) -> [URL] {
@@ -471,13 +493,19 @@ enum MotionBench {
         let proposals = workouts.reduce(0) { $0 + $1.bouts.count }
         let walking = workouts.filter(\.walkingRecorded).count
         let together = workouts.reduce(0) { $0 + runs($1.logged).filter { $0.count > 1 }.reduce(0) { $0 + $1.count } }
+        let late = workouts.reduce(0) { $0 + $1.lateLogs }
         lines += ["", "Free-lift detector: FreeLiftSetDetector run over each whole workout at 25 Hz",
                   "Walking signal: recorded in \(walking) of \(workouts.count) workouts. The recorder keeps Core Motion's activity updates for the " +
                   "whole workout so the replay can set walking aside as the Watch does." +
                   (walking == workouts.count ? "" : " The others have none (Motion & Fitness access off, or no update arrived), so nothing was set aside in them."),
-                  "A proposal matches a logged set when its movement ended in the \(Int(matchWindow)) seconds before the set was logged, and after the set before it.",
-                  "Sets logged less than \(Int(backToBack)) seconds apart are taken to have been done before the first of them was logged, so they are " +
-                  "given proposals in the order they were logged: \(together) sets here.",
+                  "A logged set is compared with the latest proposal whose movement ended in the \(Int(matchWindow)) seconds before the set was logged, " +
+                  "and after the set before it was logged. A movement's end is the detector's estimate, so it may fall up to \(Int(grace)) seconds after the log.",
+                  "A set logged less than \(Int(backToBack)) seconds after the one before it was logged back to back with it, and a chain of such sets is one run. " +
+                  "A run's sets are given proposals in the order they were logged, and inside a run a spare proposal can stand in for a set " +
+                  "the detector missed. Sets here in such runs: \(together).",
+                  "A set logged \(Int(backToBack)) seconds or more after the one before is taken to have been done between the two logs, so sets logged " +
+                  "afterwards more slowly than that are compared with the wrong movements. Sets here logged \(Int(backToBack)) to \(Int(lateLog)) seconds " +
+                  "after the one before with no proposal between the two logs, which were either missed or logged late: \(late).",
                   "Not attributed: when a run has fewer proposals than sets and more than one way to pair them, there is no telling which set was missed. " +
                   "Its sets are in neither Matched nor Missed, and its proposals are in no error.",
                   "A Free lifting set confirmed from an offer counts as logged when the Watch offered it: the offer is taken to be for the movement that raised it.",
