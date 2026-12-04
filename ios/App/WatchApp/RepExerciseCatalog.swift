@@ -164,7 +164,25 @@ enum RepMotionExercise: String, CaseIterable, Codable {
             (.benchPress, ["Bench Press"]),
             (.overheadPress, ["Barbell Overhead Press", "Standing Overhead Press"]),
             (.standingDumbbellPress, ["Standing DB Shoulder Press"]),
-            (.seatedDumbbellPress, ["Seated DB Shoulder Press"])
+            (.seatedDumbbellPress, ["Seated DB Shoulder Press"]),
+            (.barbellCurl, ["Straight Bar Curl"]),
+            (.reverseEzBarCurl, ["Overhand Curl"]),
+            (.ropeHammerCurl, ["Cable Hammer Curl"]),
+            (.spiderCurl, ["Prone Incline Curl"]),
+            (.lowBarBackSquat, ["Low Bar Squat"]),
+            (.safetyBarSquat, ["SSB Squat", "Safety Squat Bar"]),
+            (.smithMachineSquat, ["Smith Squat"]),
+            (.inclineDumbbellPress, ["Incline Dumbbell Bench Press"]),
+            (.inclineBenchPress, ["Incline Bench Press", "Incline Bench"]),
+            (.closeGripBenchPress, ["Close-Grip Bench", "CGBP"]),
+            (.declineBenchPress, ["Decline Barbell Bench"]),
+            (.neutralGripDumbbellBenchPress, ["Neutral-Grip Dumbbell Press"]),
+            (.smithMachineBenchPress, ["Smith Bench"]),
+            (.inclineSmithMachinePress, ["Incline Smith Press", "Smith Incline Bench"]),
+            (.seatedBarbellPress, ["Seated Barbell Shoulder Press"]),
+            (.arnoldPress, ["Rotating Dumbbell Press"]),
+            (.smithMachineShoulderPress, ["Smith Overhead Press"]),
+            (.zPress, ["Seated Floor Overhead Press"])
         ]
         for (exercise, names) in aliases {
             for name in names { matches[normalize(name)] = exercise }

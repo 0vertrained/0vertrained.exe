@@ -20,8 +20,20 @@ struct RepExerciseCatalogTests {
             ("Overhead Cable Extension", .overheadCableExtension), ("Skullcrusher", .skullCrusher),
             ("Rope Tricep Pushdown", .ropePushdown), ("DB skullcrusher", .dumbbellSkullCrusher),
             ("bench press", .benchPress), ("Seated DB Shoulder Press", .seatedDumbbellPress),
-            ("Incline Dumbbell Press", .inclineDumbbellPress), ("plate squat", .plateSquat),
-            ("Machine shoulder press", .machineShoulderPress), ("Reverse EZ-Bar Curl", .reverseEzBarCurl),
+            // Spellings used by plans, the exercise library and the free lifting catalog.
+            ("Incline Bench Press", .inclineBenchPress), ("Incline bench", .inclineBenchPress),
+            ("Incline Dumbbell Press", .inclineDumbbellPress), ("Incline dumbbell bench press", .inclineDumbbellPress),
+            ("Close-Grip Bench", .closeGripBenchPress), ("Close grip bench", .closeGripBenchPress),
+            ("CGBP", .closeGripBenchPress), ("Decline barbell bench", .declineBenchPress),
+            ("Neutral grip dumbbell press", .neutralGripDumbbellBenchPress), ("Smith bench", .smithMachineBenchPress),
+            ("Incline Smith Press", .inclineSmithMachinePress), ("Smith incline bench", .inclineSmithMachinePress),
+            ("Low bar squat", .lowBarBackSquat), ("SSB squat", .safetyBarSquat), ("Safety squat bar", .safetyBarSquat),
+            ("Smith squat", .smithMachineSquat), ("plate squat", .plateSquat),
+            ("Seated barbell shoulder press", .seatedBarbellPress), ("Rotating dumbbell press", .arnoldPress),
+            ("Machine shoulder press", .machineShoulderPress), ("Smith overhead press", .smithMachineShoulderPress),
+            ("Seated floor overhead press", .zPress), ("Straight bar curl", .barbellCurl),
+            ("Reverse EZ-Bar Curl", .reverseEzBarCurl), ("Overhand curl", .reverseEzBarCurl),
+            ("Cable hammer curl", .ropeHammerCurl), ("Prone incline curl", .spiderCurl),
             ("DB front raise", .dumbbellFrontRaise), ("Plate Front Raises", .plateFrontRaise)
         ]
         for (input, expected) in synonyms { precondition(match(input) == expected, input) }
@@ -53,9 +65,10 @@ struct RepExerciseCatalogTests {
                      "Pec Deck / Cable Fly", "Cable Fly", "Reverse Pec Deck", "Pallof Press", "Single-Arm DB Press"] {
             precondition(match(name) == nil, "Incorrect counting strategy for " + name)
         }
-        // A deliberate hold at the bottom ends the vertical stroke before the return.
+        // A deliberate hold at the bottom ends the vertical stroke before the
+        // return. The last two names don't say which lift's calibration to open.
         for name in ["Pause Squat", "Paused back squat", "Paused Bench Press", "Pause bench press", "Box Squat",
-                     "Barbell box squat"] {
+                     "Barbell box squat", "Seated Shoulder Press", "Floor Press"] {
             precondition(match(name) == nil, "No counter may open for " + name)
         }
         precondition(match("Preacher Curl") != match("Machine Preacher Curl"))
