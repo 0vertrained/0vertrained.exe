@@ -16,6 +16,44 @@ struct RepExerciseCatalogTests {
         for (exercise, names) in RepMotionExercise.aliases {
             for name in names { precondition(match(name) == exercise, "Alias opens another lift's counter: " + name) }
         }
+        // Saved calibration is keyed by a lift's raw name. A swapped or changed
+        // one would hand an athlete's saved profile to another lift or lose it,
+        // so each is written out once: the 31 released lifts, then the 23 added.
+        let released: [(RepMotionExercise, String)] = [
+            (.curl, "Dumbbell Curl"), (.alternatingCurl, "Alternating Dumbbell Curl"), (.hammerCurl, "Hammer Curl"),
+            (.inclineCurl, "Incline DB Curl"), (.ezBarCurl, "EZ Bar Curl"), (.cableCurl, "Cable Curl"),
+            (.preacherCurl, "Preacher Curl"), (.machinePreacherCurl, "Machine Preacher Curl"),
+            (.lateralRaise, "Lateral Raise"), (.cableLateralRaise, "Cable Lateral Raise"),
+            (.cableYRaise, "Cable Y-Raise"), (.rearDeltFly, "Rear Delt Fly"), (.dumbbellFly, "DB Fly"),
+            (.straightArmPulldown, "Straight-Arm Pulldown"), (.tricepsPushdown, "Triceps Pushdown"),
+            (.ropePushdown, "Rope Pushdown"), (.straightBarPushdown, "Straight-Bar Pushdown"),
+            (.skullCrusher, "Skull Crusher"), (.ezBarSkullCrusher, "EZ Bar Skull Crushers"),
+            (.dumbbellSkullCrusher, "DB Skullcrusher"), (.overheadDumbbellExtension, "Overhead Triceps Extension"),
+            (.overheadCableExtension, "Overhead Cable Triceps Extension"), (.backSquat, "Back Squat"),
+            (.frontSquat, "Front Squat"), (.gobletSquat, "Goblet Squat"), (.benchPress, "Barbell Bench Press"),
+            (.dumbbellBenchPress, "Dumbbell Bench Press"), (.floorPress, "DB Floor Press"),
+            (.overheadPress, "Overhead Press"), (.standingDumbbellPress, "Standing DB Press"),
+            (.seatedDumbbellPress, "Seated DB Press")
+        ]
+        let added: [(RepMotionExercise, String)] = [
+            (.barbellCurl, "Barbell Curl"), (.reverseEzBarCurl, "Reverse EZ Bar Curl"),
+            (.ropeHammerCurl, "Rope Hammer Curl"), (.spiderCurl, "Spider Curl"),
+            (.dumbbellFrontRaise, "Dumbbell Front Raise"), (.plateFrontRaise, "Plate Front Raise"),
+            (.lowBarBackSquat, "Low-Bar Back Squat"), (.safetyBarSquat, "Safety Bar Squat"),
+            (.smithMachineSquat, "Smith Machine Squat"), (.plateSquat, "Plate Squat"),
+            (.inclineDumbbellPress, "Incline DB Press"), (.inclineBenchPress, "Incline Barbell Bench Press"),
+            (.closeGripBenchPress, "Close-Grip Bench Press"), (.declineBenchPress, "Decline Bench Press"),
+            (.neutralGripDumbbellBenchPress, "Neutral-Grip DB Bench Press"),
+            (.barbellFloorPress, "Barbell Floor Press"), (.smithMachineBenchPress, "Smith Machine Bench Press"),
+            (.inclineSmithMachinePress, "Incline Smith Machine Press"), (.seatedBarbellPress, "Seated Barbell Press"),
+            (.arnoldPress, "Arnold Press"), (.machineShoulderPress, "Machine Shoulder Press"),
+            (.smithMachineShoulderPress, "Smith Machine Shoulder Press"), (.zPress, "Z Press")
+        ]
+        precondition(released.count == 31 && added.count == 23)
+        for (exercise, name) in released + added {
+            precondition(exercise.rawValue == name, "Saved calibration is keyed by this raw name: " + name)
+        }
+        precondition(Set((released + added).map(\.0)) == Set(RepMotionExercise.allCases), "Every lift's raw name is pinned")
 
         let synonyms: [(String, RepMotionExercise)] = [
             ("  DB CURL  ", .curl), ("Hammer Curls", .hammerCurl), ("Incline Dumbbell Curl", .inclineCurl),
