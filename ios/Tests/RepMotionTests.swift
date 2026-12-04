@@ -87,6 +87,14 @@ struct RepMotionTests {
         let pausedTempo = paused.evidence.summary(confirmed: 4)!.typical
         precondition(abs(pausedTempo.lift - 1.2) < 0.2 && abs(pausedTempo.lower - 1.6) < 0.2)
         precondition(squat.evidence.summary(confirmed: 6) == nil)
+        // A lift added for moving like another must count the same strokes
+        // as that lift, and report tempo only where it is offered.
+        for exercise in RepMotionExercise.allCases {
+            guard let start = exercise.verticalStart else { continue }
+            let copy = trace(exercise, outwardIsUp: start == 1, gravity: SIMD3(0, 0, -1))
+            precondition(copy.evidence.counts == (start == 1 ? press : squat).evidence.counts, exercise.displayName)
+            precondition((copy.evidence.summary(confirmed: 6) != nil) == exercise.supportsTempo, exercise.displayName)
+        }
         let rotated = trace(.overheadPress, outwardIsUp: true, gravity: SIMD3(0, 0.6, 0.8))
         precondition(rotated.evidence.counts == press.evidence.counts)
         var incomplete = press
@@ -200,6 +208,17 @@ struct RepMotionTests {
         precondition(raises.detector.count == 4 && raises.detector.consistent)
         for i in 0..<60 { raises.sample(Double(i % 6)) }
         precondition(raises.detector.count == 4)
+
+        // Every arc lift counts reps that clear its own rise angle and no others.
+        for exercise in RepMotionExercise.allCases where exercise.verticalStart == nil {
+            var set = Trace(detector: RepMotionDetector(exercise: exercise))
+            set.bottom(3.2)
+            for _ in 0..<5 { set.cycle(peak: exercise.riseAngle + 30, seconds: 2.4) }
+            set.cycle(peak: exercise.riseAngle - 8, seconds: 2.4)
+            set.bottom(0.3)
+            precondition(set.detector.count == 5 && set.detector.consistent, exercise.displayName)
+            precondition((set.detector.evidence.summary(confirmed: 5) != nil) == exercise.supportsTempo, exercise.displayName)
+        }
 
         var interrupted = Trace(detector: RepMotionDetector(exercise: .curl))
         interrupted.bottom(3.2)
