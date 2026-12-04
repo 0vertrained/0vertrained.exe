@@ -137,8 +137,13 @@ function planExercise({ owner, data, exercise, exData, dateKey, adaptive, dayNam
       // Reps left the set already has goes with it, done or open. An open set
       // has it when it was entered on the phone or left by a Watch set that
       // was undone, and logging from the Watch without one keeps it. So the
-      // Watch shows it instead of a blank.
-      const reserve = toNumber(set.rir) != null ? { rir: toNumber(set.rir) } : {};
+      // Watch shows it instead of a blank. Only a whole number from 0 up is
+      // sent. The Watch would light the choice below a fraction, such as 2
+      // for a 2.5 from the quick edit box or imported data, where the phone
+      // lights none, and would ignore a tap on it. A negative lights nothing
+      // on either.
+      const held = toNumber(set.rir);
+      const reserve = Number.isInteger(held) && held >= 0 ? { rir: held } : {};
       if (set.done === true) return { done: true, values: { ...numbers(set, fields), ...reserve },
         ...(set.watchEventID && { watchEventID: set.watchEventID, completedAt: set.completedAt }) };
       const proposal = proposeSet({ set, setIndex, sets, exercise: movement, prescription, lastRaw });

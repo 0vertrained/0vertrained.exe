@@ -374,6 +374,21 @@ describe("Watch lifting guidance", () => {
     expect(after.values).not.toHaveProperty("rir");
   });
 
+  it("sends the Watch a set's reps left only when it is a whole number from 0 up", () => {
+    const sent = rir => buildWatchPlan({ program: prescribed, dateKey: DAY, data: { ...data, [DAY]: { workout: { exercises: { "Bench Press": { sets: [
+      { weight: "170", reps: "7", rir, done: true }, { weight: "170", reps: "7", rir }] } } } } } })
+      .sessions[0].exercises[0].sets.slice(0, 2).map(set => set.values);
+    // The phone lights no choice for 2.5, 0.5 or -1. The Watch would light
+    // the choice below a fraction and ignore a tap on it, so neither a done
+    // set nor an open one sends such a value.
+    for (const rir of ["2.5", "0.5", "-1", 2.5, -1]) {
+      expect(sent(rir), `rir ${JSON.stringify(rir)}`).toEqual([{ weight: 170, reps: 7 }, { weight: 170, reps: 7 }]);
+    }
+    // A whole number above the five choices still goes as it is.
+    expect(sent("12")).toEqual([{ weight: 170, reps: 7, rir: 12 }, { weight: 170, reps: 7, rir: 12 }]);
+    expect(sent("0")).toEqual([{ weight: 170, reps: 7, rir: 0 }, { weight: 170, reps: 7, rir: 0 }]);
+  });
+
   it("stores reps left from the Watch only as a whole number from 0 to 10, and only for a lift with an effort target", () => {
     const stored = (schedule, rir) => applyWatchEvents({ program: schedule, data, events: [setEvent("effort", 0, { weight: 170, reps: 7, rir })] })
       .days[DAY].workout.exercises["Bench Press"].sets[0];
