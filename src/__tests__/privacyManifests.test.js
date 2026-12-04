@@ -392,8 +392,10 @@ describe("native Health and Watch session handling", () => {
     expect(access.match(/\bstatic var current\b/g)).toHaveLength(1);
 
     // Free lifting looks at the answer before it makes a capture or starts either sensor, and off ends the start there.
+    // A start for the owner already being listened to changes nothing; any other start stops what ran before it.
     const start = body(session, /func start\(owner: String\)/);
-    expect(start).toMatch(new RegExp(String.raw`guard motion\.isDeviceMotionAvailable else \{[^}]*\}\s+`
+    expect(start).toMatch(new RegExp(String.raw`^\s*if isListening && self\.owner == owner \{ return \}\s+stop\(\)\s+`
+      + String.raw`guard !owner\.isEmpty else \{[^}]*\}\s+guard motion\.isDeviceMotionAvailable else \{[^}]*\}\s+`
       + String.raw`let step = MotionAccess\.current\.step\(canAsk: CMMotionActivityManager\.isActivityAvailable\(\)\)\s+`
       + String.raw`if step == \.stop \{ status = MotionAccess\.offText; return \}\s+`
       + String.raw`self\.owner = owner\s+let capture = FreeLiftCapture\(\)\s+self\.capture = capture\s+isListening = true\s+`
@@ -405,8 +407,20 @@ describe("native Health and Watch session handling", () => {
     const read = body(session, /private func read\(for capture: FreeLiftCapture\)/);
     expect(session.match(/startDeviceMotionUpdates/g)).toHaveLength(1);
     expect(session.match(/startActivityUpdates/g)).toHaveLength(1);
-    expect(read).toMatch(/^\s*reading = true\s+status = "Listening for 3 or more rhythmic reps\."/);
-    expect(read).toMatch(/startupTimeout = timeout\s+DispatchQueue\.main\.asyncAfter\(deadline: \.now\(\) \+ 10, execute: timeout\)\s+motion\.deviceMotionUpdateInterval = 1\.0 \/ 25\s+motion\.startDeviceMotionUpdates\(to: input\)/);
+    // Its three ways out besides Finish, each for the capture that is current and no other: no sample in 10
+    // seconds stops both sensors, an error from the sensor stops both, and the first sample calls the 10 seconds
+    // off so that listening lasts.
+    const current = String.raw`guard let self, self\.capture === capture else \{ return \}\s+`;
+    expect(read).toMatch(new RegExp(String.raw`^\s*reading = true\s+status = "Listening for 3 or more rhythmic reps\."\s+`
+      + String.raw`let timeout = DispatchWorkItem \{ \[weak self, weak capture\] in\s+`
+      + String.raw`guard let self, let capture, self\.capture === capture else \{ return \}\s+`
+      + String.raw`self\.stop\(\)\s+self\.status = "No motion samples\. Retry or log manually\."\s+\}\s+`
+      + String.raw`startupTimeout = timeout\s+DispatchQueue\.main\.asyncAfter\(deadline: \.now\(\) \+ 10, execute: timeout\)\s+`
+      + String.raw`motion\.deviceMotionUpdateInterval = 1\.0 \/ 25\s+motion\.startDeviceMotionUpdates\(to: input\) \{ \[weak self\] sample, error in\s+`
+      + String.raw`guard let sample, error == nil else \{\s+DispatchQueue\.main\.async \{ \[weak self\] in\s+${current}`
+      + String.raw`self\.stop\(\)\s+self\.status = "Motion interrupted\. Retry or log manually\."\s+\}\s+return\s+\}\s+`
+      + String.raw`if !capture\.received \{\s+capture\.received = true\s+DispatchQueue\.main\.async \{ \[weak self\] in\s+${current}`
+      + String.raw`self\.startupTimeout\?\.cancel\(\)\s+self\.startupTimeout = nil\s+\}\s+\}\s+guard !capture\.offered else \{ return \}\s`));
     expect(session.match(/\bread\(for\b/g)).toHaveLength(3);
     // Every 2 seconds while a capture is current: off stops both sensors and says why, a yes that
     // arrives late starts the reading once, and a capture that is no longer current is left alone.
@@ -421,7 +435,12 @@ describe("native Health and Watch session handling", () => {
     expect(session.match(/\bcheckAccess\(for\b/g)).toHaveLength(3);
     // Stopping ends the re-check too, so it can't start a sensor after Finish.
     expect(body(session, /func stop\(\)/)).toMatch(/accessCheck\?\.cancel\(\)\s+accessCheck = nil\s+reading = false\s/);
-    expect(body(session, /\bdeinit\b/)).toContain("accessCheck?.cancel()");
+    expect(body(session, /\bdeinit\b/)).toMatch(
+      /^\s*startupTimeout\?\.cancel\(\)\s+accessCheck\?\.cancel\(\)\s+motion\.stopDeviceMotionUpdates\(\)\s+activity\.stopActivityUpdates\(\)\s*$/);
+    // The re-check is declared, armed, and called off in stop() and deinit, and nowhere else. The flag that says
+    // device motion is running is declared, set where it starts, read by the re-check and cleared in stop().
+    expect(session.match(/\baccessCheck\b/g)).toHaveLength(5);
+    expect(session.match(/\breading\b/g)).toHaveLength(4);
 
     // The rep counter can't put the system's question, so only off stops it: at Start, again where the
     // sensor starts (up to 5 seconds later), and on every 50th sample (2 seconds at 25 Hz) after that.
