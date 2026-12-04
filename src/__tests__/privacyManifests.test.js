@@ -445,15 +445,29 @@ describe("native Health and Watch session handling", () => {
     // The rep counter can't put the system's question, so only off stops it: at Start, again where the
     // sensor starts (up to 5 seconds later), and on every 50th sample (2 seconds at 25 Hz) after that.
     const off = String.raw`MotionAccess\.current\.step\(canAsk: false\) == \.stop`;
-    expect(body(counter, /func start\(calibration: RepCalibrationProfile\)/)).toMatch(new RegExp(
+    const begin = body(counter, /func start\(calibration: RepCalibrationProfile\)/);
+    expect(begin).toMatch(new RegExp(
       String.raw`^\s*stopUpdates\(\)\s+evidence = nil\s+if ${off} \{\s+fail\(MotionAccess\.offText\)\s+return\s+\}\s+guard motion\.isDeviceMotionAvailable\b`));
+    // The 5 second wait before the sensor starts belongs to one count: closing the counter calls it off.
+    expect(begin).toMatch(new RegExp(String.raw`let token = generation\s+scheduleTimeout\(after: 5\) \{ \[weak self\] in\s+`
+      + String.raw`guard let self, self\.generation == token else \{ return \}\s+self\.beginSampling\(\)\s+\}\s+\} else \{\s+beginSampling\(\)\s+\}\s*$`));
+    // From where the sensor starts to where a sample reaches the detector, nothing comes before the look at
+    // the athlete's choice: a sample for a count that has ended is dropped, an error ends the count, and every
+    // other sample is counted towards the next look.
     const sampling = body(counter, /private func beginSampling\(\)/);
-    expect(sampling).toMatch(new RegExp(String.raw`^\s*if ${off} \{\s+fail\(MotionAccess\.offText\)\s+return\s+\}\s+samples = 0\s+phase = \.calibrating\s`));
     expect(counter.match(/startDeviceMotionUpdates/g)).toHaveLength(1);
-    expect(sampling).toContain("motion.startDeviceMotionUpdates(to: .main)");
-    expect(sampling).toMatch(new RegExp(String.raw`guard let sample else \{ return \}\s+self\.samples \+= 1\s+`
+    expect(sampling).toMatch(new RegExp(String.raw`^\s*if ${off} \{\s+fail\(MotionAccess\.offText\)\s+return\s+\}\s+samples = 0\s+phase = \.calibrating\s+`
+      + String.raw`let token = generation\s+scheduleTimeout\(after: 20\) \{ \[weak self\] in\s+self\?\.fail\([^\n]*\)\s+\}\s+`
+      + String.raw`motion\.deviceMotionUpdateInterval = 1 \/ 25\s+motion\.startDeviceMotionUpdates\(to: \.main\) \{ \[weak self\] sample, error in\s+`
+      + String.raw`guard let self, self\.generation == token else \{ return \}\s+`
+      + String.raw`if error != nil \{\s+if self\.phase == \.counting \{\s+self\.review\(interruption: true\)\s+`
+      + String.raw`\} else \{\s+self\.fail\([^\n]*\)\s+\}\s+return\s+\}\s+`
+      + String.raw`guard let sample else \{ return \}\s+self\.samples \+= 1\s+`
       + String.raw`if self\.samples % 50 == 0, ${off} \{\s+if self\.phase == \.counting \{\s+self\.review\(interruption: true\)\s+`
       + String.raw`\} else \{\s+self\.fail\(MotionAccess\.offText\)\s+\}\s+return\s+\}\s+let g = sample\.gravity\b`));
+    // The count of samples is declared, set to zero for each count, added to and looked at, and nothing else
+    // can hold it back from the 50th.
+    expect(counter.match(/\bsamples\b/g)).toHaveLength(4);
 
     // What each reader can say. The off text is the shared one wherever off is the cause, and no
     // other hint blames Motion access: with access off, the off text is what shows.
