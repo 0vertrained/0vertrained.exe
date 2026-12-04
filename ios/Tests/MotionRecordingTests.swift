@@ -99,6 +99,12 @@ struct MotionRecordingTests {
         (try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true
     }
 
+    /// On a Mac a file in an excluded folder reads as excluded whether or
+    /// not it was marked itself. This reads the mark the file carries.
+    static func marked(_ url: URL) -> Bool {
+        getxattr(url.path, "com.apple.metadata:com_apple_backup_excludeItem", nil, 0, 0, 0) > 0
+    }
+
     static func storage(in folder: URL) throws {
         let store = MotionRecordingStore(directory: folder.appendingPathComponent("store"), capBytes: 2500)
         try store.prepare()
@@ -107,8 +113,9 @@ struct MotionRecordingTests {
         for name in names.reversed() {
             guard let url = store.destination(named: name) else { preconditionFailure("a recording's own name") }
             try Data(count: 1000).write(to: url)
+            precondition(!marked(url), "not marked yet")
             try store.exclude(url)
-            precondition(excluded(url))
+            precondition(excluded(url) && marked(url))
         }
         try Data(count: 9000).write(to: store.directory.appendingPathComponent("notes.txt"))
         precondition(excluded(store.directory))
@@ -124,8 +131,9 @@ struct MotionRecordingTests {
         let handed = folder.appendingPathComponent("handed.tmp")
         guard let home = store.destination(named: names[3]) else { preconditionFailure("a recording's own name") }
         try Data(count: 700).write(to: handed)
+        precondition(!marked(handed))
         try store.adopt(handed, as: home)
-        precondition(excluded(home) && store.totalBytes == 700 && !FileManager.default.fileExists(atPath: handed.path))
+        precondition(excluded(home) && marked(home) && store.totalBytes == 700 && !FileManager.default.fileExists(atPath: handed.path))
         // One that can't be kept out of backups is not kept at all. A file
         // nobody may write to can't be marked, but can be removed.
         try Data(count: 300).write(to: handed)
@@ -136,6 +144,13 @@ struct MotionRecordingTests {
         for name in ["../escape.otmr", "nested/file.otmr", ".hidden.otmr", "recording.txt", ""] {
             precondition(store.destination(named: name) == nil, name)
         }
+
+        // The folder may not be there yet when the first recording is handed over.
+        let fresh = MotionRecordingStore(directory: folder.appendingPathComponent("fresh/MotionRecordings"), capBytes: 2500)
+        guard let first = fresh.destination(named: names[0]) else { preconditionFailure("a recording's own name") }
+        try Data(count: 400).write(to: handed)
+        try fresh.adopt(handed, as: first)
+        precondition(marked(fresh.directory) && marked(first) && fresh.recordings().map(\.lastPathComponent) == [names[0]])
     }
     static func main() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("motion-recording-tests-" + UUID().uuidString)
