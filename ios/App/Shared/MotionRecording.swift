@@ -244,6 +244,18 @@ struct MotionRecordingStore {
         #endif
     }
 
+    /// Moves a file into the folder as `destination`, in place of one already
+    /// there. Nothing is kept that could not be kept out of backups.
+    func adopt(_ file: URL, as destination: URL) throws {
+        try prepare()
+        if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
+        try FileManager.default.moveItem(at: file, to: destination)
+        do { try exclude(destination) } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
     /// Where a recording with this name belongs, or nil for a name that
     /// isn't a plain recording file name. The name can come from the Watch.
     func destination(named name: String) -> URL? {

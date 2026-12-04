@@ -120,6 +120,18 @@ struct MotionRecordingTests {
         store.removeAll(keeping: store.destination(named: names[3]))
         precondition(store.recordings().map(\.lastPathComponent) == [names[3]])
         precondition(FileManager.default.fileExists(atPath: store.directory.appendingPathComponent("notes.txt").path))
+        // A file handed over is moved in, in place of an older copy, and kept out of backups.
+        let handed = folder.appendingPathComponent("handed.tmp")
+        guard let home = store.destination(named: names[3]) else { preconditionFailure("a recording's own name") }
+        try Data(count: 700).write(to: handed)
+        try store.adopt(handed, as: home)
+        precondition(excluded(home) && store.totalBytes == 700 && !FileManager.default.fileExists(atPath: handed.path))
+        // One that can't be kept out of backups is not kept at all. A file
+        // nobody may write to can't be marked, but can be removed.
+        try Data(count: 300).write(to: handed)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: handed.path)
+        precondition((try? store.adopt(handed, as: home)) == nil, "a read-only file can't be excluded")
+        precondition(store.recordings().isEmpty && !FileManager.default.fileExists(atPath: handed.path))
         // A name arrives from the Watch and must stay inside the folder.
         for name in ["../escape.otmr", "nested/file.otmr", ".hidden.otmr", "recording.txt", ""] {
             precondition(store.destination(named: name) == nil, name)

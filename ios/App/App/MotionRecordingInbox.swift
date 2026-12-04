@@ -15,10 +15,7 @@ enum MotionRecordingInbox {
         guard let name = file.metadata?["motionRecording"] as? String else { return false }
         guard let destination = store.destination(named: name) else { return true }
         do {
-            try store.prepare()
-            if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
-            try FileManager.default.moveItem(at: file.fileURL, to: destination)
-            try store.exclude(destination)
+            try store.adopt(file.fileURL, as: destination)
             store.prune(keeping: destination)
             // The Watch removes its copy on this receipt, if the sizes agree.
             WCSession.default.transferUserInfo(["motionRecordingStored": name, "bytes": store.bytes(of: destination)])
