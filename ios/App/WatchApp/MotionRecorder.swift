@@ -15,10 +15,11 @@ import WatchKit
 /// is listening. The rep counter and the free-lifting listener take their
 /// samples from it through MotionRecorderFeed, thinned to the 25 Hz they are
 /// tuned for. No reader hands over to another, so there is never a second
-/// manager running, and never a moment in a workout with none.
+/// manager running. After a Core Motion error it asks again five seconds
+/// later, and that stretch of the workout has no samples.
 final class MotionRecorder: ObservableObject {
     static let shared = MotionRecorder()
-    /// About 32 hours of samples: some 25 workouts of 75 minutes.
+    /// About 33 hours of samples: some 27 workouts of 75 minutes.
     static let capBytes = 256 << 20
 
     struct Status: Equatable {
