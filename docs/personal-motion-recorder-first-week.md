@@ -20,7 +20,7 @@ Do a normal training week. Start workouts, log sets and use the rep counter exac
 Two things make the recordings more useful:
 
 - Use the rep counter on every lift that offers it, and correct the count before you confirm it. The confirmed count is what the detector is measured against.
-- Log each set when you finish it, before you start the next. When you can't, as in a superset, log the sets straight after one another, less than 20 seconds apart, in the order you did them. The bench takes sets logged that closely to have been done before the first of them was logged. Sets logged later and more slowly than that are compared with the wrong movements.
+- Log each set when you finish it, before you start the next. When you can't, as in a superset, log the sets straight after one another, less than 20 seconds apart, in the order you did them. The bench gives sets logged that closely their movements in the order you logged them. Sets logged later and more slowly than that are compared with the wrong movements.
 - For two arm lifts, such as a dumbbell curl and a lateral raise, do one strict set and one deliberately swung set, both with the rep counter. Note by hand the time of day of each, the lift, which was strict and which was swung, and the reps you really did. The recorder has no label for form, so these notes are the only record of it.
 
 Recording may use more battery than a normal workout. Each recording notes the battery level at the start and the end, and the bench reports the drop.
@@ -61,7 +61,7 @@ Compare your strict and swung sets by finding their lines in the first part: loo
 The report states the rules that decide which proposal a logged set is compared with, and they are assumptions:
 
 - A set gets the latest proposal whose movement ended in the two minutes before you logged it, or up to two seconds after, and none from before the set before it was logged.
-- Sets logged less than 20 seconds after one another are one run, however long the chain. A run counts as done before its first set was logged, and its sets get proposals in the order you logged them, so a superset logged afterwards still lines up.
+- A set logged less than 20 seconds after the one before belongs to the same run, however long the chain grows. A run's sets get proposals in the order you logged them, so a superset logged afterwards still lines up. Inside a run a spare proposal can stand in for a set the detector missed.
 - When a run has fewer proposals than sets and more than one way to pair them, the bench cannot tell which set was missed. It pairs none of them and counts the run as **Not attributed**, in neither the matched nor the missed column.
 - A set logged 20 seconds or more after the one before is taken to have been done between the two logs. The report counts the sets logged 20 to 60 seconds after the one before with no proposal in between, because each was either missed or logged late, and the bench cannot tell which.
 - A Free lifting set you confirm from an offer counts from the moment the Watch offered it. The report counts the confirmed offers that waited while the replay proposed another set, because one of those may have been confirmed for the later set.
