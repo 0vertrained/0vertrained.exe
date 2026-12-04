@@ -535,7 +535,7 @@ enum MotionBench {
         let byHand = workouts.reduce(0) { $0 + $1.byHand }
         if offered + confirmed + byHand > 0 {
             lines.append("On the Watch during Free lifting: \(offered) offered · \(confirmed) confirmed · " +
-                         "\(workouts.reduce(0) { $0 + $1.discarded }) discarded · \(byHand) sets logged by hand, with no offer")
+                         "\(workouts.reduce(0) { $0 + $1.discarded }) discarded · \(byHand) \(byHand == 1 ? "set" : "sets") logged by hand, with no offer")
             lines.append("Confirmed offers that waited while the replay proposed another set: \(workouts.reduce(0) { $0 + $1.waited }). " +
                          "If such an offer was confirmed for the set done while it waited, that set is compared with the wrong movement.")
         }

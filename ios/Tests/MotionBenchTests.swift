@@ -443,6 +443,12 @@ struct MotionBenchTests {
         // The bench cannot see which set the waiting offer was confirmed
         // for, so it counts the offers that waited through another proposal.
         precondition(waiting.offered == 1 && waiting.confirmed == 1 && waiting.byHand == 1 && waiting.waited == 1)
+        // The report says "1 set" for the one logged by hand.
+        let alone = folder.appendingPathComponent("waiting-alone")
+        try FileManager.default.createDirectory(at: alone, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: waitingURL, to: alone.appendingPathComponent("waiting.otmr"))
+        let report = MotionBench.report(folder: alone, timeZone: zone)
+        precondition(report.contains("1 offered · 1 confirmed · 0 discarded · 1 set logged by hand, with no offer"), report)
     }
 
     /// A workout with one rep counter set still lists it. Its Start label
