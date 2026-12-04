@@ -15,8 +15,15 @@ final class FreeLiftMotionSession: ObservableObject {
     @Published private(set) var candidate: FreeLiftMotionCandidate?
     @Published private(set) var status = "Ready"
     @Published private(set) var isListening = false
+    #if MOTION_RECORDER && DEBUG
+    // The personal build's recorder owns the one motion manager. It hands
+    // this listener the 25 Hz asked for below, and the activity updates.
+    private let motion = MotionRecorderFeed("free")
+    private let activity = MotionRecorderActivityFeed()
+    #else
     private let motion = CMMotionManager()
     private let activity = CMMotionActivityManager()
+    #endif
     private let input: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "0vertrained.free-lift.motion"

@@ -28,6 +28,9 @@ struct TodayView: View {
                 List {
                     Text("No scheduled workout on this Watch today.").foregroundStyle(Ledger.ink2)
                     freeLiftEntry
+                    #if MOTION_RECORDER && DEBUG
+                    MotionRecorderLink()
+                    #endif
                 }
             } else {
                 EmptyStateView(
@@ -139,6 +142,9 @@ struct TodayView: View {
                     Button("End workout", role: .destructive) { confirmingEnd = true }
                 }
             }
+            #if MOTION_RECORDER && DEBUG
+            MotionRecorderLink()
+            #endif
         }
     }
 

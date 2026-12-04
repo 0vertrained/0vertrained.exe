@@ -33,7 +33,13 @@ private final class RepCapture: ObservableObject {
     @Published private(set) var message = ""
     private(set) var evidence: RepMotionEvidence?
 
+    #if MOTION_RECORDER && DEBUG
+    // The personal build's recorder owns the one motion manager. It hands
+    // this counter the 25 Hz asked for below.
+    private let motion = MotionRecorderFeed("rep")
+    #else
     private let motion = CMMotionManager()
+    #endif
     private var detector: RepMotionDetector
     private var timeout: DispatchWorkItem?
     private var generation = 0
@@ -49,6 +55,9 @@ private final class RepCapture: ObservableObject {
             return
         }
         detector = RepMotionDetector(exercise: detector.exercise, calibration: calibration)
+        #if MOTION_RECORDER && DEBUG
+        MotionRecorder.shared.stampRepStart(detector.exercise, calibration: calibration)
+        #endif
         count = 0
         if detector.exercise.verticalStart != nil {
             // Both hands can be on the bar when the starting pose is sampled.
@@ -89,6 +98,9 @@ private final class RepCapture: ObservableObject {
             self.detector.sample(time: sample.timestamp, gravity: SIMD3(g.x, g.y, g.z), acceleration: SIMD3(a.x, a.y, a.z))
             if self.phase == .calibrating, self.detector.calibrated {
                 self.phase = .counting
+                #if MOTION_RECORDER && DEBUG
+                MotionRecorder.shared.stamp("rep_counting", ["sample": sample.timestamp])
+                #endif
                 WKInterfaceDevice.current().play(.start)
                 self.scheduleTimeout(after: 300) { [weak self] in self?.review(interruption: true) }
             }
@@ -102,11 +114,18 @@ private final class RepCapture: ObservableObject {
         evidence = interruption || detector.interrupted ? nil : detector.evidence
         message = interruption || detector.interrupted ? "Motion was interrupted. Check the count." :
             detector.consistent ? "Consistent motion. Check the count." : "Limited or uneven motion. Check the count."
+        #if MOTION_RECORDER && DEBUG
+        MotionRecorder.shared.stamp("rep_finish", ["detected": detector.count, "counts": detector.evidence.counts,
+                                                   "interrupted": evidence == nil, "consistent": detector.consistent])
+        #endif
         phase = .review
     }
 
     private func fail(_ explanation: String) {
         stopUpdates()
+        #if MOTION_RECORDER && DEBUG
+        MotionRecorder.shared.stamp("rep_failed")
+        #endif
         message = explanation
         phase = .unavailable
     }
@@ -214,6 +233,11 @@ private struct RepCounterView: View {
                         if editingTempo, evidence?.summary(confirmed: Int(corrected)) != nil {
                             evidence?.correctedTempo = RepTempo(lift: adjustedLift, lower: adjustedLower)
                         }
+                        #if MOTION_RECORDER && DEBUG
+                        MotionRecorder.shared.stamp("rep_confirmed", [
+                            "exercise": exercise.rawValue, "count": Int(corrected), "detected": capture.count,
+                            "tempo": capture.evidence?.summary(confirmed: Int(corrected)) != nil])
+                        #endif
                         onConfirm(Int(corrected), evidence)
                         dismiss()
                     }

@@ -1,0 +1,158 @@
+// The wrist motion recorder (docs/personal-motion-recorder.md) stores raw
+// motion, which the public app says it never does. It exists only in the
+// developer's own PersonalDebug build. These checks fail if its compile
+// condition reaches any other build, or if any recorder code sits outside it.
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { nativeTargets } from "../../scripts/check-privacy-manifests.mjs";
+
+const FLAG = "MOTION_RECORDER";
+const CONDITION = `#if ${FLAG} && DEBUG`;
+const project = "ios/App/App.xcodeproj";
+const settings = readFileSync(`${project}/project.pbxproj`, "utf8");
+const count = (text, part) => text.split(part).length - 1;
+
+const SKIP = new Set(["node_modules", ".git", "Pods", "build", ".build", "DerivedData", "SourcePackages", "xcuserdata", "public", "dist"]);
+function walk(dir, found = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (SKIP.has(entry.name) || entry.name.endsWith(".xcassets")) continue;
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) walk(path, found);
+    else if (entry.isFile()) found.push(path.split("\\").join("/"));
+  }
+  return found.sort();
+}
+
+/**
+ * Every line of a Swift file that names the recorder or its condition where
+ * it must not. Only the first branch of `#if MOTION_RECORDER && DEBUG` may
+ * name the recorder's types, which all start with MotionRecord.
+ */
+function recorderLeaks(source) {
+  const leaks = [];
+  const open = [];
+  source.split("\n").forEach((text, index) => {
+    const line = text.trim();
+    if (line.startsWith("#if ")) open.push({ recorder: line === CONDITION, first: true });
+    else if (line.startsWith("#elseif ") || line === "#else") { if (open.length) open[open.length - 1].first = false; }
+    else if (line === "#endif") open.pop();
+    const inside = open.some(block => block.recorder && block.first);
+    const closing = open.length > 0 && open[open.length - 1].recorder && !open[open.length - 1].first;
+    if (line.includes(FLAG)) {
+      // The condition is only ever written in full. `#elseif MOTION_RECORDER`
+      // and its #error are what make a build with the condition and no DEBUG fail.
+      const allowed = line === CONDITION || (closing && (line === `#elseif ${FLAG}` || line.startsWith(`#error("${FLAG} is for the personal debug build only.`)));
+      if (!allowed) leaks.push(`${index + 1}: ${line}`);
+    } else if (/MotionRecord/.test(line) && !inside) leaks.push(`${index + 1}: ${line}`);
+  });
+  return leaks;
+}
+
+describe("motion recorder build modes", () => {
+  it("keeps the compile condition to the two personal debug configurations", () => {
+    const configs = [...settings.matchAll(/isa = XCBuildConfiguration;([\s\S]*?)\bname = (\w+);/g)];
+    expect(configs.map(([, , name]) => name)).toEqual(expect.arrayContaining(["Debug", "Release", "PersonalDebug"]));
+    const flagged = configs.filter(([, body]) => body.includes(FLAG));
+    expect(flagged.map(([, , name]) => name)).toEqual(["PersonalDebug", "PersonalDebug"]);
+    expect(flagged.map(([, body]) => body.match(/\sINFOPLIST_FILE = (\S+);/)?.[1]).sort()).toEqual(["App/Info.plist", "WatchApp/Info.plist"]);
+    for (const [, body] of flagged) {
+      // Set once, as a compilation condition, next to DEBUG.
+      expect(count(body, FLAG)).toBe(1);
+      expect(body).toMatch(/SWIFT_ACTIVE_COMPILATION_CONDITIONS = "(?=[^"]*\bDEBUG\b)[^"]*\bMOTION_RECORDER\b[^"]*";/);
+    }
+    for (const [, body, name] of configs) if (name !== "PersonalDebug") expect(body, name).not.toContain(FLAG);
+    // Nowhere else in the project: no project-level setting, build phase script or other flag.
+    expect(count(settings, FLAG)).toBe(2);
+  });
+
+  it("runs the personal Watch build from its own scheme and archives the public Release build", () => {
+    const xml = readFileSync(`${project}/xcshareddata/xcschemes/WatchApp Personal.xcscheme`, "utf8");
+    const scheme = new DOMParser().parseFromString(xml, "application/xml");
+    expect(scheme.querySelector("LaunchAction")?.getAttribute("buildConfiguration")).toBe("PersonalDebug");
+    expect(scheme.querySelector("ArchiveAction")?.getAttribute("buildConfiguration")).toBe("Release");
+    expect(scheme.querySelector("ProfileAction")?.getAttribute("buildConfiguration")).toBe("Release");
+    expect([...scheme.querySelectorAll("BuildableReference")].map(reference => reference.getAttribute("BlueprintName"))).toEqual(["WatchApp", "WatchApp", "WatchApp"]);
+  });
+
+  it("keeps the condition out of every xcconfig, scheme, plist, workflow and build script", () => {
+    // This one compiles the recording format's fixture with swiftc. It builds no app.
+    const tools = ["scripts/test-watch-workouts.sh"];
+    const files = [...walk("scripts"), ...walk(".github"), ...walk("ios").filter(path => !path.endsWith(".swift") && !path.endsWith("/project.pbxproj")),
+      "package.json", "capacitor.config.json", "netlify.toml", "vite.config.js"];
+    expect(files).toEqual(expect.arrayContaining(["scripts/bundle-ios-web.sh", "scripts/ios-archive-config.mjs", "scripts/build-ios-web.mjs",
+      "scripts/quality-gate.mjs", ".github/workflows/ci.yml", "ios/debug.xcconfig", "ios/App/WatchApp/Info.plist",
+      `${project}/xcshareddata/xcschemes/App.xcscheme`, `${project}/xcshareddata/xcschemes/WatchApp Personal.xcscheme`, ...tools]));
+    for (const path of files) {
+      const text = readFileSync(path, "utf8");
+      if (!tools.includes(path)) expect(text.includes(FLAG), path).toBe(false);
+      else {
+        const lines = text.split("\n").map(line => line.trim()).filter(line => line.includes(FLAG));
+        expect(lines.length, path).toBeGreaterThan(0);
+        for (const line of lines) expect(line, path).toMatch(/^(if )?swiftc (-O |-typecheck )?(-D DEBUG )?-D MOTION_RECORDER "|^echo "/);
+      }
+    }
+    // The one line that sets the condition without DEBUG is the check that such a build fails.
+    const bare = tools.flatMap(path => readFileSync(path, "utf8").split("\n")).filter(line => line.includes(`-D ${FLAG}`) && !line.includes("-D DEBUG"));
+    expect(bare.map(line => line.trim())).toEqual([`if swiftc -typecheck -D ${FLAG} "$recording" 2>/dev/null; then`]);
+  });
+
+  it("finds recorder code outside the condition", () => {
+    const guarded = `${CONDITION}\nlet recorder = MotionRecorder.shared\n#if os(watchOS)\nMotionRecorder.shared.stamp("x")\n#endif\n#else\nlet motion = CMMotionManager()\n#endif\n`;
+    expect(recorderLeaks(guarded)).toEqual([]);
+    expect(recorderLeaks("let recorder = MotionRecorder.shared\n")).toEqual(["1: let recorder = MotionRecorder.shared"]);
+    expect(recorderLeaks("// see MotionRecordingStore\n")).toHaveLength(1);
+    expect(recorderLeaks(`${CONDITION}\n#else\nMotionRecorder.shared.stamp("x")\n#endif\n`)).toHaveLength(1);
+    expect(recorderLeaks(`${CONDITION}\n#endif\nMotionRecorderLink()\n`)).toHaveLength(1);
+    expect(recorderLeaks("#if DEBUG\nMotionRecorderLink()\n#endif\n")).toHaveLength(1);
+    // The condition written any other way would let the recorder into a build without DEBUG.
+    for (const line of [`#if ${FLAG}`, `#if DEBUG || ${FLAG}`, `#if !${FLAG}`, `#if ${FLAG} && DEBUG // personal`, `#elseif ${FLAG}`]) {
+      expect(recorderLeaks(`${line}\n#endif\n`), line).toHaveLength(1);
+    }
+    expect(recorderLeaks(`${CONDITION}\n#elseif ${FLAG}\n#error("${FLAG} is for the personal debug build only. Take it out of this build configuration.")\n#endif\n`)).toEqual([]);
+  });
+
+  it("keeps every Swift use of the recorder inside the condition", () => {
+    const sources = walk("ios/App").filter(path => path.endsWith(".swift"));
+    const ending = `#elseif ${FLAG}\n#error("${FLAG} is for the personal debug build only. Take it out of this build configuration.")\n#endif\n`;
+    const whole = [];
+    const hooked = [];
+    for (const path of sources) {
+      const source = readFileSync(path, "utf8");
+      expect(recorderLeaks(source), path).toEqual([]);
+      if (!source.includes(CONDITION)) continue;
+      if (!/\/Motion[A-Za-z]*\.swift$/.test(path)) { hooked.push(path); continue; }
+      // A recorder-only file is one block from its first line to its last,
+      // and refuses to compile when the condition is set without DEBUG.
+      whole.push(path);
+      expect(source.startsWith(CONDITION + "\n"), path).toBe(true);
+      expect(source.endsWith(ending), path).toBe(true);
+      expect(count(source, CONDITION), path).toBe(1);
+    }
+    expect(whole).toEqual(["ios/App/App/MotionRecordingInbox.swift", "ios/App/Shared/MotionRecording.swift", "ios/App/WatchApp/MotionRecorder.swift"]);
+    // The places that hand the recorder a tap or a sample. A new one belongs in this list.
+    expect(hooked).toEqual(["ios/App/App/WatchLink.swift", "ios/App/WatchApp/FreeLiftMotionSession.swift", "ios/App/WatchApp/RepCounterView.swift",
+      "ios/App/WatchApp/SessionStore.swift", "ios/App/WatchApp/TodayView.swift"]);
+  });
+
+  it("compiles the recorder into the iPhone and Watch apps only, and no fixture into either", () => {
+    const members = {};
+    for (const target of nativeTargets()) {
+      for (const path of target.sources.map(source => source.split("\\").join("/"))) {
+        expect(path.includes("/ios/Tests/"), path).toBe(false);
+        const name = path.match(/\/(Motion[A-Za-z]*\.swift)$/)?.[1];
+        if (name) members[name] = [...(members[name] || []), target.name].sort();
+      }
+    }
+    expect(members).toEqual({
+      "MotionRecording.swift": ["App", "WatchApp"],
+      "MotionRecordingInbox.swift": ["App"],
+      "MotionRecorder.swift": ["WatchApp"],
+    });
+  });
+
+  it("keeps recordings out of the repository", () => {
+    const ignored = readFileSync(".gitignore", "utf8").split("\n");
+    expect(ignored).toEqual(expect.arrayContaining(["motion-recordings/", "*.otmr", "*.xcappdata/"]));
+  });
+});
