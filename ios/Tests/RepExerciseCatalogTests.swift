@@ -30,7 +30,7 @@ struct RepExerciseCatalogTests {
             ("Incline Dumbbell Press", .inclineDumbbellPress), ("Incline dumbbell bench press", .inclineDumbbellPress),
             ("Close-Grip Bench", .closeGripBenchPress), ("Close grip bench", .closeGripBenchPress),
             ("CGBP", .closeGripBenchPress), ("Decline barbell bench", .declineBenchPress),
-            ("Neutral grip dumbbell press", .neutralGripDumbbellBenchPress), ("Smith bench", .smithMachineBenchPress),
+            ("Smith bench", .smithMachineBenchPress),
             ("Incline Smith Press", .inclineSmithMachinePress), ("Smith incline bench", .inclineSmithMachinePress),
             ("Low bar squat", .lowBarBackSquat), ("SSB squat", .safetyBarSquat), ("Safety squat bar", .safetyBarSquat),
             ("Smith squat", .smithMachineSquat), ("plate squat", .plateSquat),
@@ -71,9 +71,11 @@ struct RepExerciseCatalogTests {
             precondition(match(name) == nil, "Incorrect counting strategy for " + name)
         }
         // A deliberate hold at the bottom ends the vertical stroke before the
-        // return. The last two names don't say which lift's calibration to open.
+        // return. The names after the box squats don't say which lift was done:
+        // the last is a bench press to some and an overhead press, which starts
+        // the other way, to others.
         for name in ["Pause Squat", "Paused back squat", "Paused Bench Press", "Pause bench press", "Box Squat",
-                     "Barbell box squat", "Seated Shoulder Press", "Floor Press"] {
+                     "Barbell box squat", "Seated Shoulder Press", "Floor Press", "Neutral-Grip Dumbbell Press"] {
             precondition(match(name) == nil, "No counter may open for " + name)
         }
         precondition(match("Preacher Curl") != match("Machine Preacher Curl"))

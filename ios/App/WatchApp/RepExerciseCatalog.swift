@@ -176,7 +176,6 @@ enum RepMotionExercise: String, CaseIterable, Codable {
         (.inclineBenchPress, ["Incline Bench Press", "Incline Bench"]),
         (.closeGripBenchPress, ["Close-Grip Bench", "CGBP"]),
         (.declineBenchPress, ["Decline Barbell Bench"]),
-        (.neutralGripDumbbellBenchPress, ["Neutral-Grip Dumbbell Press"]),
         (.smithMachineBenchPress, ["Smith Bench"]),
         (.inclineSmithMachinePress, ["Incline Smith Press", "Smith Incline Bench"]),
         (.seatedBarbellPress, ["Seated Barbell Shoulder Press"]),
