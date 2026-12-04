@@ -397,7 +397,7 @@ final class SessionStore: NSObject, ObservableObject {
         let now = Date()
         let at = timestamp.string(from: now)
         exercise.sets[setIndex].done = true
-        exercise.sets[setIndex].values = values
+        exercise.sets[setIndex].replaceValues(values)
         exercise.sets[setIndex].watchEventID = id
         exercise.sets[setIndex].completedAt = at
         session.plan.sessions[section].exercises[row] = exercise
@@ -415,7 +415,7 @@ final class SessionStore: NSObject, ObservableObject {
     func setNextMirrorTarget(_ key: ExerciseKey, index: Int, values: [String: Double]) -> Bool {
         guard var lift = journal.active, nextOpenSet(for: key)?.index == index else { return false }
         lift.plan.mutateExercise(key) { exercise in
-            exercise.sets[index].values = values
+            exercise.sets[index].replaceValues(values)
             exercise.sets[index].source = "target"
             exercise.sets[index].sourceLabel = "Bench display"
         }

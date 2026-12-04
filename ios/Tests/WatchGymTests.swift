@@ -48,8 +48,65 @@ struct WatchGymTests {
         store.toggleWarmup(key, workingWeight: 100, index: 1)
         precondition(store.today?.exercise(key)?.warmupSets?.first?.done == false)
     }
+    static func repsLeft() {
+        // Nothing is lit, and nothing would be sent, until the athlete taps.
+        var fresh = RepsLeft(stored: nil, tapped: nil)
+        precondition(fresh.selected == nil && fresh.tapped == nil && fresh.spokenValue(target: "2") == "Unrecorded, target 2")
+        fresh.tap(2)
+        precondition(fresh.tapped == 2 && fresh.selected == 2 && fresh.spokenValue(target: "2") == "2")
+        fresh.tap(0)
+        precondition(fresh.tapped == 0 && fresh.selected == 0 && fresh.spokenValue(target: "2") == "0")
+        fresh.tap(0)
+        precondition(fresh == RepsLeft(stored: nil, tapped: nil))
+        fresh.tap(4)
+        precondition(fresh.tapped == 4 && fresh.selected == 4 && fresh.spokenValue(target: "2") == "4 or more")
+        fresh.tap(7)
+        precondition(fresh.tapped == 4)
+        precondition(RepsLeft.choices.map(RepsLeft.label) == ["0", "1", "2", "3", "4+"])
+        precondition(RepsLeft.choices.map(RepsLeft.spokenLabel) ==
+            ["0 reps left", "1 rep left", "2 reps left", "3 reps left", "4 or more reps left"])
+
+        // A stored 7 lights 4+ and is left alone: only another choice is sent.
+        var stored = RepsLeft(stored: 7, tapped: nil)
+        precondition(stored.selected == 4 && stored.tapped == nil && stored.spokenValue(target: "2") == "7")
+        stored.tap(4)
+        precondition(stored.tapped == nil && stored.value == 7)
+        stored.tap(3)
+        precondition(stored.tapped == 3 && stored.selected == 3)
+        stored.tap(4)
+        precondition(stored.tapped == nil && stored.value == 7 && stored.selected == 4)
+        stored.tap(1)
+        stored.tap(1)
+        precondition(stored.tapped == nil && stored.value == 7)
+        // What the athlete tapped on this card wins over what the set carries.
+        precondition(RepsLeft(stored: 3, tapped: 0).selected == 0 && RepsLeft(stored: 10, tapped: nil).selected == 4)
+        for unusable in [-1, Double.nan, Double.infinity] {
+            precondition(RepsLeft(stored: unusable, tapped: unusable) == RepsLeft(stored: nil, tapped: nil))
+        }
+
+        // A set's own reps left stays with it through new numbers and an undo,
+        // as it does on the phone, so the reopened set lights the same choice.
+        var set = PlanSet(done: false, values: ["weight": 100, "reps": 8, "rir": 3])
+        set.replaceValues(["weight": 105, "reps": 8])
+        precondition(set.values == ["weight": 105, "reps": 8, "rir": 3])
+        set.replaceValues(["weight": 105, "reps": 7, "rir": 1])
+        precondition(set.values["rir"] == 1)
+        var plain = PlanSet(done: false, values: ["weight": 100, "reps": 8])
+        plain.replaceValues(["weight": 105, "reps": 8])
+        precondition(plain.values == ["weight": 105, "reps": 8])
+        let logged = PlanSet(done: true, values: ["weight": 100, "reps": 8, "rir": 1], watchEventID: "effort", completedAt: "2026-11-27T00:00:00Z")
+        let later = PlanSet(done: false, values: ["weight": 100, "reps": 8])
+        let lift = PlanExercise(name: "Press", display: "Press", targetRir: "2", restSeconds: 90, fields: [], sets: [logged, later])
+        let key = ExerciseKey(session: "main", name: "Press")
+        let store = SessionStore(WatchPlan(v: 1, date: "2026-11-26", sessions: [.init(id: "main", title: "Upper", exercises: [lift])]))
+        precondition(store.undoLastWatchSet() == key && store.sent.last?["type"] as? String == "undo")
+        let reopened = store.sets(for: key)
+        precondition(!reopened[0].done && RepsLeft(stored: reopened[0].values["rir"], tapped: nil).selected == 1)
+        precondition(RepsLeft(stored: reopened[1].values["rir"], tapped: nil).selected == nil)
+    }
     static func main() throws {
         try metricLoads()
+        repsLeft()
         var gate = WristActionGate()
         let stale = gate.arm("set-1"), valid = gate.arm("set-2")
         precondition(gate.consume(stale, uptime: 1) == nil)

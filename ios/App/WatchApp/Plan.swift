@@ -269,6 +269,75 @@ struct PlanSet: Codable, Equatable {
     var target: [String: Double]?
 }
 
+extension PlanSet {
+    /// New numbers for the set keep the reps left it already carries unless
+    /// they bring their own. The phone does the same with a set the Watch
+    /// logs without reps left, so both go on holding the same value.
+    mutating func replaceValues(_ next: [String: Double]) {
+        let kept = values["rir"]
+        values = next
+        if values["rir"] == nil { values["rir"] = kept }
+    }
+}
+
+/// Reps left on the set card: 0, 1, 2, 3 and 4+, the phone's five choices.
+/// `stored` is what the set already carries, from the phone's plan or an
+/// earlier log of this set here; `tapped` is what the athlete chose on this
+/// card. Only a tap is sent with the set, and when nothing is sent the phone
+/// keeps what it has. So the row lights what the set will hold once logged,
+/// and a stored value above 4 stays what it is until the athlete taps.
+struct RepsLeft: Equatable {
+    /// 4 is the "4+" choice and what it records.
+    static let choices = [0, 1, 2, 3, 4]
+
+    var stored: Int?
+    var tapped: Int?
+
+    init(stored: Double?, tapped: Double?) {
+        self.stored = RepsLeft.whole(stored)
+        self.tapped = RepsLeft.whole(tapped)
+    }
+
+    private static func whole(_ number: Double?) -> Int? {
+        guard let number, number >= 0 else { return nil }
+        return Int(exactly: number.rounded(.down))
+    }
+
+    /// What the set will hold once it's logged.
+    var value: Int? { tapped ?? stored }
+
+    /// The lit choice. 4+ stands for 4 and everything above it.
+    var selected: Int? { value.map { min($0, 4) } }
+
+    /// Another choice replaces the lit one. The lit one, tapped again, takes
+    /// the athlete's choice back, and so does the choice the stored value
+    /// lights: sending it would only rewrite, say, a stored 7 as 4. Taking a
+    /// choice back is all the Watch can do. It has no way to erase a value
+    /// the set already carries, so that one stays lit instead of showing a
+    /// blank the phone wouldn't have.
+    mutating func tap(_ choice: Int) {
+        guard RepsLeft.choices.contains(choice) else { return }
+        let kept = stored.map { min($0, 4) }
+        tapped = choice == selected || choice == kept ? nil : choice
+    }
+
+    static func label(_ choice: Int) -> String {
+        choice >= 4 ? "4+" : String(choice)
+    }
+
+    /// How VoiceOver names a choice.
+    static func spokenLabel(_ choice: Int) -> String {
+        choice >= 4 ? "4 or more reps left" : choice == 1 ? "1 rep left" : "\(choice) reps left"
+    }
+
+    /// VoiceOver's value for the row: the number, or that none is recorded
+    /// and what to aim for.
+    func spokenValue(target: String) -> String {
+        guard let value else { return "Unrecorded, target \(target)" }
+        return value == 4 ? "4 or more" : String(value)
+    }
+}
+
 struct ExerciseKey: Codable, Hashable {
     var session: String
     var name: String
