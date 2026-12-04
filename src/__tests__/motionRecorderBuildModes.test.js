@@ -33,12 +33,12 @@ function walk(dir, found = []) {
 const IGNORED = new Set(["node_modules", ".git", ".claude", "dist", ".netlify", "coverage", "artifacts", "playwright-report", "test-results",
   "motion-recordings", "DerivedData", "xcuserdata", "ios/App/build", "ios/App/output"]);
 const OPAQUE = /\.(png|jpe?g|gif|webp|ico|icns|mp4|mov|mp3|wav|pdf|zip|gz|woff2?|ttf|otf|otmr|log)$/i;
-function everyFile(dir = ".", found = []) {
+function everyFile(dir = ".", found = [], own = false) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const name = entry.name;
     const path = dir === "." ? name : `${dir}/${name}`;
-    if (IGNORED.has(name) || IGNORED.has(path) || /\.(xcassets|xcappdata)$/.test(name)) continue;
-    if (entry.isDirectory()) everyFile(path, found);
+    if (!(own && name === "xcuserdata") && (IGNORED.has(name) || IGNORED.has(path) || /\.(xcassets|xcappdata)$/.test(name))) continue;
+    if (entry.isDirectory()) everyFile(path, found, own);
     else if (entry.isFile() && !OPAQUE.test(name) && !name.startsWith(".env") && name !== ".DS_Store") found.push(path);
   }
   return found.sort();
@@ -125,9 +125,11 @@ describe("motion recorder build modes", () => {
     expect([...scheme.querySelectorAll("BuildableReference")].map(reference => reference.getAttribute("BlueprintName"))).toEqual(["WatchApp", "WatchApp", "WatchApp"]);
   });
 
-  it("archives and profiles the public Release build from every shared scheme", () => {
-    // Archiving PersonalDebug is the one way the recorder could reach a build that is handed out.
-    const schemes = walk("ios").filter(path => path.endsWith(".xcscheme"));
+  it("archives and profiles the public Release build from every scheme, shared or not", () => {
+    // Archiving PersonalDebug is the one way the recorder could reach a build
+    // that is handed out. A scheme that is not shared is never committed, but
+    // on the Mac that holds it, it archives just the same.
+    const schemes = everyFile("ios", [], true).filter(path => path.endsWith(".xcscheme"));
     expect(schemes).toEqual(expect.arrayContaining(["App", "App Personal", "WatchApp Personal"].map(name => `${project}/xcshareddata/xcschemes/${name}.xcscheme`)));
     for (const path of schemes) {
       const scheme = new DOMParser().parseFromString(readFileSync(path, "utf8"), "application/xml");
