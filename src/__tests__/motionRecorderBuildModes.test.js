@@ -66,6 +66,36 @@ describe("motion recorder build modes", () => {
     expect(count(settings, FLAG)).toBe(2);
   });
 
+  it("sets no Swift condition in a Release build, and none anywhere that is not written out in full", () => {
+    // A condition put together from a variable, such as MOTION_$(SUFFIX),
+    // names the recorder without spelling it. So every value is listed here.
+    const personal = { "App/Info.plist": '"DEBUG PERSONAL_WHOOP_SYNC MOTION_RECORDER"', "WatchApp/Info.plist": '"DEBUG MOTION_RECORDER"' };
+    const configs = [...settings.matchAll(/isa = XCBuildConfiguration;([\s\S]*?)\bname = (\w+);/g)];
+    expect(configs).toHaveLength(15);
+    let set = 0;
+    for (const [, body, name] of configs) {
+      const plist = body.match(/\sINFOPLIST_FILE = (\S+);/)?.[1];
+      const where = `${name} of ${plist || "the project"}`;
+      const conditions = [...body.matchAll(/\sSWIFT_ACTIVE_COMPILATION_CONDITIONS = ([^;]*);/g)].map(([, value]) => value);
+      const flags = [...body.matchAll(/\sOTHER_SWIFT_FLAGS = ([^;]*);/g)].map(([, value]) => value);
+      set += conditions.length + flags.length;
+      if (name === "Release") {
+        expect(conditions.filter(value => value !== '""'), where).toEqual([]);
+        expect(flags, where).toEqual([]);
+        expect(body, where).not.toContain("baseConfigurationReference");
+      } else {
+        expect(conditions, where).toEqual([(name === "PersonalDebug" && personal[plist]) || "DEBUG"]);
+        expect(flags.filter(value => value !== '"$(inherited) \\"-D\\" \\"COCOAPODS\\" \\"-DDEBUG\\""'), where).toEqual([]);
+      }
+    }
+    // None set any other way: for one SDK only, at the project's top, or in a build phase.
+    expect(count(settings, "SWIFT_ACTIVE_COMPILATION_CONDITIONS") + count(settings, "OTHER_SWIFT_FLAGS")).toBe(set);
+    // The one settings file the project reads sets neither.
+    expect([...new Set(settings.match(/[\w.-]+\.xcconfig\b/g))]).toEqual(["debug.xcconfig", "text.xcconfig"]);
+    expect(count(settings, "text.xcconfig")).toBe(1);
+    expect(readFileSync("ios/debug.xcconfig", "utf8")).not.toMatch(/SWIFT|OTHER_/);
+  });
+
   it("runs the personal Watch build from its own scheme and archives the public Release build", () => {
     const xml = readFileSync(`${project}/xcshareddata/xcschemes/WatchApp Personal.xcscheme`, "utf8");
     const scheme = new DOMParser().parseFromString(xml, "application/xml");
