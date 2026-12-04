@@ -207,9 +207,96 @@ describe("native Health and Watch session handling", () => {
     expect(at, String(signature)).toBeGreaterThan(-1);
     return block(source, at);
   };
-  // Every file the Watch target compiles, ios/App/Shared included, without comments.
-  const watchCode = () => Object.fromEntries(nativeTargets().find(target => target.name === "WatchApp").sources
-    .map(path => [path.slice(ios("").length + 1), stripComments(readFileSync(path, "utf8"))]));
+  // The compilation conditions a Release configuration sets. The App Store and TestFlight builds are
+  // Release builds, so a block that needs any other condition (DEBUG, or one that only the owner's
+  // personal build sets) is not in the public app.
+  const releaseConditions = () => new Set([...readFileSync(ios("App.xcodeproj/project.pbxproj"), "utf8")
+    .matchAll(/isa = XCBuildConfiguration;([\s\S]*?)\bname = (\w+);/g)].filter(([, , name]) => name === "Release")
+    .flatMap(([, settings]) => (settings.match(/SWIFT_ACTIVE_COMPILATION_CONDITIONS = "?([^";]*)"?;/)?.[1] || "").split(/\s+/).filter(Boolean)));
+  // Whether a Release build compiles an #if condition: false when it needs a condition no Release
+  // configuration sets, true when it needs only the absence of one, null when that can't be told
+  // (a condition Release sets somewhere, or a platform or import check).
+  const compiled = (text, release) => {
+    const tokens = text.match(/&&|\|\||[!()]|[A-Za-z_]\w*|[^\s&|!()]+/g) || [];
+    let at = 0;
+    const atom = () => {
+      const token = tokens[at++];
+      if (token === "!") { const value = atom(); return value === null ? null : !value; }
+      if (token === "(") { const value = either(); at++; return value; }
+      if (tokens[at] === "(") {
+        // os(watchOS), canImport(Darwin), swift(>=6): skip the call.
+        for (let depth = 0; at < tokens.length;) {
+          if (tokens[at] === "(") depth++;
+          if (tokens[at++] === ")" && --depth === 0) break;
+        }
+        return null;
+      }
+      if (token === "true" || token === "false") return token === "true";
+      return /^[A-Za-z_]\w*$/.test(token) && !release.has(token) ? false : null;
+    };
+    const both = () => {
+      let value = atom();
+      while (tokens[at] === "&&") { at++; const next = atom(); value = value === false || next === false ? false : value === null || next === null ? null : true; }
+      return value;
+    };
+    const either = () => {
+      let value = both();
+      while (tokens[at] === "||") { at++; const next = both(); value = value === true || next === true ? true : value === null || next === null ? null : false; }
+      return value;
+    };
+    return either();
+  };
+  // A Swift source as the public build compiles it: lines in a branch no Release build compiles
+  // become empty, and so do the #if lines themselves. When it can't be told, every branch stays.
+  const publicBuild = (source, release) => {
+    const open = [];
+    return source.split("\n").map(line => {
+      const directive = line.match(/^\s*#(if|elseif|else|endif)\b(.*)$/);
+      if (!directive) return open.every(block => block.live) ? line : "";
+      const [, word, rest] = directive;
+      if (word === "endif") open.pop();
+      else if (word === "if") {
+        const value = compiled(rest, release);
+        open.push({ settled: value === true, live: value !== false });
+      } else {
+        const block = open.at(-1);
+        const value = word === "else" ? true : compiled(rest, release);
+        block.live = !block.settled && value !== false;
+        block.settled ||= value === true;
+      }
+      return "";
+    }).join("\n");
+  };
+  // Every file the Watch target compiles, ios/App/Shared included, without comments, as the public build compiles it.
+  const watchCode = () => {
+    const release = releaseConditions();
+    return Object.fromEntries(nativeTargets().find(target => target.name === "WatchApp").sources
+      .map(path => [path.slice(ios("").length + 1), publicBuild(stripComments(readFileSync(path, "utf8")), release)]));
+  };
+
+  // The Motion & Fitness prompt and the privacy policy describe the public app, so the two tests
+  // after this one read the Watch app as the App Store build compiles it. Code that only a debug
+  // build or the owner's personal build compiles is left out, and nothing else is.
+  it("leaves out of the public build only what no Release build compiles", () => {
+    const release = new Set(["SHIPPED"]);
+    const lines = text => publicBuild(text, release).split("\n").filter(line => line.trim());
+    expect(lines("a\n#if PERSONAL && DEBUG\nb\n#else\nc\n#endif\nd")).toEqual(["a", "c", "d"]);
+    expect(lines("#if DEBUG\na\n#elseif PERSONAL\nb\n#endif\nc")).toEqual(["c"]);
+    expect(lines("#if PERSONAL && DEBUG\na\n#elseif PERSONAL\nb\n#else\nc\n#endif")).toEqual(["c"]);
+    expect(lines("#if !DEBUG\na\n#else\nb\n#endif")).toEqual(["a"]);
+    expect(lines("#if !(PERSONAL && DEBUG)\na\n#else\nb\n#endif\n#if false\nc\n#endif\n#if true\nd\n#else\ne\n#endif")).toEqual(["a", "d"]);
+    // A condition a Release build can meet, or one about the platform, keeps every branch in view.
+    expect(lines("#if SHIPPED\na\n#else\nb\n#endif")).toEqual(["a", "b"]);
+    expect(lines("#if os(watchOS) || os(iOS)\na\n#endif\n#if canImport(Darwin)\nb\n#else\nc\n#endif")).toEqual(["a", "b", "c"]);
+    expect(lines("#if DEBUG || os(watchOS)\na\n#endif\n#if DEBUG && os(watchOS)\nb\n#endif\n#if SHIPPED && !DEBUG\nc\n#endif")).toEqual(["a", "c"]);
+    // An inner block is out when its outer block is.
+    expect(lines("#if DEBUG\n#if os(watchOS)\na\n#else\nb\n#endif\n#else\n#if PERSONAL\nc\n#else\nd\n#endif\n#endif")).toEqual(["d"]);
+    // The line count is kept, so a later failure still points at the right line.
+    expect(publicBuild("a\n#if DEBUG\nb\n#endif\nc", release).split("\n")).toEqual(["a", "", "", "", "c"]);
+    // No Release configuration in this project sets a condition, so DEBUG and the personal build's
+    // conditions are all out. One added here would bring that code into the public app.
+    expect([...releaseConditions()]).toEqual([]);
+  });
 
   // The Motion & Fitness prompt and the privacy policy say the Watch reads
   // wrist motion in a set the athlete chooses to count and for the length of
