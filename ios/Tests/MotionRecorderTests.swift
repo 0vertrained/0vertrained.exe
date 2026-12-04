@@ -317,6 +317,85 @@ struct MotionRecorderTests {
         reset()
     }
 
+    // MARK: - Delete recordings
+
+    /// One finished recording whose transfer the system has already carried
+    /// across, one workout still open, and then Delete recordings on the
+    /// Watch. Returns the finished recording's transfer and the two names.
+    static func deleteWithOneOnItsWayAndOneOpen() -> (sent: WCSessionFileTransfer, finished: String, open: String) {
+        begin()
+        feed(50)
+        finish()
+        let finished = names(watch)[0]
+        let sent = WCSession.default.files[0]
+        carried(sent)
+        begin()
+        feed(50)
+        guard let open = names(watch).first(where: { $0 != finished }) else { preconditionFailure("the open workout's recording") }
+        // The request names the second it was made in, and both recordings began before it.
+        Thread.sleep(forTimeInterval: 1.1)
+        recorder.deleteAll()
+        settle()
+        precondition(names(watch) == [open] && recorder.status.recording, "the open workout's recording stays")
+        let requests = WCSession.default.messages.filter { $0["motionRecordingsDelete"] != nil }
+        precondition(requests.count == 1 && requests[0]["motionRecordingsKeep"] as? String == open, "\(requests)")
+        precondition((requests[0]["motionRecordingsDelete"] as? String).map { finished < $0 && open < $0 } == true)
+        return (sent, finished, open)
+    }
+
+    static func deletes() throws {
+        // The iPhone app hears the request first. The finished recording,
+        // already deleted on the Watch, reaches it afterwards and is not kept.
+        var state = deleteWithOneOnItsWayAndOneOpen()
+        phoneHandlesDeleteRequests()
+        phoneReceives(state.sent)
+        precondition(names(phone).isEmpty && waiting("motionRecordingStored").isEmpty, "\(names(phone))")
+        // The open workout ends and its recording follows. It is kept.
+        feed(50)
+        finish()
+        var last = WCSession.default.files[1]
+        precondition(last.file.metadata?["motionRecording"] as? String == state.open)
+        carried(last)
+        phoneReceives(last)
+        precondition(names(phone) == [state.open])
+        watchTakesReceipts()
+        precondition(names(watch).isEmpty)
+        // A second request, made with no workout open, takes it too.
+        Thread.sleep(forTimeInterval: 1.1)
+        recorder.deleteAll()
+        settle()
+        precondition(WCSession.default.messages.count == 1 && WCSession.default.messages[0]["motionRecordingsKeep"] == nil)
+        phoneHandlesDeleteRequests()
+        precondition(names(phone).isEmpty)
+        reset()
+
+        // The other order: both files reach the iPhone app before the request.
+        state = deleteWithOneOnItsWayAndOneOpen()
+        phoneReceives(state.sent)
+        precondition(names(phone) == [state.finished])
+        feed(50)
+        finish()
+        last = WCSession.default.files[1]
+        carried(last)
+        phoneReceives(last)
+        watchTakesReceipts()
+        // The two may have begun in the same second, so either name can sort first.
+        precondition(names(watch).isEmpty && names(phone) == [state.finished, state.open].sorted(), "the Watch gave up its copy on the iPhone's receipt")
+        phoneHandlesDeleteRequests()
+        precondition(names(phone) == [state.open], "\(names(phone))")
+        reset()
+
+        // A transfer still outstanding when Delete recordings is tapped is cancelled.
+        begin()
+        feed(50)
+        finish()
+        precondition(recorder.status.sending == 1)
+        recorder.deleteAll()
+        settle()
+        precondition(WCSession.default.files[0].cancelled && recorder.status.sending == 0 && names(watch).isEmpty)
+        reset()
+    }
+
     static func main() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("motion-recorder-tests-" + UUID().uuidString).resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -334,6 +413,7 @@ struct MotionRecorderTests {
 
         try records()
         precondition(FileManager.default.fileExists(atPath: watch.path), "the recorder wrote where this fixture looks")
-        print("Motion recorder workout recording, hand-over and receipt fixtures passed")
+        try deletes()
+        print("Motion recorder workout recording, hand-over and receipt, and delete request fixtures passed")
     }
 }

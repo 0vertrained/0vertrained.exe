@@ -174,6 +174,52 @@ struct MotionRecordingTests {
         try fresh.adopt(handed, as: first)
         precondition(marked(fresh.directory) && marked(first) && fresh.recordings().map(\.lastPathComponent) == [names[0]])
     }
+
+    /// Delete recordings on the Watch reaches the iPhone as a request that
+    /// names a moment. A recording from before it can still arrive after it.
+    static func deleting(in folder: URL) throws {
+        let store = MotionRecordingStore(directory: folder.appendingPathComponent("deleting/MotionRecordings"), capBytes: 1 << 20)
+        precondition(store.deletion == nil)
+        let names = (0..<5).map { MotionRecordingStore.name(start: Date(timeIntervalSince1970: wall + Double($0) * 3600), workoutID: "AB-12cd34-EF56") }
+        func hold(_ kept: [String]) throws {
+            try store.prepare()
+            for name in kept { try Data(count: 100).write(to: store.directory.appendingPathComponent(name)) }
+        }
+        func held() -> [String] { store.recordings().map(\.lastPathComponent) }
+        // The request is made a second into the fourth hour, while the workout
+        // that began in the second hour is still open.
+        let before = MotionRecordingStore.name(start: Date(timeIntervalSince1970: wall + 3 * 3600 + 1), workoutID: "")
+        let request = MotionRecordingDeletion(before: before, keep: names[1])
+        precondition(request.covers(names[0]) && !request.covers(names[1]) && request.covers(names[2]) && request.covers(names[3]) && !request.covers(names[4]))
+        // A recording that began in the very second of the request is newer than it.
+        precondition(!request.covers(before))
+        precondition(!MotionRecordingDeletion(before: MotionRecordingStore.name(start: Date(timeIntervalSince1970: wall), workoutID: ""), keep: nil).covers(names[0]))
+
+        // With no folder yet, the request is still remembered.
+        store.delete(request)
+        precondition(store.deletion == request && held().isEmpty && MotionRecordingTests.marked(store.directory))
+        try hold(names)
+        try Data(count: 50).write(to: store.directory.appendingPathComponent("notes.txt"))
+        store.delete(request)
+        precondition(held() == [names[1], names[4]], "\(held())")
+        precondition(FileManager.default.fileExists(atPath: store.directory.appendingPathComponent("notes.txt").path))
+        // The remembered request is no recording, and the folder's own clearing leaves it.
+        store.removeAll()
+        store.prune()
+        precondition(held().isEmpty && store.totalBytes == 0)
+        precondition(MotionRecordingStore(directory: store.directory, capBytes: 1).deletion == request, "it outlives the app")
+
+        // An older request that arrives after a newer one still deletes what
+        // it covers, and does not take the newer one's place.
+        try hold(names)
+        let older = MotionRecordingDeletion(before: MotionRecordingStore.name(start: Date(timeIntervalSince1970: wall + 1800), workoutID: ""), keep: nil)
+        store.delete(older)
+        precondition(held() == Array(names[1...]) && store.deletion == request, "\(held())")
+        // A newer one does, and the recording the older one kept is now covered.
+        let newer = MotionRecordingDeletion(before: MotionRecordingStore.name(start: Date(timeIntervalSince1970: wall + 5 * 3600), workoutID: ""), keep: nil)
+        store.delete(newer)
+        precondition(held().isEmpty && store.deletion == newer && newer.covers(names[1]) && store.deletion?.keep == nil)
+    }
     static func main() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("motion-recording-tests-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -181,6 +227,7 @@ struct MotionRecordingTests {
         try format(in: folder)
         try shortWrite(in: folder)
         try storage(in: folder)
-        print("Motion recording format, cut-short and damaged files, a write cut short, 25 Hz thinning, backup exclusion and storage cap fixtures passed")
+        try deleting(in: folder)
+        print("Motion recording format, cut-short and damaged files, a write cut short, 25 Hz thinning, backup exclusion, storage cap and delete request fixtures passed")
     }
 }

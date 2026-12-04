@@ -10,10 +10,12 @@ enum MotionRecordingInbox {
     static let store = MotionRecordingStore.local(capBytes: 1 << 30)
 
     /// True when the file is a recording. The system removes a received file
-    /// as soon as the delegate call returns, so it is moved before that.
+    /// as soon as the delegate call returns, so it is moved before that. A
+    /// recording the Watch has already asked to have deleted is not kept:
+    /// the request can get here before the file does.
     static func receive(_ file: WCSessionFile) -> Bool {
         guard let name = file.metadata?["motionRecording"] as? String else { return false }
-        guard let destination = store.destination(named: name) else { return true }
+        guard let destination = store.destination(named: name), store.deletion?.covers(name) != true else { return true }
         do {
             try store.adopt(file.fileURL, as: destination)
             store.prune(keeping: destination)
@@ -27,12 +29,11 @@ enum MotionRecordingInbox {
 
     /// True when the message is the Watch's request to delete recordings. It
     /// names the moment it was made, so one that arrives late leaves newer
-    /// recordings alone.
+    /// recordings alone, and the recording of the workout that was open
+    /// then, which is kept whichever of the two gets here first.
     static func handle(_ userInfo: [String: Any]) -> Bool {
         guard let before = userInfo["motionRecordingsDelete"] as? String else { return false }
-        for url in store.recordings() where url.lastPathComponent < before {
-            try? FileManager.default.removeItem(at: url)
-        }
+        store.delete(MotionRecordingDeletion(before: before, keep: userInfo["motionRecordingsKeep"] as? String))
         return true
     }
 }

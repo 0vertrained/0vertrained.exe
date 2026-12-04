@@ -214,6 +214,17 @@ struct MotionRecordingDecimator {
     }
 }
 
+/// A request to delete every recording that began before a moment. It is
+/// written as a recording's name would be, so names compare with it.
+struct MotionRecordingDeletion: Equatable {
+    let before: String
+    /// The one earlier recording to leave alone: the workout it belongs to
+    /// was still open when the request was made.
+    var keep: String?
+
+    func covers(_ name: String) -> Bool { name < before && name != keep }
+}
+
 /// A folder of recordings: kept out of backups, and held under a size cap by
 /// removing the oldest. A name starts with the recording's UTC start time, so
 /// name order is age order and no file dates are read.
@@ -307,6 +318,30 @@ struct MotionRecordingStore {
 
     func removeAll(keeping open: URL? = nil) {
         for url in recordings() where url.lastPathComponent != open?.lastPathComponent {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// Not a recording, so nothing lists it, sends it or counts it.
+    private var deletionFile: URL { directory.appendingPathComponent("deleted-before.json") }
+
+    /// The newest delete request this folder has acted on.
+    var deletion: MotionRecordingDeletion? {
+        guard let data = try? Data(contentsOf: deletionFile),
+              let saved = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+              let before = saved["before"] else { return nil }
+        return MotionRecordingDeletion(before: before, keep: saved["keep"])
+    }
+
+    /// Removes the recordings a delete request covers and remembers the
+    /// request, because a recording it covers can still be on its way here.
+    func delete(_ request: MotionRecordingDeletion) {
+        if request.before > (deletion?.before ?? ""), (try? prepare()) != nil {
+            var saved = ["before": request.before]
+            saved["keep"] = request.keep
+            try? JSONSerialization.data(withJSONObject: saved).write(to: deletionFile, options: .atomic)
+        }
+        for url in recordings() where request.covers(url.lastPathComponent) {
             try? FileManager.default.removeItem(at: url)
         }
     }

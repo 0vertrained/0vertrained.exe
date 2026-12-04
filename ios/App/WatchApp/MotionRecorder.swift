@@ -433,15 +433,22 @@ final class MotionRecorder: ObservableObject {
     }
 
     /// Deletes every finished recording here and asks the iPhone app to
-    /// delete the ones it holds from before now.
+    /// delete the ones it holds from before now, and to keep none of them
+    /// that reaches it later.
     func deleteAll() {
         onMain {
-            if WCSession.isSupported(), WCSession.default.activationState == .activated {
+            let linked = WCSession.isSupported() && WCSession.default.activationState == .activated
+            if linked {
                 for transfer in WCSession.default.outstandingFileTransfers where self.isRecording(transfer) { transfer.cancel() }
-                // A request that arrives late must not take newer recordings.
-                WCSession.default.transferUserInfo(["motionRecordingsDelete": MotionRecordingStore.name(start: Date(), workoutID: "")])
             }
+            // A request that arrives late must not take newer recordings.
+            let before = MotionRecordingStore.name(start: Date(), workoutID: "")
             self.queue.async {
+                // The open workout's recording began before now and is sent
+                // when it ends. The request names it, so the iPhone keeps it.
+                var request: [String: Any] = ["motionRecordingsDelete": before]
+                request["motionRecordingsKeep"] = self.file?.lastPathComponent
+                if linked { WCSession.default.transferUserInfo(request) }
                 self.store.removeAll(keeping: self.file)
                 self.refreshStatus()
             }
