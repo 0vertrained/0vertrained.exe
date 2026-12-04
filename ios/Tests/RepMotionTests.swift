@@ -87,8 +87,9 @@ struct RepMotionTests {
         let pausedTempo = paused.evidence.summary(confirmed: 4)!.typical
         precondition(abs(pausedTempo.lift - 1.2) < 0.2 && abs(pausedTempo.lower - 1.6) < 0.2)
         precondition(squat.evidence.summary(confirmed: 6) == nil)
-        // A lift added for moving like another must count the same strokes
-        // as that lift, and report tempo only where it is offered.
+        // The detector must treat every vertical lift alike. Each trace follows
+        // the lift's own listed direction and tempo, so a wrong one passes here;
+        // RepExerciseCatalogTests pins which lift gets which.
         for exercise in RepMotionExercise.allCases {
             guard let start = exercise.verticalStart else { continue }
             let copy = trace(exercise, outwardIsUp: start == 1, gravity: SIMD3(0, 0, -1))
@@ -209,7 +210,9 @@ struct RepMotionTests {
         for i in 0..<60 { raises.sample(Double(i % 6)) }
         precondition(raises.detector.count == 4)
 
-        // Every arc lift counts reps that clear its own rise angle and no others.
+        // Every arc lift counts reps that clear its own listed rise angle and no
+        // others. A wrong angle passes here; RepExerciseCatalogTests ties each
+        // added lift's angle and tempo to the lift it copies.
         for exercise in RepMotionExercise.allCases where exercise.verticalStart == nil {
             var set = Trace(detector: RepMotionDetector(exercise: exercise))
             set.bottom(3.2)
