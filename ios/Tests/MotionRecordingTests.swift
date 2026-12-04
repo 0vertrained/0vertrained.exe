@@ -93,6 +93,18 @@ struct MotionRecordingTests {
         let read = try MotionRecording(data: kept)
         precondition(kept.count == whole + 20 && writer.samples == 50)
         precondition(!read.complete && read.samples == samples && read.events.map(\.type) == ["recording_start"])
+
+        // A recording that cannot even be started leaves no file behind: four
+        // bytes of signature would be listed, counted and sent as a recording.
+        let unstarted = folder.appendingPathComponent("unstarted.otmr")
+        limit.rlim_cur = 4
+        precondition(setrlimit(RLIMIT_FSIZE, &limit) == 0)
+        let refused = (try? MotionRecordingWriter(url: unstarted)) == nil
+        limit = unlimited
+        precondition(setrlimit(RLIMIT_FSIZE, &limit) == 0)
+        precondition(refused && !FileManager.default.fileExists(atPath: unstarted.path), "nothing is left of a recording that could not start")
+        // But a recording that is already there is not this writer's to remove.
+        precondition((try? MotionRecordingWriter(url: url)) == nil && (try? Data(contentsOf: url)) == kept)
     }
 
     static func excluded(_ url: URL) -> Bool {

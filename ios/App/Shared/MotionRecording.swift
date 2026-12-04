@@ -83,9 +83,17 @@ final class MotionRecordingWriter {
     /// Starts a new file. A recording is never reopened: appending after a
     /// record a crash cut short would hide everything written after it.
     init(url: URL) throws {
-        try MotionRecordingFormat.signature.write(to: url, options: .withoutOverwriting)
-        handle = try FileHandle(forWritingTo: url)
-        try handle.seekToEnd()
+        let existed = FileManager.default.fileExists(atPath: url.path)
+        do {
+            try MotionRecordingFormat.signature.write(to: url, options: .withoutOverwriting)
+            handle = try FileHandle(forWritingTo: url)
+            try handle.seekToEnd()
+        } catch {
+            // Part of a signature is not a recording. A file that was
+            // already there is somebody else's and stays.
+            if !existed { try? FileManager.default.removeItem(at: url) }
+            throw error
+        }
         self.url = url
         bytes = MotionRecordingFormat.signature.count
     }
