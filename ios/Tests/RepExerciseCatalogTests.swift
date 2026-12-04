@@ -157,16 +157,58 @@ struct RepExerciseCatalogTests {
             precondition(!cue.contains("Press up") && !cue.contains("Lower it first") && !cue.contains("squatting down"),
                          "Cue gives a first move to a lift counted by its arc: " + lift.displayName)
         }
-        // A new lift takes tempo only where the lift it copies has it.
+        // The rise angle sets how far the arm must swing from the start pose
+        // before the arc counter takes a rep, and only a lift that takes tempo
+        // has its tempo read. Both are written out for every lift, the released
+        // lifts and then the added ones. The released lifts have the values
+        // they have on main, so a failure on one means the catalog changed how
+        // a lift athletes already count is counted, or whether its tempo is
+        // read. The squats and presses are counted by vertical travel, not by
+        // this angle; the value the catalog returns for them is written out
+        // all the same.
+        let counting: [(riseAngle: Double, tempo: Bool, released: [RepMotionExercise], added: [RepMotionExercise])] = [
+            (55, true, [.curl, .alternatingCurl, .hammerCurl, .inclineCurl, .ezBarCurl, .cableCurl],
+             [.barbellCurl, .reverseEzBarCurl, .ropeHammerCurl]),
+            (48, true, [.preacherCurl, .machinePreacherCurl], [.spiderCurl]),
+            (43, false, [.lateralRaise, .cableLateralRaise, .rearDeltFly], [.dumbbellFrontRaise, .plateFrontRaise]),
+            (45, false, [.cableYRaise, .dumbbellFly], []),
+            (50, false,
+             [.straightArmPulldown, .tricepsPushdown, .ropePushdown, .straightBarPushdown, .skullCrusher,
+              .ezBarSkullCrusher, .dumbbellSkullCrusher, .overheadDumbbellExtension, .overheadCableExtension], []),
+            // Counted by vertical travel, lowering first.
+            (50, false, [.backSquat, .frontSquat, .gobletSquat, .benchPress, .dumbbellBenchPress, .floorPress],
+             [.lowBarBackSquat, .safetyBarSquat, .smithMachineSquat, .plateSquat,
+              .inclineDumbbellPress, .inclineBenchPress, .closeGripBenchPress, .declineBenchPress,
+              .neutralGripDumbbellBenchPress, .barbellFloorPress, .smithMachineBenchPress, .inclineSmithMachinePress]),
+            // Counted by vertical travel, pressing up first.
+            (50, true, [.overheadPress, .standingDumbbellPress, .seatedDumbbellPress],
+             [.seatedBarbellPress, .arnoldPress, .machineShoulderPress, .smithMachineShoulderPress, .zPress])
+        ]
+        let counted = counting.flatMap { $0.released + $0.added }
+        precondition(counted.count == RepMotionExercise.allCases.count && Set(counted) == Set(RepMotionExercise.allCases),
+                     "Every lift's rise angle and tempo are written out exactly once")
+        precondition(counting.flatMap(\.released).count == 31
+                     && Set(counting.flatMap(\.released)) == Set(released.map(\.0)),
+                     "The released lifts in the rise angle table are the 31 released lifts")
+        for row in counting {
+            for lift in row.released + row.added {
+                precondition(lift.riseAngle == row.riseAngle, "Wrong rise angle for " + lift.displayName)
+                precondition(lift.supportsTempo == row.tempo,
+                             (row.tempo ? "Must take tempo: " : "Must not take tempo: ") + lift.displayName)
+            }
+        }
+        // No lower-first lift takes tempo and every press-first lift does.
         let timed = Set(RepMotionExercise.allCases.filter(\.supportsTempo))
         precondition(timed.isDisjoint(with: downFirst) && upFirst.isSubset(of: timed))
+        // An added curl or raise uses the rise angle of the released lift it
+        // copies. These compare the two lifts, so they still fail when one of
+        // the pair is given another angle in the table above and in the catalog.
         for curl in [RepMotionExercise.barbellCurl, .reverseEzBarCurl, .ropeHammerCurl] {
-            precondition(curl.riseAngle == RepMotionExercise.ezBarCurl.riseAngle && curl.supportsTempo)
+            precondition(curl.riseAngle == RepMotionExercise.ezBarCurl.riseAngle)
         }
         precondition(RepMotionExercise.spiderCurl.riseAngle == RepMotionExercise.preacherCurl.riseAngle)
-        precondition(RepMotionExercise.spiderCurl.supportsTempo)
         for raise in [RepMotionExercise.dumbbellFrontRaise, .plateFrontRaise] {
-            precondition(raise.riseAngle == RepMotionExercise.lateralRaise.riseAngle && !raise.supportsTempo)
+            precondition(raise.riseAngle == RepMotionExercise.lateralRaise.riseAngle)
         }
         for name in ["Leg Press", "Lying Leg Curl", "Push-Up", "Assisted Pull-Up", "Machine Lateral Raise",
                      "Pec Deck / Cable Fly", "Cable Fly", "Reverse Pec Deck", "Pallof Press", "Single-Arm DB Press"] {
