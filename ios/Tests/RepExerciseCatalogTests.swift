@@ -147,10 +147,11 @@ struct RepExerciseCatalogTests {
         }
         // A deliberate hold at the bottom ends the vertical stroke before the
         // return. The names after the box squats don't say which lift was done:
-        // the last is a bench press to some and an overhead press, which starts
-        // the other way, to others.
-        for name in ["Pause Squat", "Paused back squat", "Paused Bench Press", "Pause bench press", "Box Squat",
-                     "Barbell box squat", "Seated Shoulder Press", "Floor Press", "Neutral-Grip Dumbbell Press"] {
+        // Neutral-Grip Dumbbell Press is a bench press to some and an overhead
+        // press, which starts the other way, to others.
+        for name in ["Pause Squat", "Paused Squat", "Paused back squat", "Paused Bench Press", "Paused Bench",
+                     "Pause bench press", "Box Squat", "Barbell box squat", "Seated Shoulder Press", "Floor Press",
+                     "Neutral-Grip Dumbbell Press", "Seated Press", "Shoulder Press"] {
             precondition(match(name) == nil, "No counter may open for " + name)
         }
         precondition(match("Preacher Curl") != match("Machine Preacher Curl"))
