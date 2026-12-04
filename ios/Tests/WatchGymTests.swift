@@ -99,6 +99,12 @@ struct WatchGymTests {
         // below it: 2.5 reps left is 2 whole ones, not 3.
         precondition(RepsLeft(stored: 2.5, tapped: nil).stored == 2 && RepsLeft(stored: 2.5, tapped: nil).selected == 2)
         precondition(RepsLeft(stored: 0.5, tapped: nil).selected == 0 && RepsLeft(stored: 3.9, tapped: nil).selected == 3)
+        // Only the five choices can be tapped. No screen makes another value
+        // today; one that turned up would be dropped, not sent with the set.
+        precondition(RepsLeft.choices.allSatisfy { RepsLeft(stored: nil, tapped: Double($0)).tapped == $0 })
+        for stray in [5.0, 9, 2.5, 0.5] {
+            precondition(RepsLeft(stored: 2, tapped: stray) == RepsLeft(stored: 2, tapped: nil))
+        }
         // A choice leaves the set's numbers as they came, so the line saying
         // where they came from stays and the row doesn't move when tapped.
         precondition(!RepsLeft.changesNumbers([:]) && !RepsLeft.changesNumbers(["rir": 1]))

@@ -295,7 +295,9 @@ struct RepsLeft: Equatable {
 
     init(stored: Double?, tapped: Double?) {
         self.stored = RepsLeft.whole(stored)
-        self.tapped = RepsLeft.whole(tapped)
+        // A tap is one of the five choices. Anything else isn't one the
+        // athlete could have made on this card, so it's dropped.
+        self.tapped = tapped.flatMap { number in RepsLeft.choices.first { Double($0) == number } }
     }
 
     private static func whole(_ number: Double?) -> Int? {
