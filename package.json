@@ -17,6 +17,7 @@
     "sync:version": "node scripts/sync-version.mjs",
     "prebuild": "node scripts/sync-version.mjs && node scripts/build-training-guide.mjs --check",
     "replay:algorithms": "node scripts/replay-algorithms.mjs",
+    "bench:motion": "sh scripts/motion-bench.sh",
     "eval:coach": "node scripts/coach-eval.mjs"
   },
   "dependencies": {

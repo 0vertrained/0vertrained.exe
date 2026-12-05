@@ -68,6 +68,10 @@ TestFlight instead, where a build lasts 90 days and installs over the air.
 
 To use the public build on the same phone, select **App** and press **Run**. Its **Bluetooth heart rate** integration receives live readings from a broadcasting monitor. **Product → Archive** uses the public Release configuration in both schemes for TestFlight and App Store distribution. Switching between these modes requires an iPhone rebuild. The watch uses its usual scheme.
 
+## Personal motion recorder
+
+**App Personal** and **WatchApp Personal** also include a wrist motion recorder for the developer's own devices. It records each lifting workout on the Watch so the rep detectors can be replayed on real sets with `npm run bench:motion`. The **App** and **WatchApp** schemes, and every archive, build the public app, which has none of it. See [what it stores and how to delete it](../docs/personal-motion-recorder.md) and [the first week](../docs/personal-motion-recorder-first-week.md).
+
 ## Using the watch
 
 - The iPhone app sends the watch the next 7 days of lifts and runs, and sends

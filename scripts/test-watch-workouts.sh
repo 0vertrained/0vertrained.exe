@@ -32,6 +32,30 @@ swiftc "$vertical" ios/Tests/VerticalRepTests.swift -o "$out/vertical"
 "$out/vertical"
 swiftc "$private" "$catalog" "$tempo" "$profile" "$store" ios/Tests/RepCalibrationStoreTests.swift -o "$out/calibration-store"
 "$out/calibration-store"
+if [ "$(uname -s)" = Darwin ]; then
+    # The personal build's motion recordings (docs/personal-motion-recorder.md).
+    # No app is built here: the two conditions are the ones PersonalDebug sets.
+    recording=ios/App/Shared/MotionRecording.swift
+    swiftc -D DEBUG -D MOTION_RECORDER "$recording" ios/Tests/MotionRecordingTests.swift -o "$out/motion-recording"
+    "$out/motion-recording"
+    # A build that sets the recorder's condition without DEBUG must not compile.
+    if swiftc -typecheck -D MOTION_RECORDER "$recording" 2>/dev/null; then
+        echo "MOTION_RECORDER compiled without DEBUG" >&2
+        exit 1
+    fi
+    # The Watch's recorder and the iPhone's inbox themselves. A Mac build
+    # cannot import Core Motion's Watch classes, WatchKit or the Watch link,
+    # so those three imports come out and the fixture's stand-ins go in.
+    for source in ios/App/WatchApp/MotionRecorder.swift ios/App/App/MotionRecordingInbox.swift; do
+        sed -E '/^import (CoreMotion|WatchConnectivity|WatchKit)$/d' "$source" > "$out/$(basename "$source")"
+    done
+    swiftc -D DEBUG -D MOTION_RECORDER "$recording" "$private" ios/App/Shared/FreeLiftQueue.swift ios/App/WatchApp/FreeLiftCatalog.swift "$zones" ios/App/Shared/RehearsalCourse.swift ios/App/Shared/RunWorkout.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/FreeLiftMotion.swift ios/App/WatchApp/FreeLiftSession.swift ios/App/WatchApp/LiftJournal.swift "$catalog" "$tempo" "$profile" "$out/MotionRecorder.swift" "$out/MotionRecordingInbox.swift" ios/Tests/MotionRecorderTests.swift -o "$out/motion-recorder"
+    "$out/motion-recorder"
+    # The bench that replays recordings through the detectors, and its entry point.
+    swiftc -D DEBUG -D MOTION_RECORDER "$recording" "$private" "$catalog" "$tempo" "$profile" "$vertical" ios/App/WatchApp/RepMotionDetector.swift ios/App/WatchApp/FreeLiftMotion.swift ios/Bench/MotionBench.swift ios/Tests/MotionBenchTests.swift -o "$out/motion-bench"
+    "$out/motion-bench"
+    swiftc -typecheck -D DEBUG -D MOTION_RECORDER "$recording" "$private" "$catalog" "$tempo" "$profile" "$vertical" ios/App/WatchApp/RepMotionDetector.swift ios/App/WatchApp/FreeLiftMotion.swift ios/Bench/MotionBench.swift ios/Bench/MotionBenchMain.swift
+fi
 swiftc "$private" "$catalog" "$tempo" "$profile" "$store" "$zones" ios/App/Shared/RehearsalCourse.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/GymSession.swift ios/Tests/WatchGymTests.swift -o "$out/gym"
 "$out/gym"
 swiftc "$zones" ios/App/Shared/RunWorkout.swift ios/Tests/WatchCardioTests.swift -o "$out/cardio"

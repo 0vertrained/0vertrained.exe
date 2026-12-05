@@ -10,3 +10,8 @@ coverage/
 artifacts/
 playwright-report/
 test-results/
+# Wrist-motion recordings from the personal build are the athlete's own body
+# data and stay out of the repository (docs/personal-motion-recorder.md).
+motion-recordings/
+*.otmr
+*.xcappdata/
