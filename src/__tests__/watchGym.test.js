@@ -41,6 +41,35 @@ describe("gym actions from the wrist", () => {
     expect(log(result).sets[0].progressionTarget?.plan.name).toBe(dumbbell);
   });
 
+  it("drops a lift's sets on a swap from the wrist, and the reps left they held", () => {
+    const effort = { Thursday: { ...program.Thursday, lifting: [{ ...bench, rir: 2 }, row] } };
+    const typed = { ...data, [date]: { workout: { exercises: { [exercise]: { sets: [
+      { weight: "185", reps: "8", rir: "3" }, { weight: "185", reps: "8", rir: "1" }] } } } } };
+    const lift = days => buildWatchPlan({ data: days, program: effort, dateKey: date }).sessions[0].exercises[0];
+    const reserves = variant => variant.sets.map(set => set.values.rir);
+
+    // Before the swap the lift's open sets send their own reps left, and the
+    // lifts offered in its place, which have no sets yet, send none.
+    const before = lift(typed);
+    expect(reserves(before)).toEqual([3, 1, undefined]);
+    expect(before.swaps.map(variant => variant.name)).toContain(dumbbell);
+    for (const variant of before.swaps) expect(reserves(variant), variant.name).toEqual([undefined, undefined, undefined]);
+
+    const swapped = apply([swap], typed, effort);
+    expect(swapped.applied).toBe(1);
+    expect(log(swapped)).toMatchObject({ performedName: dumbbell, sets: [] });
+    const after = lift(swapped.days);
+    expect(after.display).toBe(dumbbell);
+    expect(after.swaps.map(variant => variant.name)).toContain(exercise);
+    for (const variant of [after, ...after.swaps]) expect(reserves(variant), variant.name).toEqual([undefined, undefined, undefined]);
+
+    // A set logged under the other lift's name makes the same swap.
+    const logged = apply([first], typed, effort);
+    expect(logged.applied).toBe(1);
+    expect(log(logged)).toMatchObject({ performedName: dumbbell, sets: [{ done: true, weight: "50", reps: "8", rir: "" }, { rir: "" }, { rir: "" }] });
+    expect(reserves(lift(logged.days))).toEqual([undefined, undefined, undefined]);
+  });
+
   it("keeps new custom-plan alternatives inside the selected equipment and movement pattern", () => {
     const built = buildProgramPlan({ goal: "bodybuilding", equipment: "dumbbells", daysPerWeek: 3 });
     const pool = EXERCISE_LIBRARY.dumbbells;
