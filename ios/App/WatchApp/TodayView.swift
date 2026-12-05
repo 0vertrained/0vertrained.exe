@@ -67,8 +67,13 @@ struct TodayView: View {
         }
     }
 
+    /// The title of whichever screen the body shows, in the same order, so
+    /// a live run, rehearsal or free lift never carries the day's title.
     private var navigationTitle: String {
+        if store.rehearsalAttempt != nil { return "Rehearsal" }
         if cardioWorkout.isActive { return cardioWorkout.record?.spec.name ?? "Cardio" }
+        if store.activeLift?.free != nil { return "Free lifting" }
+        if let invite = climb.invite, invite.owner == store.athleteOwner { return "Race the Climb" }
         guard let plan = store.today else { return "0VERTRAINED" }
         return plan.sessions.count == 1 ? Self.split(plan.sessions[0].title).name : (plan.title ?? "Today")
     }
@@ -194,7 +199,7 @@ struct TodayView: View {
             NavigationLink {
                 RehearsalPreview(course: course)
             } label: {
-                Label(course.name, systemImage: "map")
+                Label { Text(course.name).fontDesign(.serif) } icon: { Image(systemName: "map") }
             }
         }
     }
@@ -383,6 +388,7 @@ struct RunSummaryRow: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(run.name)
                 .font(.headline)
+                .fontDesign(.serif)
                 .foregroundStyle(Ledger.ink)
                 .lineLimit(2)
             if let summary = run.summary, !summary.isEmpty {
@@ -411,6 +417,7 @@ struct RunRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(run.name)
                 .font(.headline)
+                .fontDesign(.serif)
                 .foregroundStyle(Ledger.ink)
             if let summary = run.summary, !summary.isEmpty {
                 Text(summary)

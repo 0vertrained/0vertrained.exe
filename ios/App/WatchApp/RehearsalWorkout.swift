@@ -108,7 +108,7 @@ final class RehearsalTracker: NSObject, ObservableObject, CLLocationManagerDeleg
 }
 
 private func lengthLabel(_ meters: Double) -> String {
-    "\(Format.number((meters / 1609.344 * 100).rounded() / 100)) mi"
+    "\(Format.number((meters / 1609.344 * 100).rounded() / 100))\u{00A0}mi"
 }
 private func clockLabel(_ seconds: Double) -> String {
     let s = max(0, Int(seconds))
@@ -172,11 +172,20 @@ struct RehearsalPreview: View {
     @ObservedObject private var cardio = CardioWorkoutManager.shared
     @EnvironmentObject private var store: SessionStore
     @EnvironmentObject private var workout: WorkoutManager
+    private var lifting: Bool { workout.phase != .idle || store.activeLift != nil }
+
+    /// The course in two lines, then why Start can't be pressed, when it
+    /// can't. Start stays in view while the course below it scrolls.
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Text(course.name).font(.headline)
-                Text("\(lengthLabel(course.distanceMeters)) · \(course.checkpoints.count) checkpoints").font(.footnote)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(course.name).font(.headline).fontDesign(.serif)
+                    Text("\(lengthLabel(course.distanceMeters)) · \(course.checkpoints.count) checkpoints")
+                        .font(.footnote).foregroundStyle(Ledger.ink2)
+                }
+                if lifting { Text("End your lift to start.").font(.footnote) }
+                if let problem = cardio.problem { Text(problem).font(.footnote) }
                 RehearsalTrace(course: course, next: course.checkpoints.first?.id)
                 NavigationLink("Course map") { RehearsalMap(course: course) }
                 if #available(watchOS 27.0, *) {
@@ -185,18 +194,20 @@ struct RehearsalPreview: View {
                         ForEach(1...5, id: \.self) { zone in Text("Zone \(zone)").tag(zone) }
                     }
                 }
-                Button("Start rehearsal") {
-                    cardio.start(course.run, rehearsal: course, targetZone: targetZone == 0 ? nil : targetZone)
-                }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(workout.phase != .idle || store.activeLift != nil || cardio.isActive || store.athleteOwner == nil)
-                if workout.phase != .idle || store.activeLift != nil { Text("End your lift to start.").font(.footnote) }
-                if let problem = cardio.problem { Text(problem).font(.footnote) }
                 ForEach(course.checkpoints) { cp in
-                    Text("\(cp.name) · \(lengthLabel(cp.meters))").font(.caption)
+                    Text("\(cp.name) · \(lengthLabel(cp.meters))").font(.caption).foregroundStyle(Ledger.ink2)
                 }
             }
-        }.navigationTitle("Rehearsal")
+        }
+        .safeAreaInset(edge: .bottom, spacing: 4) {
+            Button("Start rehearsal") {
+                cardio.start(course.run, rehearsal: course, targetZone: targetZone == 0 ? nil : targetZone)
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(lifting || cardio.isActive || store.athleteOwner == nil)
+            .background(alignment: .top) { BottomBarFade() }
+        }
+        .navigationTitle("Rehearsal")
     }
 }
 
@@ -206,38 +217,41 @@ struct RehearsalWorkoutView: View {
     @ObservedObject private var tracker = RehearsalTracker.shared
     @ObservedObject private var cardio = CardioWorkoutManager.shared
     @State private var confirmFinish = false
+
+    /// The clock and distance lead, then the next checkpoint in a few
+    /// lines. Its button stays in view at the bottom while the course
+    /// outline, GPS state and the rarer controls scroll under it.
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack { Text(attempt.start, style: .timer).monospacedDigit(); Spacer(); Text(lengthLabel(attempt.distanceMeters)) }
-                RehearsalTrace(course: attempt.course, next: attempt.next?.id, position: tracker.position)
                 if attempt.atStop, let mark = attempt.marks.last {
-                    Text("At \(mark.name)").font(.headline)
-                    Text("Arrival \(clockLabel(Double(mark.elapsedSeconds)))").font(.caption)
-                    Button("Leave stop") { store.editRehearsal { $0.depart(at: Date()) } }.buttonStyle(PrimaryButtonStyle())
+                    Text("At \(mark.name)").font(.headline).fontDesign(.serif)
+                    Text("Arrival \(clockLabel(Double(mark.elapsedSeconds)))").font(.footnote).foregroundStyle(Ledger.ink2)
                 } else if let cp = attempt.next {
-                    Text(cp.name).font(.headline)
-                    Text("\(cp.kind.capitalized) · \(lengthLabel(cp.meters))").font(.footnote)
-                    if let target = cp.targetSeconds { Text("Target \(clockLabel(target))").font(.caption) }
+                    Text(cp.name).font(.headline).fontDesign(.serif)
+                    Text(details(cp)).font(.footnote).foregroundStyle(Ledger.ink2)
                     if let note = cp.instruction, !note.isEmpty { Text(note).font(.footnote) }
-                    Button(cp.kind == "finish" ? "Mark finish & save" : cp.isStop ? "Arrived" : "Mark reached") {
-                        store.editRehearsal { $0.mark(taken: true, at: Date()) }
-                        WKInterfaceDevice.current().play(.success)
-                        if cp.kind == "finish" { finish() }
-                    }.buttonStyle(PrimaryButtonStyle()).disabled(tracker.recovering)
-                    Button("Skip checkpoint") { store.editRehearsal { $0.mark(taken: false, at: Date()) } }
                 } else { Text("Checkpoints complete").foregroundStyle(Ledger.good) }
                 if #available(watchOS 27.0, *), cardio.matchesRehearsal {
                     WorkoutZoneReadout(manager: cardio)
                 }
-                Text(tracker.gps).font(.caption2)
+                RehearsalTrace(course: attempt.course, next: attempt.next?.id, position: tracker.position)
+                Text(tracker.gps).font(.caption2).foregroundStyle(Ledger.ink2)
+                if !attempt.atStop, attempt.next != nil {
+                    Button("Skip checkpoint") { store.editRehearsal { $0.mark(taken: false, at: Date()) } }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
                 NavigationLink("Course map") { RehearsalMap(course: attempt.course, position: tracker.position) }
                 if #available(watchOS 27.0, *), cardio.matchesRehearsal {
                     ZoneSettingsLink(manager: cardio)
                 }
-                Button("Finish rehearsal") { confirmFinish = true }.disabled(tracker.recovering || cardio.finishing)
+                Button("Finish rehearsal") { confirmFinish = true }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(tracker.recovering || cardio.finishing)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 4) { checkpointButton }
         .wristWorkoutAction(!confirmFinish && !tracker.recovering && !cardio.finishing && cardio.matchesRehearsal && !attempt.atStop
             ? attempt.next.map { attempt.id + ":" + $0.id } : nil) {
             guard let target = attempt.next?.id else { return }
@@ -252,6 +266,33 @@ struct RehearsalWorkoutView: View {
         .navigationTitle("Rehearsal")
         .confirmationDialog("Finish and save this rehearsal?", isPresented: $confirmFinish) {
             Button("Finish rehearsal", action: finish)
+        }
+    }
+
+    /// "Aid · 3.1 mi · target 25:00" under the checkpoint's name. The
+    /// distance and the target each stay whole when the line wraps.
+    private func details(_ cp: RehearsalCourse.Checkpoint) -> String {
+        var parts = [cp.kind.capitalized, lengthLabel(cp.meters)]
+        if let target = cp.targetSeconds { parts.append("target\u{00A0}\(clockLabel(target))") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The one filled button: leave the stop, or take the next checkpoint.
+    @ViewBuilder
+    private var checkpointButton: some View {
+        if attempt.atStop {
+            Button("Leave stop") { store.editRehearsal { $0.depart(at: Date()) } }
+                .buttonStyle(PrimaryButtonStyle())
+                .background(alignment: .top) { BottomBarFade() }
+        } else if let cp = attempt.next {
+            Button(cp.kind == "finish" ? "Mark finish & save" : cp.isStop ? "Arrived" : "Mark reached") {
+                store.editRehearsal { $0.mark(taken: true, at: Date()) }
+                WKInterfaceDevice.current().play(.success)
+                if cp.kind == "finish" { finish() }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(tracker.recovering)
+            .background(alignment: .top) { BottomBarFade() }
         }
     }
 

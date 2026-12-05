@@ -94,6 +94,15 @@ struct SetLoggerView: View {
                     }
                 }
 
+                // Reps left is often the only thing entered here, so it
+                // comes straight under the numbers: the first thing a
+                // swipe up brings into view. The lines about the numbers
+                // follow it.
+                if let target = exercise.targetRir {
+                    reserveRow(exercise.repsLeft(at: current.index, tapped: isEdited(current) ? edits["rir"] : nil),
+                               target: target, current: current)
+                }
+
                 if let label = current.sourceLabel, !numbersEdited(current),
                    label != "Target" || exercise.sets[current.index].target == nil {
                     Text("From \(label.lowercased())")
@@ -107,11 +116,6 @@ struct SetLoggerView: View {
                         .font(.footnote)
                         .foregroundStyle(Ledger.ink2)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                if let target = exercise.targetRir {
-                    reserveRow(exercise.repsLeft(at: current.index, tapped: isEdited(current) ? edits["rir"] : nil),
-                               target: target, current: current)
                 }
             }
         }
