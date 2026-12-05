@@ -255,6 +255,10 @@ struct PlanField: Codable, Equatable, Hashable {
     var max: Double
     var required: Bool
     var isLoad: Bool { prop == "weight" || prop == "assistance" }
+
+    /// The phone marks load on top of bodyweight with this unit, "lb added".
+    static let addedSuffix = " added"
+    var isAdded: Bool { prop == "weight" && unit.hasSuffix(PlanField.addedSuffix) }
 }
 
 struct PlanSet: Codable, Equatable {
@@ -439,17 +443,24 @@ enum Format {
         value.formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
     }
 
-    /// "185 × 8" for weight and reps, the way the phone writes it; otherwise
-    /// each number with its unit.
+    /// "185 × 8" for weight and reps, the way the phone writes it, and
+    /// "+25 × 8" for load added to bodyweight reps. Otherwise each number
+    /// with its unit, added load as "+25 lb", short enough for a row on the
+    /// smallest Watch.
     static func summary(_ storedValues: [String: Double], fields: [PlanField], unit: LiftingUnit = .lb) -> String {
         let values = unit.displayedValues(storedValues)
         let fields = fields.map(unit.field)
         let props = fields.map(\.prop)
+        let kg = unit == .kg ? " kg" : ""
         if props == ["weight", "reps"], let weight = values["weight"], let reps = values["reps"] {
-            return "\(number(weight))\(unit == .kg ? " kg" : "")\u{00A0}×\u{00A0}\(number(reps))"
+            return "\(number(weight))\(kg)\u{00A0}×\u{00A0}\(number(reps))"
+        }
+        if props == ["reps", "weight"], fields[1].isAdded, let added = values["weight"], added > 0, let reps = values["reps"] {
+            return "+\(number(added))\(kg)\u{00A0}×\u{00A0}\(number(reps))"
         }
         return fields.compactMap { field -> String? in
             guard let value = values[field.prop], value > 0 else { return nil }
+            if field.isAdded { return "+\(number(value))\u{00A0}\(field.unit.dropLast(PlanField.addedSuffix.count))" }
             return "\(number(value))\u{00A0}\(field.unit)"
         }.joined(separator: " · ")
     }

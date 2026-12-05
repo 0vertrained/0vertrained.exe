@@ -13,7 +13,7 @@ struct FreeLiftStartView: View {
                     ForEach(store.queuedFreeWorkouts) { item in
                         if let workout = catalog.workouts.first(where: { $0.id == item.templateID }) {
                             Button { begin(workout, queuedID: item.id) } label: {
-                                Label(workout.name, systemImage: "play.fill")
+                                Label { Text(workout.name).fontDesign(.serif) } icon: { Image(systemName: "play.fill") }
                             }.accessibilityLabel("Start " + workout.name)
                         }
                     }
@@ -21,24 +21,29 @@ struct FreeLiftStartView: View {
             }
             if let last = store.lastFreeWorkout {
                 Section("Repeat last workout") {
-                    Button { begin(last) } label: { Label(last.name, systemImage: "arrow.counterclockwise") }
+                    Button { begin(last) } label: {
+                        Label { Text(last.name).fontDesign(.serif) } icon: { Image(systemName: "arrow.counterclockwise") }
+                    }
                 }
             }
-            Button { begin(nil) } label: { Label("Start empty", systemImage: "plus") }
+            // Words alone on the one filled button, so it fits one line.
+            Button("Start empty") { begin(nil) }
                 .buttonStyle(PrimaryButtonStyle())
+                .listRowBackground(Color.clear)
             if let problem { Text(problem).foregroundStyle(Ledger.ink2) }
             Section("Workout templates") {
                 ForEach(catalog.workouts) { workout in
                     NavigationLink {
                         List {
-                            Button { begin(workout) } label: { Label("Start workout", systemImage: "play.fill") }
+                            Button("Start workout") { begin(workout) }
                                 .buttonStyle(PrimaryButtonStyle())
+                                .listRowBackground(Color.clear)
                             Text(workout.description).font(.footnote)
                             if let problem { Text(problem).foregroundStyle(Ledger.ink2) }
                             ForEach(workout.steps, id: \.movementID) { step in
                                 if let movement = catalog.movement(id: step.movementID) {
                                     VStack(alignment: .leading) {
-                                        Text(movement.name)
+                                        Text(movement.name).fontDesign(.serif)
                                         Text("\(step.sets) sets · \(step.target)").font(.footnote).foregroundStyle(Ledger.ink2)
                                     }
                                 }
@@ -46,7 +51,7 @@ struct FreeLiftStartView: View {
                         }.navigationTitle(workout.name)
                     } label: {
                         VStack(alignment: .leading) {
-                            Text(workout.name)
+                            Text(workout.name).fontDesign(.serif)
                             Text("\(workout.steps.count) movements").font(.footnote).foregroundStyle(Ledger.ink2)
                         }
                     }
@@ -91,50 +96,55 @@ struct FreeLiftLiveView: View {
         template?.steps.first { step in free.sets.filter { $0.movementID == step.movementID }.count < step.sets }
     }
 
+    /// The clock and heart rate lead, as on Today while a workout runs. Then
+    /// the one job: confirm the set the Watch found, or log the next one,
+    /// with the template's next movement above Log set. The last saved set
+    /// follows, and its undo is the corner button.
     var body: some View {
         ScrollViewReader { scroll in
             List {
+                HStack {
+                    Text(session.startedAt, style: .timer).monospacedDigit()
+                    Spacer()
+                    if let hr = workout.heartRate {
+                        Label("\(Int(hr.rounded()))", systemImage: "heart.fill").foregroundStyle(Ledger.stop)
+                            .accessibilityLabel("\(Int(hr.rounded())) beats per minute")
+                    }
+                }
+                .listRowBackground(Color.clear)
                 if let pending = free.pending {
                     detectedSet(pending)
-                }
-                if let last = free.sets.last {
-                    Section("Saved on Watch · set \(free.sets.count)") {
-                        if let movement = catalog.movement(id: last.movementID) {
-                            Text(movement.name)
-                            Text(Format.summary(last.values, fields: FreeLiftSession.fields(for: movement.trackingMode), unit: store.freeUnit))
-                        }
-                        Button("Undo last set") { store.undoFreeSet(last.id, workoutID: session.id) }
-                    }
-                }
-                if free.pending == nil {
-                    HStack {
-                        Text(session.startedAt, style: .timer).monospacedDigit()
-                        Spacer()
-                        if let hr = workout.heartRate {
-                            Label("\(Int(hr.rounded()))", systemImage: "heart.fill").foregroundStyle(Ledger.stop)
-                                .accessibilityLabel("\(Int(hr.rounded())) beats per minute")
-                        }
-                    }
-                    if free.sets.count < FreeLiftSession.limit {
-                        Section {
-                            Button { edit(candidate: nil) } label: { Label("Log a set", systemImage: "plus") }
-                            if motion.isListening {
-                                Button("Check for completed set") { motion.finishCurrentSet() }
-                            } else {
-                                Button("Retry detection") { store.listenForFreeSet() }
-                            }
-                        } footer: { Text(motion.status) }
-                    } else {
-                        Text("120 sets logged. Finish this workout to start another.").font(.footnote)
-                    }
-                }
-                if let step = nextStep, let movement = catalog.movement(id: step.movementID) {
-                    Section("Next in template") {
-                        VStack(alignment: .leading) {
-                            Text(movement.name)
-                            let remaining = step.sets - free.sets.filter { $0.movementID == step.movementID }.count
+                } else if free.sets.count < FreeLiftSession.limit {
+                    if let step = nextStep, let movement = catalog.movement(id: step.movementID) {
+                        let remaining = step.sets - free.sets.filter { $0.movementID == step.movementID }.count
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(movement.name).font(.headline).fontDesign(.serif)
                             Text("\(remaining) of \(step.sets) sets left · \(step.target)").font(.footnote).foregroundStyle(Ledger.ink2)
                         }
+                        .listRowBackground(Color.clear)
+                        .accessibilityElement(children: .combine)
+                    }
+                    Button("Log set") { edit(candidate: nil) }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .listRowBackground(Color.clear)
+                    Section {
+                        if motion.isListening {
+                            Button("Check for completed set") { motion.finishCurrentSet() }
+                        } else {
+                            Button("Retry detection") { store.listenForFreeSet() }
+                        }
+                    } footer: { Text(motion.status) }
+                } else {
+                    Text("120 sets logged. Finish this workout to start another.").font(.footnote)
+                }
+                if let last = free.sets.last, let movement = catalog.movement(id: last.movementID) {
+                    Section("Saved on Watch · set \(free.sets.count)") {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(movement.name).fontDesign(.serif)
+                            Text(Format.summary(last.values, fields: FreeLiftSession.fields(for: movement.trackingMode), unit: store.freeUnit))
+                                .font(.footnote).foregroundStyle(Ledger.ink2)
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                 }
                 if workout.phase == .idle {
@@ -153,6 +163,15 @@ struct FreeLiftLiveView: View {
                 suggestions = rankedSuggestions(for: pending)
                 rankedCandidateID = id
                 scroll.scrollTo(id, anchor: .top)
+            }
+        }
+        .toolbar {
+            if let last = free.sets.last {
+                ToolbarItem(placement: .topBarTrailing) {
+                    CornerButton(symbol: "arrow.uturn.backward", label: "Undo last set") {
+                        store.undoFreeSet(last.id, workoutID: session.id)
+                    }
+                }
             }
         }
         .onAppear { if draft == nil { store.listenForFreeSet() } }
@@ -176,7 +195,7 @@ struct FreeLiftLiveView: View {
            let values = FreeLiftSession.quickLogValues(for: best, mode: movement.trackingMode,
                                                         lastValues: store.lastFreeValues(for: movement.id)) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(movement.name).font(.headline)
+                Text(movement.name).font(.headline).fontDesign(.serif)
                 HStack(spacing: 4) {
                     quickField(Format.number(Double(best.reps)), label: movement.perSide ? "Est. / side" : "Est. reps",
                                accessibility: "Edit estimated repetitions", prop: "reps", candidate: candidate)
@@ -288,7 +307,7 @@ private struct FreeLiftReview: View {
                     ForEach(fields.filter { $0.prop != draft.focusedField }, id: \.prop) { field in
                         tile(field)
                     }
-                } header: { Text(selected.name) }
+                } header: { Text(selected.name).fontDesign(.serif).textCase(nil) }
                   footer: { Text("Tap a value and turn the Crown.") }
                 if draft.candidate == nil, let exercise = RepMotionExercise(name: selected.name),
                    exercise.supportsTempo, let reps = fields.first(where: { $0.prop == "reps" }) {
@@ -313,15 +332,22 @@ private struct FreeLiftReview: View {
                     }
                 }
                 if let problem { Text(problem).font(.footnote) }
-                Button("Confirm set") { confirm(selected) }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(!FreeLiftSession.valid(stored, mode: selected.trackingMode))
                 if !FreeLiftSession.valid(stored, mode: selected.trackingMode) {
                     Text("Enter the required values to confirm.").font(.footnote).foregroundStyle(Ledger.ink2)
                 }
                 Button("Change movement") { showingLibrary = true }
             } else {
                 Button("Choose movement") { showingLibrary = true }
+            }
+        }
+        // Confirm set stays put while the values above it scroll, like Log
+        // set on a planned lift.
+        .safeAreaInset(edge: .bottom, spacing: 4) {
+            if let selected {
+                Button("Confirm set") { confirm(selected) }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!FreeLiftSession.valid(stored, mode: selected.trackingMode))
+                    .background(alignment: .top) { BottomBarFade() }
             }
         }
         .navigationTitle(draft.candidate == nil ? "Log set" : "Review set")
@@ -440,7 +466,7 @@ private struct FreeLiftMovementPicker: View {
     private func row(_ movement: FreeLiftMovement) -> some View {
         Button { select(movement) } label: {
             VStack(alignment: .leading) {
-                Text(movement.name)
+                Text(movement.name).fontDesign(.serif)
                 Text(movement.equipment).font(.footnote).foregroundStyle(Ledger.ink2)
             }
         }

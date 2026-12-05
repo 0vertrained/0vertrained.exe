@@ -49,7 +49,7 @@ if [ "$(uname -s)" = Darwin ]; then
     for source in ios/App/WatchApp/MotionRecorder.swift ios/App/App/MotionRecordingInbox.swift; do
         sed -E '/^import (CoreMotion|WatchConnectivity|WatchKit)$/d' "$source" > "$out/$(basename "$source")"
     done
-    swiftc -D DEBUG -D MOTION_RECORDER "$recording" "$private" ios/App/Shared/FreeLiftQueue.swift ios/App/WatchApp/FreeLiftCatalog.swift "$zones" ios/App/Shared/RehearsalCourse.swift ios/App/Shared/RunWorkout.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/FreeLiftMotion.swift ios/App/WatchApp/FreeLiftSession.swift ios/App/WatchApp/LiftJournal.swift "$catalog" "$tempo" "$profile" "$out/MotionRecorder.swift" "$out/MotionRecordingInbox.swift" ios/Tests/MotionRecorderTests.swift -o "$out/motion-recorder"
+    swiftc -D DEBUG -D MOTION_RECORDER "$recording" "$private" ios/App/Shared/FreeLiftQueue.swift ios/App/WatchApp/FreeLiftCatalog.swift "$zones" ios/App/Shared/RehearsalCourse.swift ios/App/Shared/RunWorkout.swift ios/App/WatchApp/Plan.swift ios/App/WatchApp/FreeLiftMotion.swift ios/App/WatchApp/FreeLiftSession.swift ios/App/WatchApp/LiftJournal.swift "$catalog" "$tempo" "$profile" ios/App/WatchApp/MotionAccess.swift "$out/MotionRecorder.swift" "$out/MotionRecordingInbox.swift" ios/Tests/MotionRecorderTests.swift -o "$out/motion-recorder"
     "$out/motion-recorder"
     # The bench that replays recordings through the detectors, and its entry point.
     swiftc -D DEBUG -D MOTION_RECORDER "$recording" "$private" "$catalog" "$tempo" "$profile" "$vertical" ios/App/WatchApp/RepMotionDetector.swift ios/App/WatchApp/FreeLiftMotion.swift ios/Bench/MotionBench.swift ios/Tests/MotionBenchTests.swift -o "$out/motion-bench"

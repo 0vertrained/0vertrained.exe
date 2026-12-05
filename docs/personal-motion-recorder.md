@@ -7,7 +7,7 @@ The **App Personal** and **WatchApp Personal** Xcode schemes are development bui
 On the Watch, for each lifting workout, planned or Free lifting, from the moment the workout opens to the moment it ends:
 
 - Motion samples at 50 Hz: Core Motion's timestamp, gravity, user acceleration and rotation rate.
-- Core Motion's activity updates (stationary, walking, running and so on), for the whole workout. The public app only asks for these while Free lifting is listening for a set. Both use the existing Motion & Fitness permission.
+- Core Motion's activity updates (stationary, walking, running and so on), for the whole workout. The public app only asks for these while Free lifting is listening for a set. Both use the existing Motion & Fitness permission. While it is off for the app, nothing is recorded.
 - The taps you already make, each stamped on the samples' clock. There are no new buttons to press:
   - workout start and end, each exercise you open, and the moment a workout becomes Free lifting
   - rep counter: Start, the moment counting began, Finish with the detected count, the count you confirmed, and a counter that gave up with an error

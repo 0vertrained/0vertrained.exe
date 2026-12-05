@@ -62,6 +62,14 @@ final class CMMotionActivityManager {
     func stopActivityUpdates() {}
 }
 
+// MARK: - Motion & Fitness
+
+/// A Watch reads the athlete's answer from Core Motion, so only the Watch
+/// build has `current`. Here the fixture gives the answer.
+extension MotionAccess {
+    static var current = MotionAccess.allowed
+}
+
 // MARK: - WatchKit
 
 final class WKInterfaceDevice {
@@ -373,6 +381,41 @@ struct MotionRecorderTests {
         reset()
     }
 
+    // MARK: - Motion & Fitness
+
+    static func staysOffWithoutMotionAccess() throws {
+        // Off when the workout opens: nothing is recorded, the sensors stay
+        // off, and the row says why.
+        MotionAccess.current = .off
+        begin()
+        precondition(names(watch).isEmpty && !recorder.status.recording && recorder.status.stopped, "\(recorder.status)")
+        precondition(recorder.status.problem == MotionAccess.offText && CMMotionManager.made[0].handler == nil)
+        finish()
+        precondition(names(watch).isEmpty && WCSession.default.files.isEmpty && !recorder.status.stopped)
+        reset()
+
+        // Turned off during a recording: the next change of readers stops the sensors.
+        MotionAccess.current = .allowed
+        begin()
+        precondition(recorder.status.recording && recorder.status.problem == nil && CMMotionManager.made[0].handler != nil)
+        MotionAccess.current = .off
+        let feed = MotionRecorderFeed("fixture")
+        feed.startDeviceMotionUpdates(to: OperationQueue()) { _, _ in }
+        feed.stopDeviceMotionUpdates()
+        settle()
+        precondition(CMMotionManager.made[0].handler == nil, "the sensors stopped")
+        finish()
+        reset()
+
+        // Before the athlete has answered it records: only a no stops it.
+        MotionAccess.current = .notAsked
+        begin()
+        precondition(names(watch).count == 1 && recorder.status.recording && CMMotionManager.made[0].handler != nil)
+        finish()
+        reset()
+        MotionAccess.current = .allowed
+    }
+
     // MARK: - Delete recordings
 
     /// One finished recording whose transfer the system has already carried
@@ -470,7 +513,8 @@ struct MotionRecorderTests {
         try records()
         precondition(FileManager.default.fileExists(atPath: watch.path), "the recorder wrote where this fixture looks")
         try stopsWhenAWriteFails()
+        try staysOffWithoutMotionAccess()
         try deletes()
-        print("Motion recorder workout recording, hand-over and receipt, failed writes, status and delete request fixtures passed")
+        print("Motion recorder workout recording, hand-over and receipt, failed writes, Motion & Fitness off, status and delete request fixtures passed")
     }
 }

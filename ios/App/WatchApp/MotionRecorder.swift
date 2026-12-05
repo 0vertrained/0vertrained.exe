@@ -108,6 +108,13 @@ final class MotionRecorder: ObservableObject {
     private func begin(_ session: LiftJournal.Session) {
         workoutID = session.id
         freeLifting = session.free != nil
+        // With Motion & Fitness off for the app no wrist motion is read, and
+        // that includes this recorder: the workout gets no recording.
+        guard recordingAllowed else {
+            report(MotionAccess.offText)
+            refreshStatus()
+            return
+        }
         let url = store.directory.appendingPathComponent(MotionRecordingStore.name(start: Date(), workoutID: session.id))
         var header = fields("recording_start")
         header.merge(battery()) { $1 }
@@ -251,8 +258,13 @@ final class MotionRecorder: ObservableObject {
 
     // MARK: - Samples
 
+    /// Only the athlete's no stops a recording, as it stops the rep counter:
+    /// nothing is recorded while Motion & Fitness is off for the app.
+    private var recordingAllowed: Bool { MotionAccess.current.step(canAsk: false) != .stop }
+
     private func switchSensors() {
-        let recording = workoutID != nil
+        // Checked on every switch, not only when the workout began.
+        let recording = workoutID != nil && recordingAllowed
         if (recording || motionFeeds > 0) != motionOn {
             motionOn.toggle()
             if motionOn {
