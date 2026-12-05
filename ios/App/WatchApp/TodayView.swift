@@ -3,6 +3,11 @@ import SwiftUI
 /// Today's lifts from the phone, the workout's clock and heart rate while it
 /// runs, and the way into each exercise. A planned run opens in the Workout
 /// app, which runs it with its own screens and alerts.
+///
+/// What comes next in the day leads the list, with the screen's one filled
+/// button: Start, then Continue once the workout runs. Each exercise is a
+/// row of two lines. A run that isn't next is a row too, whose start
+/// buttons are a tap away, so they don't fill the first screen.
 struct TodayView: View {
     @EnvironmentObject private var store: SessionStore
     @EnvironmentObject private var workout: WorkoutManager
@@ -28,6 +33,7 @@ struct TodayView: View {
                 List {
                     Text("No scheduled workout on this Watch today.").foregroundStyle(Ledger.ink2)
                     freeLiftEntry
+                    syncNote
                     #if MOTION_RECORDER && DEBUG
                     MotionRecorderLink()
                     #endif
@@ -50,13 +56,6 @@ struct TodayView: View {
         .sheet(isPresented: $startingFreeLift) {
             NavigationStack { FreeLiftStartView { startingFreeLift = false } }
         }
-        .safeAreaInset(edge: .bottom) {
-            if store.unsyncedCount > 0 && !cardioWorkout.isActive {
-                Text("Saved on Watch · \(store.unsyncedCount) awaiting iPhone")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).allowsHitTesting(false)
-            }
-        }
         .navigationDestination(for: ExerciseKey.self) { key in
             SetLoggerView(key: key)
         }
@@ -69,8 +68,33 @@ struct TodayView: View {
     }
 
     private var navigationTitle: String {
+        if cardioWorkout.isActive { return cardioWorkout.record?.spec.name ?? "Cardio" }
         guard let plan = store.today else { return "0VERTRAINED" }
-        return plan.sessions.count == 1 ? plan.sessions[0].title : (plan.title ?? "Today")
+        return plan.sessions.count == 1 ? Self.split(plan.sessions[0].title).name : (plan.title ?? "Today")
+    }
+
+    /// A session title such as "Upper B — Pull + Biceps" in two parts: the
+    /// name, which fits the title on one line, and the focus, which heads
+    /// the session's exercises.
+    static func split(_ title: String) -> (name: String, focus: String?) {
+        guard let dash = title.range(of: " — ") else { return (title, nil) }
+        let name = title[..<dash.lowerBound].trimmingCharacters(in: .whitespaces)
+        let focus = title[dash.upperBound...].trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? (title, nil) : (name, focus.isEmpty ? nil : focus)
+    }
+
+    /// Sets saved here that the iPhone hasn't taken yet, at the end of the
+    /// list, where it doesn't cover a row.
+    @ViewBuilder
+    private var syncNote: some View {
+        if store.unsyncedCount > 0 {
+            Text("Saved on Watch · \(store.unsyncedCount) awaiting iPhone")
+                .font(.caption2)
+                .foregroundStyle(Ledger.ink2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+        }
     }
 
     @ViewBuilder
@@ -83,80 +107,133 @@ struct TodayView: View {
     }
 
     private func list(_ plan: WatchPlan) -> some View {
-        List {
-            if plan.sessions.isEmpty && plan.cardioWorkouts.isEmpty && plan.rehearsal?.valid != true {
+        let lifting = workout.phase != .idle || store.activeLift != nil
+        // The program's next item, unless a lift is under way.
+        let next = lifting ? nil : store.actionSlot(in: plan, matching: nil)
+        let runFirst = next.flatMap { slot in plan.cardioWorkouts.first { "cardio:" + $0.id == slot } }
+        let course = plan.rehearsal.flatMap { $0.valid ? $0 : nil }
+        let courseFirst = course != nil && next?.hasPrefix("rehearsal:") == true
+        return List {
+            if plan.sessions.isEmpty && plan.cardioWorkouts.isEmpty && course == nil {
                 Label("Nothing planned today", systemImage: "moon.zzz").foregroundStyle(Ledger.ink2)
             }
-            if let reason = plan.adaptationReason, !reason.isEmpty {
-                Text(reason).font(.footnote).foregroundStyle(Ledger.ink2)
-            }
-            if let course = plan.rehearsal, course.valid {
-                Section("Race rehearsal") {
-                    NavigationLink {
-                        RehearsalPreview(course: course)
-                    } label: {
-                        Label(course.name, systemImage: "map")
-                    }
+            if let run = runFirst {
+                Section("Next") {
+                    RunRow(run: run, lifting: lifting)
                 }
+            } else if courseFirst, let course {
+                rehearsalSection(course)
             }
-            let runs = plan.cardioWorkouts
-            if !runs.isEmpty {
-                Section {
-                    ForEach(runs) { run in
-                        RunRow(run: run, lifting: workout.phase != .idle || store.activeLift != nil)
-                    }
-                } header: {
-                    Text("Cardio")
-                }
-            }
+            let reason = plan.adaptationReason.flatMap { $0.isEmpty ? nil : $0 }
             if !plan.sessions.isEmpty {
                 Section {
-                    workoutRow
-                    if let key = store.activeLift?.exercise, let exercise = plan.exercise(key) {
-                        NavigationLink(value: key) {
-                            Label(store.rest == nil ? "Resume \(exercise.display)" : "Resume rest", systemImage: "arrow.uturn.forward")
-                        }
-                    }
+                    workoutRow(plan, prominent: runFirst == nil && !courseFirst)
+                } footer: {
+                    // Why today's numbers changed, under the button that starts them.
+                    if let reason { Text(reason) }
                 }
+            } else if let reason {
+                Text(reason)
+                    .font(.footnote)
+                    .foregroundStyle(Ledger.ink2)
+                    .listRowBackground(Color.clear)
             }
-            freeLiftEntry
             ForEach(plan.sessions) { session in
                 Section {
-                    if store.activeLift != nil && !session.movableStretches.isEmpty {
-                        NavigationLink("Reorder exercises") { WorkoutOrderView(section: session.id) }
-                    }
                     ForEach(session.exercises, id: \.name) { exercise in
                         let key = ExerciseKey(session: session.id, name: exercise.name)
                         NavigationLink(value: key) {
-                            ExerciseRow(exercise: exercise, sets: store.sets(for: key), unit: plan.liftingUnit)
+                            ExerciseRow(exercise: exercise, sets: store.sets(for: key), unit: plan.liftingUnit, pair: pairLabel(key, in: plan))
+                        }
+                    }
+                    if store.activeLift != nil && !session.movableStretches.isEmpty {
+                        NavigationLink {
+                            WorkoutOrderView(section: session.id)
+                        } label: {
+                            Label("Reorder", systemImage: "arrow.up.arrow.down")
+                                .foregroundStyle(Ledger.ink2)
                         }
                     }
                 } header: {
-                    if plan.sessions.count > 1 {
-                        Text(session.title)
+                    if let header = plan.sessions.count > 1 ? session.title : Self.split(session.title).focus {
+                        Text(header)
                     }
                 }
             }
+            let laterRuns = plan.cardioWorkouts.filter { $0.id != runFirst?.id }
+            if !laterRuns.isEmpty {
+                Section("Cardio") {
+                    ForEach(laterRuns) { run in
+                        NavigationLink {
+                            List { RunRow(run: run, lifting: lifting) }
+                                .navigationTitle("Cardio")
+                        } label: {
+                            RunSummaryRow(run: run)
+                        }
+                    }
+                }
+            }
+            if !courseFirst, let course {
+                rehearsalSection(course)
+            }
+            freeLiftEntry
             if workout.phase == .running || (store.activeLift != nil && workout.phase == .idle) {
                 Section {
                     Button("End workout", role: .destructive) { confirmingEnd = true }
                 }
             }
+            syncNote
             #if MOTION_RECORDER && DEBUG
             MotionRecorderLink()
             #endif
         }
     }
 
+    private func rehearsalSection(_ course: RehearsalCourse) -> some View {
+        Section("Race rehearsal") {
+            NavigationLink {
+                RehearsalPreview(course: course)
+            } label: {
+                Label(course.name, systemImage: "map")
+            }
+        }
+    }
+
+    /// "A1" or "A2" for an exercise in a superset.
+    private func pairLabel(_ key: ExerciseKey, in plan: WatchPlan) -> String? {
+        guard let leader = plan.pairLeader(for: key) else { return nil }
+        return leader == key ? "A1" : "A2"
+    }
+
+    /// Where Continue goes: the exercise in hand (its rest, if one is
+    /// running), the next with a set left once it's done, or, before any,
+    /// the first.
+    private func continueKey(_ plan: WatchPlan) -> ExerciseKey? {
+        if let key = store.activeLift?.exercise, plan.exercise(key) != nil {
+            if store.rest != nil || store.nextOpenSet(for: key) != nil { return key }
+            return store.nextExercise(after: key) ?? key
+        }
+        return plan.keys.first { plan.exercise($0)?.skipped != true && store.nextOpenSet(for: $0) != nil }
+    }
+
+    /// The lifting workout's place in the list. Before it starts, Start is
+    /// the filled button, unless a run or rehearsal comes first today.
+    /// While it runs, its clock and heart rate, and Continue.
     @ViewBuilder
-    private var workoutRow: some View {
+    private func workoutRow(_ plan: WatchPlan, prominent: Bool) -> some View {
         switch workout.phase {
         case .idle:
             VStack(spacing: 6) {
-                Button { workout.start() } label: {
-                    Label(store.activeLift == nil ? "Start workout" : "Start Health tracking", systemImage: "figure.strengthtraining.traditional")
+                if store.activeLift != nil, let key = continueKey(plan) {
+                    continueButton(key, in: plan)
                 }
-                .buttonStyle(PrimaryButtonStyle())
+                // Words alone, so the label fits one line on the smallest Watch.
+                let start = Button(store.activeLift == nil ? "Start workout" : "Start Health tracking") { workout.start() }
+                if prominent && store.activeLift == nil {
+                    start.buttonStyle(PrimaryButtonStyle())
+                } else {
+                    start.buttonStyle(SecondaryButtonStyle())
+                }
                 if let problem = workout.problem {
                     Text(problem)
                         .font(.footnote)
@@ -171,28 +248,59 @@ struct TodayView: View {
                 .accessibilityLabel("Starting the workout")
                 .listRowBackground(Color.clear)
         case .running, .ending:
-            HStack {
-                if let start = workout.startDate {
-                    Text(start, style: .timer)
-                        .fontDesign(.monospaced)
-                        .accessibilityLabel("Workout time")
-                }
-                Spacer(minLength: 4)
-                if let heartRate = workout.heartRate {
-                    Label {
-                        Text("\(Int(heartRate.rounded()))")
+            VStack(spacing: 6) {
+                HStack {
+                    if let start = workout.startDate {
+                        Text(start, style: .timer)
                             .fontDesign(.monospaced)
-                    } icon: {
-                        Image(systemName: "heart.fill")
-                            .foregroundStyle(Ledger.stop)
+                            .accessibilityLabel("Workout time")
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Heart rate \(Int(heartRate.rounded())) beats per minute")
+                    Spacer(minLength: 4)
+                    if let heartRate = workout.heartRate {
+                        Label {
+                            Text("\(Int(heartRate.rounded()))")
+                                .fontDesign(.monospaced)
+                        } icon: {
+                            Image(systemName: "heart.fill")
+                                .foregroundStyle(Ledger.stop)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Heart rate \(Int(heartRate.rounded())) beats per minute")
+                    }
+                }
+                .font(.headline)
+                .foregroundStyle(Ledger.ink)
+                .padding(.horizontal, 4)
+                if let key = continueKey(plan) {
+                    continueButton(key, in: plan)
                 }
             }
-            .font(.headline)
-            .foregroundStyle(Ledger.ink)
+            .listRowBackground(Color.clear)
         }
+    }
+
+    /// The filled button while a lift is under way: back to the set in hand,
+    /// or its rest, with the time left.
+    private func continueButton(_ key: ExerciseKey, in plan: WatchPlan) -> some View {
+        Button { store.actionExercise = key } label: {
+            VStack(spacing: 0) {
+                if let rest = store.rest {
+                    HStack(spacing: 4) {
+                        Text("Rest")
+                        Text(timerInterval: min(Date(), rest.endsAt)...rest.endsAt, countsDown: true)
+                            .fontDesign(.monospaced)
+                    }
+                } else {
+                    Text("Continue")
+                }
+                Text(plan.exercise(key)?.display ?? "")
+                    .font(.footnote)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .buttonStyle(PrimaryButtonStyle())
+        .accessibilityLabel(store.rest == nil ? "Continue \(plan.exercise(key)?.display ?? "")" : "Back to the rest")
     }
 
     private func endWorkout() {
@@ -204,25 +312,36 @@ struct TodayView: View {
     }
 }
 
+/// An exercise in the list: its name, then one line on where it stands,
+/// such as "2/4 · 185 × 6". A finished one steps back in grey with a tick.
 struct ExerciseRow: View {
     let exercise: PlanExercise
     let sets: [SetState]
     let unit: LiftingUnit
+    /// "A1" or "A2" in a superset.
+    var pair: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var doneCount: Int { sets.filter(\.done).count }
     private var complete: Bool { !sets.isEmpty && doneCount == sets.count }
+    private var skipped: Bool { exercise.skipped == true && doneCount == 0 }
+    private var nextSummary: String {
+        sets.first { !$0.done }.map { Format.summary($0.values, fields: exercise.fields, unit: unit) } ?? ""
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(exercise.display)
                     .font(.headline)
                     .fontDesign(.serif)
-                    .lineLimit(2)
+                    .foregroundStyle(complete || skipped ? Ledger.ink2 : Ledger.ink)
+                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 Text(status)
                     .font(.footnote)
                     .foregroundStyle(Ledger.ink2)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                    .minimumScaleFactor(0.8)
             }
             Spacer(minLength: 0)
             if complete {
@@ -232,17 +351,49 @@ struct ExerciseRow: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
+        .padding(.vertical, 1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(exercise.display)
+        .accessibilityValue(spokenStatus)
     }
 
     private var status: String {
-        if exercise.skipped == true && doneCount == 0 { return "Skipped" }
-        if complete { return "Done, \(sets.count) sets" }
-        let next = sets.first { !$0.done }
-        let summary = next.map { Format.summary($0.values, fields: exercise.fields, unit: unit) } ?? ""
-        let progress = "\(doneCount) of \(sets.count) sets"
-        return summary.isEmpty ? progress : "\(progress) · next \(summary)"
+        let lead = pair.map { "\($0) · " } ?? ""
+        if skipped { return lead + "Skipped" }
+        if complete { return lead + "\(sets.count) sets done" }
+        let progress = doneCount == 0 ? "\(sets.count) sets" : "\(doneCount)/\(sets.count)"
+        return lead + (nextSummary.isEmpty ? progress : "\(progress) · \(nextSummary)")
+    }
+
+    private var spokenStatus: String {
+        let lead = pair.map { "\($0), " } ?? ""
+        if skipped { return lead + "skipped" }
+        if complete { return lead + "done, \(sets.count) sets" }
+        let progress = "\(doneCount) of \(sets.count) sets done"
+        return lead + (nextSummary.isEmpty ? progress : "\(progress), next \(nextSummary)")
+    }
+}
+
+/// A planned run in the list when it isn't next: what it is, in two lines.
+/// Its start buttons are on the screen it opens.
+struct RunSummaryRow: View {
+    let run: RunSpec
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(run.name)
+                .font(.headline)
+                .foregroundStyle(Ledger.ink)
+                .lineLimit(2)
+            if let summary = run.summary, !summary.isEmpty {
+                Text(summary)
+                    .font(.footnote)
+                    .foregroundStyle(Ledger.ink2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .padding(.vertical, 1)
     }
 }
 
@@ -266,11 +417,10 @@ struct RunRow: View {
                     .font(.footnote)
                     .foregroundStyle(Ledger.ink2)
             }
-            Button { open() } label: {
-                Label(RunWorkout.plan(for: run) == nil ? "Start cardio" : "Start in Workout", systemImage: "play.fill")
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(opening || lifting || cardio.isActive)
+            // Words alone, like Start workout, so the label fits one line.
+            Button(RunWorkout.plan(for: run) == nil ? "Start cardio" : "Start in Workout") { open() }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(opening || lifting || cardio.isActive)
             if #available(watchOS 27.0, *), RunWorkout.plan(for: run) != nil {
                 Button("Track with live zones") {
                     problem = nil

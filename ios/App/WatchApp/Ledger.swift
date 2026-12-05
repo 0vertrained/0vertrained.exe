@@ -52,14 +52,17 @@ struct PrimaryButtonStyle: ButtonStyle {
     }
 }
 
-/// A quieter button: outlined, for the actions beside the main one.
+/// A quieter button: outlined, for the actions beside the main one. Beside
+/// a primary button it takes the primary's 48 points, so the row lines up.
 struct SecondaryButtonStyle: ButtonStyle {
+    var minHeight: CGFloat = 44
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
             .foregroundStyle(Ledger.ink)
-            .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.horizontal, minHeight > 44 ? 10 : 6)
+            .frame(maxWidth: .infinity, minHeight: minHeight)
             .background(
                 configuration.isPressed ? Ledger.line : Ledger.surface,
                 in: RoundedRectangle(cornerRadius: Ledger.corner, style: .continuous)
@@ -104,6 +107,42 @@ struct ChoiceButtonStyle: ButtonStyle {
     }
 }
 
+/// A symbol button for a top corner, drawn like the system's back button
+/// opposite it: a light symbol on a dark circle. The app's ink tint would
+/// fill the circle in the symbol's own colour and hide it.
+struct CornerButton: View {
+    let symbol: String
+    let label: String
+    var hint = ""
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .foregroundStyle(Ledger.ink)
+        }
+        .tint(Ledger.surface)
+        .accessibilityLabel(label)
+        .accessibilityHint(hint)
+    }
+}
+
+/// Behind a control pinned to the bottom of a scrolling screen: black, and
+/// fading out just above it, so what scrolls underneath doesn't show through.
+struct BottomBarFade: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
+                .frame(height: 8)
+            Color.black
+        }
+        .padding(.top, -8)
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// One number of a set, turned with the Digital Crown when it has focus.
 struct ValueTile: View {
     let field: PlanField
@@ -124,9 +163,9 @@ struct ValueTile: View {
                 .minimumScaleFactor(0.8)
         }
         .foregroundStyle(Ledger.ink)
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
         .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, minHeight: 60)
+        .frame(maxWidth: .infinity, minHeight: 56)
         .background(Ledger.surface, in: RoundedRectangle(cornerRadius: Ledger.corner, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Ledger.corner, style: .continuous)
