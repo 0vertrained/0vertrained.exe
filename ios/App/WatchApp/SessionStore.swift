@@ -18,7 +18,14 @@ final class SessionStore: NSObject, ObservableObject {
     @Published private(set) var week: WatchWeek?
     /// The date today's plan is for; moves on at midnight.
     @Published private(set) var dayKey = SessionStore.dateKey(Date())
+    #if MOTION_RECORDER && DEBUG
+    // The personal build's recorder keeps one recording per open workout.
+    @Published private var journal = LiftJournal() {
+        didSet { MotionRecorder.shared.follow(journal.active) }
+    }
+    #else
     @Published private var journal = LiftJournal()
+    #endif
     typealias Rest = LiftJournal.Rest
     var rest: Rest? { journal.rest }
     var pending: [PendingSet] { journal.pending }
@@ -111,6 +118,10 @@ final class SessionStore: NSObject, ObservableObject {
             self.journal.active?.free?.pending = candidate
             self.journal.active?.free?.pendingAt = self.timestamp.string(from: Date())
             self.persist()
+            #if MOTION_RECORDER && DEBUG
+            MotionRecorder.shared.stamp("free_candidate", ["candidate": candidate.id.uuidString, "reps": candidate.reps,
+                                                           "seconds": candidate.durationSeconds, "rhythm": candidate.rhythm])
+            #endif
             WKInterfaceDevice.current().play(.click)
         }
         restore()
@@ -228,6 +239,9 @@ final class SessionStore: NSObject, ObservableObject {
         journal.active?.free?.pending = nil
         journal.active?.free?.pendingAt = nil
         persist()
+        #if MOTION_RECORDER && DEBUG
+        MotionRecorder.shared.stamp("free_discarded", ["candidate": id.uuidString])
+        #endif
         listenForFreeSet()
     }
 
@@ -244,6 +258,12 @@ final class SessionStore: NSObject, ObservableObject {
         journal.active?.free = free
         queueFreeSnapshot(at: now)
         guard persist() else { journal = before; return false }
+        #if MOTION_RECORDER && DEBUG
+        MotionRecorder.shared.stamp("free_confirmed", [
+            "set": set.id, "movement": movement.id, "name": movement.name, "values": values,
+            "candidate": candidateID?.uuidString, "detected": candidateID == nil ? nil : candidate?.reps,
+            "counter": motionReview != nil])
+        #endif
         if let candidate, let reps = values["reps"], movement.motionFamily != nil {
             freeMotion.learn(candidate, movementID: movement.id, confirmedReps: Int(reps), owner: owner)
         } else if let motionReview, motionReview.exercise == RepMotionExercise(name: movement.name),
@@ -269,6 +289,9 @@ final class SessionStore: NSObject, ObservableObject {
         journal.active?.free = free
         queueFreeSnapshot(at: Date())
         guard persist() else { journal = before; return }
+        #if MOTION_RECORDER && DEBUG
+        MotionRecorder.shared.stamp("undo", ["target": id])
+        #endif
         if let uuid = UUID(uuidString: id) { FreeLiftMotionMemory.forget(candidateID: uuid, owner: owner) }
         if let movement = FreeLiftCatalog.bundled.movement(id: last.movementID) {
             RepCalibrationStore(defaults: defaults).undo(setID: id, owner: owner, exerciseName: movement.name)
@@ -397,7 +420,7 @@ final class SessionStore: NSObject, ObservableObject {
         let now = Date()
         let at = timestamp.string(from: now)
         exercise.sets[setIndex].done = true
-        exercise.sets[setIndex].values = values
+        exercise.sets[setIndex].replaceValues(values)
         exercise.sets[setIndex].watchEventID = id
         exercise.sets[setIndex].completedAt = at
         session.plan.sessions[section].exercises[row] = exercise
@@ -415,7 +438,7 @@ final class SessionStore: NSObject, ObservableObject {
     func setNextMirrorTarget(_ key: ExerciseKey, index: Int, values: [String: Double]) -> Bool {
         guard var lift = journal.active, nextOpenSet(for: key)?.index == index else { return false }
         lift.plan.mutateExercise(key) { exercise in
-            exercise.sets[index].values = values
+            exercise.sets[index].replaceValues(values)
             exercise.sets[index].source = "target"
             exercise.sets[index].sourceLabel = "Bench display"
         }
@@ -481,6 +504,9 @@ final class SessionStore: NSObject, ObservableObject {
             saveFailed = true
             return false
         }
+        #if MOTION_RECORDER && DEBUG
+        MotionRecorder.shared.stamp(sent: event)
+        #endif
         flush()
         return true
     }
@@ -553,6 +579,9 @@ final class SessionStore: NSObject, ObservableObject {
     func startRest(seconds: Int, next: String?) {
         journal.rest = Rest(endsAt: Date().addingTimeInterval(TimeInterval(seconds)), seconds: seconds, next: next)
         persist()
+        #if MOTION_RECORDER && DEBUG
+        MotionRecorder.shared.stamp("rest_start", ["seconds": seconds, "next": next])
+        #endif
         scheduleRestEnd()
     }
 
@@ -790,6 +819,10 @@ extension SessionStore: WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
+        #if MOTION_RECORDER && DEBUG
+        // A recording stays until the iPhone says it has stored it.
+        if MotionRecorder.shared.finished(fileTransfer, error: error) { return }
+        #endif
         try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)
     }
 
@@ -812,6 +845,9 @@ extension SessionStore: WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        #if MOTION_RECORDER && DEBUG
+        if MotionRecorder.shared.stored(userInfo) { return }
+        #endif
         if let owner = userInfo["eraseOwner"] as? String, UUID(uuidString: owner) != nil {
             DispatchQueue.main.async { self.eraseAccount(owner) }
             return

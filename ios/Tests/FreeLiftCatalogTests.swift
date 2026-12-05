@@ -10,6 +10,17 @@ struct FreeLiftCatalogTests {
         for old in RepMotionExercise.allCases {
             precondition(byName[old.displayName]?.motionFamily != nil, "Missing motion family for " + old.displayName)
         }
+        // A catalog lift opens its own counter or none: Free lifting looks the
+        // counter up by this name. A search alias may open no counter, but never
+        // another lift's calibration.
+        for movement in catalog.movements {
+            let counter = RepMotionExercise(name: movement.name)
+            precondition(counter == nil || counter?.rawValue == movement.name, "Opens another lift's counter: " + movement.name)
+            for alias in movement.aliases {
+                let match = RepMotionExercise(name: alias)
+                precondition(match == nil || match == counter, "Alias opens another lift's counter: " + alias)
+            }
+        }
         for workout in catalog.workouts {
             precondition(!workout.steps.isEmpty && workout.movementIDs.count == Set(workout.movementIDs).count)
             for step in workout.steps {

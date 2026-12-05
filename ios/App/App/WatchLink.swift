@@ -306,6 +306,9 @@ extension WatchLink: WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        #if MOTION_RECORDER && DEBUG
+        if MotionRecordingInbox.handle(userInfo) { return }
+        #endif
         if let data = userInfo["freeLiftQueueReceipt"] as? Data {
             queue.async { self.acceptQueueReceipt(data) }
             return
@@ -325,6 +328,9 @@ extension WatchLink: WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        #if MOTION_RECORDER && DEBUG
+        if MotionRecordingInbox.receive(file) { return }
+        #endif
         guard file.metadata?["batchID"] != nil, let data = try? Data(contentsOf: file.fileURL),
               let events = try? JSONDecoder().decode([String].self, from: data) else { return }
         receiveBatch(events)

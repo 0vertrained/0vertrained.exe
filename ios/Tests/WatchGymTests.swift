@@ -34,6 +34,22 @@ struct WatchGymTests {
         precondition(metric.displayedValues(["weight": 100, "reps": 8]) == ["weight": 45.36, "reps": 8])
         let mirror = metric.storedValues(["weight": 45.36, "assistance": 20, "reps": 7], preserving: ["weight": 100, "assistance": 50, "reps": 8])
         precondition(mirror == ["weight": 100, "assistance": metric.pounds(20), "reps": 7])
+        // It returns only the keys it was given. The numbers it is asked to
+        // preserve can carry a reps left, which a set logged from the iPhone
+        // live view must not pick up.
+        precondition(metric.storedValues(["reps": 8], preserving: ["reps": 7, "rir": 2]) == ["reps": 8])
+        // The iPhone live view is sent the numbers of the lift's own fields in
+        // the athlete's unit, and not the reps left the set keeps beside them.
+        let load = PlanField(prop: "weight", label: "Weight in pounds", unit: "lb", step: 5, max: 1500, required: true)
+        let count = PlanField(prop: "reps", label: "Reps", unit: "reps", step: 1, max: 100, required: true)
+        let press = PlanExercise(name: "Press", display: "Press", targetRir: "2", restSeconds: 90, fields: [load, count], sets: [])
+        precondition(press.fieldValues(["weight": 100, "reps": 8, "rir": 3]) == ["weight": 100, "reps": 8])
+        precondition(metric.displayedValues(press.fieldValues(["weight": 100, "reps": 8, "rir": 3])) == ["weight": 45.36, "reps": 8])
+        precondition(press.fieldValues(["reps": 8, "rir": 0]) == ["reps": 8] && press.fieldValues(["rir": 1]).isEmpty)
+        let assisted = PlanExercise(name: "Dip", display: "Dip", restSeconds: 90, fields: [field, count], sets: [])
+        precondition(assisted.fieldValues(["assistance": 50, "reps": 8, "weight": 100, "rir": 2]) == ["assistance": 50, "reps": 8])
+        // Zero is a number the athlete set, such as no assistance; dropped, the iPhone view would show the field blank.
+        precondition(assisted.fieldValues(["assistance": 0, "reps": 8, "rir": 0]) == ["assistance": 0, "reps": 8])
         let rules = BarbellRules(bar: 20, plates: [20, 15, 10, 5, 2.5, 1.25], rampMinimum: 40, increment: 2.5, emptyReps: 10, steps: [.init(fraction: 0.55, reps: 5)])
         let key = ExerciseKey(session: "am", name: "Bench")
         let lift = PlanExercise(name: "Bench", display: "Bench", restSeconds: 90, fields: [], sets: [], barbell: true)
@@ -48,8 +64,119 @@ struct WatchGymTests {
         store.toggleWarmup(key, workingWeight: 100, index: 1)
         precondition(store.today?.exercise(key)?.warmupSets?.first?.done == false)
     }
+    static func repsLeft() {
+        // Nothing is lit, and nothing would be sent, until the athlete taps.
+        var fresh = RepsLeft(stored: nil, tapped: nil)
+        precondition(fresh.selected == nil && fresh.tapped == nil && fresh.spokenValue(target: "2") == "Unrecorded, target 2")
+        fresh.tap(2)
+        precondition(fresh.tapped == 2 && fresh.selected == 2 && fresh.spokenValue(target: "2") == "2")
+        fresh.tap(0)
+        precondition(fresh.tapped == 0 && fresh.selected == 0 && fresh.spokenValue(target: "2") == "0")
+        fresh.tap(0)
+        precondition(fresh == RepsLeft(stored: nil, tapped: nil))
+        fresh.tap(4)
+        precondition(fresh.tapped == 4 && fresh.selected == 4 && fresh.spokenValue(target: "2") == "4 or more")
+        fresh.tap(7)
+        precondition(fresh.tapped == 4)
+        precondition(RepsLeft.choices.map(RepsLeft.label) == ["0", "1", "2", "3", "4+"])
+        precondition(RepsLeft.choices.map(RepsLeft.spokenLabel) ==
+            ["0 reps left", "1 rep left", "2 reps left", "3 reps left", "4 or more reps left"])
+
+        // A stored 7 lights 4+ and is left alone: only another choice is sent.
+        var stored = RepsLeft(stored: 7, tapped: nil)
+        precondition(stored.selected == 4 && stored.tapped == nil && stored.spokenValue(target: "2") == "7")
+        stored.tap(4)
+        precondition(stored.tapped == nil && stored.value == 7)
+        stored.tap(3)
+        precondition(stored.tapped == 3 && stored.selected == 3)
+        stored.tap(4)
+        precondition(stored.tapped == nil && stored.value == 7 && stored.selected == 4)
+        stored.tap(1)
+        stored.tap(1)
+        precondition(stored.tapped == nil && stored.value == 7)
+        // What the athlete tapped on this card wins over what the set carries.
+        precondition(RepsLeft(stored: 3, tapped: 0).selected == 0 && RepsLeft(stored: 10, tapped: nil).selected == 4)
+        // 0 reps left is a set taken to failure, which the phone holds like
+        // any other value. A stored 0 lights choice 0, and a tap on it takes
+        // nothing, as with any other lit stored value.
+        var failure = RepsLeft(stored: 0, tapped: nil)
+        precondition(failure.selected == 0 && failure.value == 0 && failure.spokenValue(target: "2") == "0")
+        failure.tap(0)
+        precondition(failure.tapped == nil && failure.selected == 0)
+        // A number too large to count is no reps left at all, and must not
+        // stop the app when it's read.
+        for unusable in [-1, Double.nan, Double.infinity, -Double.infinity, 1e19, 1e300, Double.greatestFiniteMagnitude] {
+            precondition(RepsLeft(stored: unusable, tapped: unusable) == RepsLeft(stored: nil, tapped: nil))
+        }
+        // A fraction, as an older phone build could send, lights the choice
+        // below it: 2.5 reps left is 2 whole ones, not 3.
+        precondition(RepsLeft(stored: 2.5, tapped: nil).stored == 2 && RepsLeft(stored: 2.5, tapped: nil).selected == 2)
+        precondition(RepsLeft(stored: 0.5, tapped: nil).selected == 0 && RepsLeft(stored: 3.9, tapped: nil).selected == 3)
+        // A fraction of 4 or more, which the phone sends as it is, counts as
+        // its whole part and lights 4+ as it does on the phone. A tap on the
+        // lit 4+ takes nothing, so the set keeps what it holds, and another
+        // choice is taken as the athlete's.
+        var above = RepsLeft(stored: 4.5, tapped: nil)
+        precondition(above.stored == 4 && above.selected == 4 && above.value == 4)
+        precondition(above.spokenValue(target: "2") == "4 or more")
+        above.tap(4)
+        precondition(above.tapped == nil)
+        above.tap(2)
+        precondition(above.tapped == 2)
+        // Only the five choices can be tapped. No screen makes another value
+        // today; one that turned up would be dropped, not sent with the set.
+        precondition(RepsLeft.choices.allSatisfy { RepsLeft(stored: nil, tapped: Double($0)).tapped == $0 })
+        for stray in [5.0, 9, 2.5, 0.5] {
+            precondition(RepsLeft(stored: 2, tapped: stray) == RepsLeft(stored: 2, tapped: nil))
+        }
+        // A choice leaves the set's numbers as they came, so the line saying
+        // where they came from stays and the row doesn't move when tapped.
+        precondition(!RepsLeft.changesNumbers([:]) && !RepsLeft.changesNumbers(["rir": 1]))
+        precondition(RepsLeft.changesNumbers(["reps": 7]) && RepsLeft.changesNumbers(["rir": 1, "weight": 105]))
+
+        // A set's own reps left stays with it through new numbers and an undo,
+        // as it does on the phone, so the reopened set lights the same choice.
+        var set = PlanSet(done: false, values: ["weight": 100, "reps": 8, "rir": 3])
+        set.replaceValues(["weight": 105, "reps": 8])
+        precondition(set.values == ["weight": 105, "reps": 8, "rir": 3])
+        set.replaceValues(["weight": 105, "reps": 7, "rir": 1])
+        precondition(set.values["rir"] == 1)
+        var plain = PlanSet(done: false, values: ["weight": 100, "reps": 8])
+        plain.replaceValues(["weight": 105, "reps": 8])
+        precondition(plain.values == ["weight": 105, "reps": 8])
+        // A reps left of 0 is kept through new numbers like any other.
+        var failed = PlanSet(done: false, values: ["weight": 100, "reps": 8, "rir": 0])
+        failed.replaceValues(["weight": 105, "reps": 8])
+        precondition(failed.values == ["weight": 105, "reps": 8, "rir": 0])
+        let logged = PlanSet(done: true, values: ["weight": 100, "reps": 8, "rir": 1], watchEventID: "effort", completedAt: "2026-11-27T00:00:00Z")
+        let later = PlanSet(done: false, values: ["weight": 100, "reps": 8])
+        let lift = PlanExercise(name: "Press", display: "Press", targetRir: "2", restSeconds: 90, fields: [], sets: [logged, later])
+        let key = ExerciseKey(session: "main", name: "Press")
+        let store = SessionStore(WatchPlan(v: 1, date: "2026-11-26", sessions: [.init(id: "main", title: "Upper", exercises: [lift])]))
+        // Each set lights its own value: the set after a logged one shows that
+        // set's numbers on the card, but not its reps left.
+        precondition(lift.repsLeft(at: 0, tapped: nil).selected == 1 && lift.repsLeft(at: 1, tapped: nil).selected == nil)
+        precondition(lift.repsLeft(at: 1, tapped: 3) == RepsLeft(stored: nil, tapped: 3) && lift.repsLeft(at: 2, tapped: nil).selected == nil)
+        // A set that holds 0 lights choice 0, not a blank.
+        let toFailure = PlanExercise(name: "Row", display: "Row", targetRir: "2", restSeconds: 90, fields: [], sets: [failed, later])
+        precondition(toFailure.repsLeft(at: 0, tapped: nil).selected == 0 && toFailure.repsLeft(at: 1, tapped: nil).selected == nil)
+        precondition(store.undoLastWatchSet() == key && store.sent.last?["type"] as? String == "undo")
+        let reopened = store.today!.exercise(key)!
+        precondition(!reopened.sets[0].done && reopened.repsLeft(at: 0, tapped: nil).selected == 1)
+        precondition(reopened.repsLeft(at: 1, tapped: nil).selected == nil)
+
+        // The phone drops a lift's sets when it's swapped, so swapping away
+        // and back doesn't light a reps left that only the Watch still has.
+        let other = PlanVariation(name: "Dumbbell Press", fields: [], sets: [later, later])
+        store.today?.mutateExercise(key) { $0.swaps = [other] }
+        store.swapExercise(key, to: other.name)
+        precondition(store.today?.exercise(key)?.display == other.name)
+        store.swapExercise(key, to: lift.name)
+        precondition(store.today?.exercise(key)?.display == lift.name && store.sets(for: key) == [later, later])
+    }
     static func main() throws {
         try metricLoads()
+        repsLeft()
         var gate = WristActionGate()
         let stale = gate.arm("set-1"), valid = gate.arm("set-2")
         precondition(gate.consume(stale, uptime: 1) == nil)

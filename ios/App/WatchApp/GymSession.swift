@@ -22,7 +22,15 @@ extension SessionStore {
         commitGymEdit(event) { day in
             day.mutateExercise(key) { current in
                 var alternatives = (current.swaps ?? []).filter { $0.name != name && $0.name != current.display }
-                alternatives.append(PlanVariation(name: current.display, fields: current.fields, sets: current.sets, barbell: current.barbell))
+                // The phone drops the lift's sets on a swap, and any reps left
+                // with them, so the sets kept here for swapping back let go
+                // of theirs too.
+                let kept = current.sets.map { set in
+                    var set = set
+                    set.values["rir"] = nil
+                    return set
+                }
+                alternatives.append(PlanVariation(name: current.display, fields: current.fields, sets: kept, barbell: current.barbell))
                 current.display = choice.name
                 current.barbell = choice.barbell
                 current.warmupSets = nil
