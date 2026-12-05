@@ -135,7 +135,7 @@ describe("reps left on the Watch: what a set keeps and what leaves", () => {
 
 describe("reps left on the Watch: the set card", () => {
   const card = swift("SetLoggerView.swift");
-  const logger = () => body(card, /private func logger\(_ exercise: PlanExercise, current: SetState, total: Int\) -> some View/);
+  const logger = () => body(card, /private func logger\(_ exercise: PlanExercise, current: SetState\) -> some View/);
   const row = () => body(card, /private func reserveRow\(_ reserve: RepsLeft, target: String, current: SetState\) -> some View/);
   const shortcut = /doubleTapPresses|handGestureShortcut|wristWorkoutAction/;
 

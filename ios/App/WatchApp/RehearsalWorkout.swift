@@ -232,6 +232,9 @@ struct RehearsalWorkoutView: View {
                 }
                 Text(tracker.gps).font(.caption2)
                 NavigationLink("Course map") { RehearsalMap(course: attempt.course, position: tracker.position) }
+                if #available(watchOS 27.0, *), cardio.matchesRehearsal {
+                    ZoneSettingsLink(manager: cardio)
+                }
                 Button("Finish rehearsal") { confirmFinish = true }.disabled(tracker.recovering || cardio.finishing)
             }
         }

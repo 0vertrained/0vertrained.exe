@@ -6,6 +6,11 @@ import WatchKit
 /// Log set, or a double tap of thumb and finger. The crown changes the
 /// number with the outline; tap the other number to move it there. Logging
 /// starts the rest, which taps the wrist when it's over.
+///
+/// The screen holds what every set needs: where the set stands, its numbers,
+/// reps left when the program asks, and Log set, which stays at the bottom
+/// so it never scrolls away. Tools used now and then (warm-up and plates,
+/// swaps, supersets, undo) are behind the options button at the top.
 struct SetLoggerView: View {
     @EnvironmentObject private var store: SessionStore
     @EnvironmentObject private var workout: WorkoutManager
@@ -16,7 +21,6 @@ struct SetLoggerView: View {
     @State private var motionReview: (owner: String, slot: String, exerciseID: String, evidence: RepMotionEvidence)?
     @State private var motionSheetOpen = false
     @State private var showingOptions = false
-    @State private var showingBarbell = false
     @FocusState private var focus: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -27,7 +31,20 @@ struct SetLoggerView: View {
     private var unit: LiftingUnit { store.today?.liftingUnit ?? .lb }
     private var exercise: PlanExercise? { store.today?.exercise(key) }
     private var canConfirmFromWrist: Bool {
-        !motionSheetOpen && !showingOptions && !showingBarbell && !store.saveFailed && workout.phase == .running
+        !motionSheetOpen && !showingOptions && !store.saveFailed && workout.phase == .running
+    }
+
+    /// The bar beside the buttons holds what fits there: the set while one is
+    /// open, Rest while resting. The exercise's name, usually too long for
+    /// the bar, heads the screen instead, where it reads at a glance.
+    private var title: Text {
+        if store.rest != nil { return Text("Rest") }
+        let sets = store.sets(for: key)
+        if let current = sets.first(where: { !$0.done }) {
+            return Text("Set \(current.index + 1)/\(sets.count)")
+                .accessibilityLabel("Set \(current.index + 1) of \(sets.count)")
+        }
+        return Text(exercise?.display ?? "")
     }
 
     var body: some View {
@@ -38,7 +55,7 @@ struct SetLoggerView: View {
                 } else {
                     let sets = store.sets(for: key)
                     if let current = sets.first(where: { !$0.done }) {
-                        logger(exercise, current: current, total: sets.count)
+                        logger(exercise, current: current)
                     } else {
                         finished(exercise)
                     }
@@ -50,7 +67,7 @@ struct SetLoggerView: View {
                     .multilineTextAlignment(.center)
             }
         }
-        .navigationTitle(exercise?.display ?? "")
+        .navigationTitle(title)
         .onAppear {
             store.rememberExercise(key)
             publishDraft()
@@ -62,34 +79,14 @@ struct SetLoggerView: View {
             if let next = note.object as? ExerciseKey { move(to: next) }
         }
         .sheet(isPresented: $showingOptions) { options }
-        .sheet(isPresented: $showingBarbell) {
-            if let exercise, let rules = store.today?.loadingRules,
-               let field = exercise.fields.first(where: { $0.prop == "weight" }),
-               let current = store.nextOpenSet(for: key) {
-                let entered = value(field, current: current)
-                let lastWarmup = exercise.warmupSets?.max { ($0.at ?? "") < ($1.at ?? "") }?.workingWeight
-                NavigationStack {
-                    barbellSheet(exercise, rules: rules, weight: unit.display(entered > 0 ? entered : lastWarmup ?? 0))
-                }
-            }
-        }
     }
 
     // MARK: - The set
 
-    private func logger(_ exercise: PlanExercise, current: SetState, total: Int) -> some View {
+    private func logger(_ exercise: PlanExercise, current: SetState) -> some View {
         ScrollView {
-            VStack(spacing: 8) {
-                Text("\(pairLabel)Set \(current.index + 1) of \(total)")
-                    .font(.footnote)
-                    .foregroundStyle(Ledger.ink2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                if let target = exercise.sets[current.index].target, !target.isEmpty {
-                    Text("Program target · " + Format.summary(target, fields: exercise.fields, unit: unit))
-                        .font(.footnote)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            VStack(spacing: 4) {
+                heading(exercise)
 
                 HStack(spacing: 6) {
                     ForEach(exercise.fields, id: \.prop) { field in
@@ -105,34 +102,24 @@ struct SetLoggerView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if exercise.barbell == true, store.today?.loadingRules != nil {
-                    Button("Warm-up & plates") { showingBarbell = true }
-                        .buttonStyle(SecondaryButtonStyle())
-                }
-
-                if let motionExercise = RepMotionExercise(name: exercise.display),
-                   let reps = exercise.fields.first(where: { $0.prop == "reps" }) {
-                    let slot = setKey(current)
-                    let owner = store.athleteOwner
-                    RepCounterButton(exercise: motionExercise, name: exercise.display, owner: owner, limit: Int(reps.max),
-                                     onOpen: { motionReview = nil; motionSheetOpen = true }, onClose: { motionSheetOpen = false }) { count, evidence in
-                        guard owner == store.athleteOwner, slot == setKey(current),
-                              store.nextOpenSet(for: key)?.index == current.index,
-                              store.today?.exercise(key)?.display == exercise.display else { return }
-                        binding(reps, current: current).wrappedValue = Double(count)
-                        focus = reps.prop
-                        if let owner, let evidence {
-                            motionReview = (owner, slot, motionExercise.rawValue, evidence)
-                        }
-                    }
-                    .id(slot + exercise.display)
+                if let target = offTarget(exercise, current: current) {
+                    Text("Target " + target)
+                        .font(.footnote)
+                        .foregroundStyle(Ledger.ink2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 if let target = exercise.targetRir {
                     reserveRow(exercise.repsLeft(at: current.index, tapped: isEdited(current) ? edits["rir"] : nil),
                                target: target, current: current)
                 }
-
+            }
+        }
+        // Log set stays put while the numbers above it scroll, so it is
+        // always one tap away, even on the smallest Watch.
+        .safeAreaInset(edge: .bottom, spacing: 4) {
+            HStack(spacing: 6) {
+                repCounter(exercise, current: current)
                 Button("Log set") { log(exercise, current: current) }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(!isValid(exercise, current: current))
@@ -143,13 +130,65 @@ struct SetLoggerView: View {
                               store.today?.exercise(key)?.display == exercise.display else { return }
                         log(exercise, current: current)
                     }
-
-                Button("Workout options") { showingOptions = true }
-                    .buttonStyle(SecondaryButtonStyle())
+            }
+            .background(alignment: .top) { BottomBarFade() }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                CornerButton(symbol: "ellipsis", label: "Options",
+                             hint: exercise.barbell == true ? "Warm-up, plates, swaps and undo" : "Swaps, supersets and undo") {
+                    showingOptions = true
+                }
             }
         }
         .onAppear {
             if focus == nil { focus = exercise.fields.first?.prop }
+        }
+    }
+
+    /// The exercise heads the screen in the voice face, on one line that
+    /// shrinks before it cuts the name short. In a superset its place in
+    /// the pair leads it.
+    private func heading(_ exercise: PlanExercise) -> some View {
+        Text("\(Text(pairLabel).foregroundStyle(Ledger.ink2))\(exercise.display)")
+            .font(.headline)
+            .fontDesign(.serif)
+            .foregroundStyle(Ledger.ink)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The program's target for this set, only when the numbers shown aren't
+    /// it, so the line under the tiles never repeats them.
+    private func offTarget(_ exercise: PlanExercise, current: SetState) -> String? {
+        guard let target = exercise.sets[current.index].target, !target.isEmpty,
+              exercise.fields.contains(where: { abs(value($0, current: current) - (target[$0.prop] ?? 0)) > 0.000_001 })
+        else { return nil }
+        return Format.summary(target, fields: exercise.fields, unit: unit)
+    }
+
+    /// The rep counter, for the lifts it knows, sits beside Log set: count
+    /// the set, then log it.
+    @ViewBuilder
+    private func repCounter(_ exercise: PlanExercise, current: SetState) -> some View {
+        if let motionExercise = RepMotionExercise(name: exercise.display),
+           let reps = exercise.fields.first(where: { $0.prop == "reps" }) {
+            let slot = setKey(current)
+            let owner = store.athleteOwner
+            RepCounterButton(exercise: motionExercise, name: exercise.display, owner: owner, limit: Int(reps.max), compact: true,
+                             onOpen: { motionReview = nil; motionSheetOpen = true }, onClose: { motionSheetOpen = false }) { count, evidence in
+                guard owner == store.athleteOwner, slot == setKey(current),
+                      store.nextOpenSet(for: key)?.index == current.index,
+                      store.today?.exercise(key)?.display == exercise.display else { return }
+                binding(reps, current: current).wrappedValue = Double(count)
+                focus = reps.prop
+                if let owner, let evidence {
+                    motionReview = (owner, slot, motionExercise.rawValue, evidence)
+                }
+            }
+            .id(slot + exercise.display)
         }
     }
 
@@ -222,9 +261,21 @@ struct SetLoggerView: View {
                     }
                 }
             }
-            Button("Back to set") { showingBarbell = false }
+            Button("Back to set") { showingOptions = false }
         }
-        .navigationTitle("Warm-up & plates")
+        .navigationTitle("Plates")
+    }
+
+    /// Warm-up and plates for the weight in the tiles, crown edits included.
+    @ViewBuilder
+    private var barbellDestination: some View {
+        if let exercise, let rules = store.today?.loadingRules,
+           let field = exercise.fields.first(where: { $0.prop == "weight" }),
+           let current = store.nextOpenSet(for: key) {
+            let entered = value(field, current: current)
+            let lastWarmup = exercise.warmupSets?.max { ($0.at ?? "") < ($1.at ?? "") }?.workingWeight
+            barbellSheet(exercise, rules: rules, weight: unit.display(entered > 0 ? entered : lastWarmup ?? 0))
+        }
     }
 
     private var pairLabel: String {
@@ -254,6 +305,29 @@ struct SetLoggerView: View {
     private var options: some View {
         NavigationStack {
             List {
+                if let exercise, exercise.barbell == true, store.today?.loadingRules != nil {
+                    NavigationLink { barbellDestination } label: {
+                        Label("Warm-up & plates", systemImage: "scalemass")
+                    }
+                }
+                if let plan = store.today {
+                    if let leader = plan.pairLeader(for: key) {
+                        Button {
+                            store.pairExercise(leader, enabled: false)
+                            showingOptions = false
+                        } label: {
+                            Label("Unpair superset", systemImage: "link")
+                        }
+                    } else if let next = plan.adjacent(to: key, offset: 1),
+                              let other = plan.exercise(next), other.skipped != true, plan.pairLeader(for: next) == nil {
+                        Button {
+                            store.pairExercise(key, enabled: true)
+                            showingOptions = false
+                        } label: {
+                            Label("Superset with \(other.display)", systemImage: "link")
+                        }
+                    }
+                }
                 if let exercise, !store.sets(for: key).contains(where: { $0.done }),
                    let swaps = exercise.swaps, !swaps.isEmpty {
                     Section("Swap exercise") {
@@ -266,28 +340,16 @@ struct SetLoggerView: View {
                         }
                     }
                 }
-                if let plan = store.today {
-                    if let leader = plan.pairLeader(for: key) {
-                        Button("Unpair superset") {
-                            store.pairExercise(leader, enabled: false)
-                            showingOptions = false
-                        }
-                    } else if let next = plan.adjacent(to: key, offset: 1),
-                              let other = plan.exercise(next), other.skipped != true, plan.pairLeader(for: next) == nil {
-                        Button("Superset with \(other.display)") {
-                            store.pairExercise(key, enabled: true)
-                            showingOptions = false
-                        }
-                    }
-                }
                 if let last = store.lastWatchSet {
                     Section("Last Watch set") {
-                        Button("Undo \(store.today?.exercise(last.key)?.display ?? last.key.name) · set \(last.slot + 1)", action: undoSet)
+                        Button(action: undoSet) {
+                            Label("Undo \(store.today?.exercise(last.key)?.display ?? last.key.name) · set \(last.slot + 1)",
+                                  systemImage: "arrow.uturn.backward")
+                        }
                     }
                 }
-                Button("Back to workout") { showingOptions = false }
             }
-            .navigationTitle("Workout options")
+            .navigationTitle("Options")
         }
     }
 
@@ -460,7 +522,7 @@ struct SetLoggerView: View {
 }
 
 /// The rest between sets. It ends by itself with a tap on the wrist; +30s
-/// and Skip change it.
+/// and Skip change it. Undo for a set logged by mistake waits in the corner.
 struct RestView: View {
     @EnvironmentObject private var store: SessionStore
     let rest: SessionStore.Rest
@@ -468,13 +530,9 @@ struct RestView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 8) {
-                Text("Rest")
-                    .font(.footnote)
-                    .foregroundStyle(Ledger.ink2)
+            VStack(spacing: 6) {
                 Text(timerInterval: min(Date(), rest.endsAt)...rest.endsAt, countsDown: true)
-                    .font(.largeTitle.weight(.semibold))
-                    .fontDesign(.monospaced)
+                    .font(.system(size: 44, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Ledger.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -484,7 +542,8 @@ struct RestView: View {
                         .font(.footnote)
                         .foregroundStyle(Ledger.ink2)
                         .multilineTextAlignment(.center)
-                        .lineLimit(3)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
                 }
                 HStack(spacing: 6) {
                     Button { store.addRest(30) } label: { Text("+30s") }
@@ -495,15 +554,15 @@ struct RestView: View {
                         .accessibilityLabel("Skip the rest")
                         .doubleTapPresses()
                 }
-                if let undo {
-                    Button("Undo last Watch set", action: undo)
-                        .buttonStyle(SecondaryButtonStyle())
-                }
-                if let reason = store.today?.adaptationReason {
-                    Text(reason).font(.footnote).foregroundStyle(Ledger.ink2)
-                }
             }
             .frame(maxWidth: .infinity)
+        }
+        .toolbar {
+            if let undo {
+                ToolbarItem(placement: .topBarTrailing) {
+                    CornerButton(symbol: "arrow.uturn.backward", label: "Undo last Watch set", action: undo)
+                }
+            }
         }
     }
 }

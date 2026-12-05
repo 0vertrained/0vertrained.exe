@@ -443,6 +443,9 @@ final class CardioWorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDe
     }
 }
 
+/// A run in progress, read at a glance: the step, one big clock, heart rate
+/// and zone. The run's name is the screen's title. Settings that rarely
+/// change mid-run are a tap away at the end.
 struct CardioWorkoutView: View {
     @ObservedObject private var manager = CardioWorkoutManager.shared
     @State private var confirmEnd = false
@@ -450,32 +453,70 @@ struct CardioWorkoutView: View {
         ScrollView {
             if let record = manager.record {
                 let steps = record.spec.orderedSteps
-                VStack(spacing: 8) {
-                    Text(record.spec.name).font(.headline)
+                VStack(spacing: 6) {
                     if let id = record.workoutID, record.spec.sessionId == "climb:" + id {
                         ClimbWristMetrics(recording: id)
                     } else if steps.indices.contains(record.index) {
                         let item = steps[record.index]
-                        Text("\(item.label) · \(record.index + 1) of \(steps.count)")
-                        if item.step.goal.kind == "time", let seconds = item.step.goal.seconds {
-                            let end = record.beganStep.addingTimeInterval(seconds)
-                            Text(timerInterval: min(Date(), end)...end, countsDown: true).font(.title).monospacedDigit()
-                        } else {
-                            if let meters = item.step.goal.meters { Text("\(Int(meters)) m") }
-                            Text(record.beganStep, style: .timer).monospacedDigit()
+                        Text(steps.count > 1 ? "\(item.label) · \(record.index + 1) of \(steps.count)" : item.label)
+                            .font(.footnote)
+                            .foregroundStyle(Ledger.ink2)
+                        // One clock in large type: time left in a timed step,
+                        // time in the step otherwise.
+                        Group {
+                            if item.step.goal.kind == "time", let seconds = item.step.goal.seconds {
+                                let end = record.beganStep.addingTimeInterval(seconds)
+                                Text(timerInterval: min(Date(), end)...end, countsDown: true)
+                            } else {
+                                Text(record.beganStep, style: .timer)
+                            }
+                        }
+                        .font(.system(size: 40, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Ledger.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        if let meters = item.step.goal.meters {
+                            Text("Goal \(Self.distance(meters))")
+                                .font(.footnote)
+                                .foregroundStyle(Ledger.ink2)
                         }
                         if #unavailable(watchOS 27.0), let zone = item.step.alert?.zone {
                             Text("Aim for heart rate zone \(zone)").font(.footnote)
                         }
-                        Button("Next step") { manager.advance() }
                     } else {
                         Text("Planned steps complete").foregroundStyle(Ledger.good)
                     }
-                    if #available(watchOS 27.0, *) { WorkoutZoneReadout(manager: manager) }
-                    if let bpm = manager.heartRate { Text("\(bpm) bpm").monospacedDigit() }
-                    Text(record.start, style: .timer).font(.footnote)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if let bpm = manager.heartRate {
+                            Label {
+                                Text("\(bpm)").fontDesign(.monospaced)
+                            } icon: {
+                                Image(systemName: "heart.fill").foregroundStyle(Ledger.stop)
+                            }
+                            .font(.headline)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Heart rate \(bpm) beats per minute")
+                        }
+                        Spacer(minLength: 4)
+                        if #available(watchOS 27.0, *) { WorkoutZoneReadout(manager: manager) }
+                    }
+                    if steps.indices.contains(record.index) {
+                        Button("Next step") { manager.advance() }
+                            .buttonStyle(SecondaryButtonStyle())
+                    }
                     Button(manager.finishing ? "Saving…" : "Finish cardio") { confirmEnd = true }
+                        .buttonStyle(SecondaryButtonStyle())
                         .disabled(manager.finishing)
+                    // With one step, the step's clock is the whole run's.
+                    if steps.count > 1 {
+                        HStack(spacing: 4) {
+                            Text("Total")
+                            Text(record.start, style: .timer).fontDesign(.monospaced)
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(Ledger.ink2)
+                    }
+                    if #available(watchOS 27.0, *) { ZoneSettingsLink(manager: manager) }
                 }
             } else if manager.starting { ProgressView("Starting workout") }
         }
@@ -483,30 +524,78 @@ struct CardioWorkoutView: View {
             Button("Finish workout") { manager.finish() }
         }
     }
+
+    /// A goal distance in the Watch's own units: "3 mi" where miles are
+    /// used, rather than "4828 m".
+    static func distance(_ meters: Double) -> String {
+        Measurement(value: meters, unit: UnitLength.meters)
+            .formatted(.measurement(width: .abbreviated, usage: .road, numberFormatStyle: .number.precision(.fractionLength(0...1))))
+    }
 }
 
+/// The live heart rate zone, and the target when there is one: "Zone 2 ·
+/// target 3".
 @available(watchOS 27.0, *)
 struct WorkoutZoneReadout: View {
     @ObservedObject var manager: CardioWorkoutManager
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        Group {
             if let zone = manager.liveZone {
-                Text("Heart rate · Zone \(zone)").font(.headline).monospacedDigit()
+                // On one line where it fits, the target under the zone where it doesn't.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) { zoneParts(zone) }
+                    VStack(alignment: .trailing, spacing: 0) { zoneParts(zone) }
+                }
             } else {
-                Text("Waiting for heart rate zone").font(.footnote)
+                Text(manager.targetZone.map { "Target zone \($0)" } ?? "Waiting for zone")
+                    .font(.footnote)
+                    .foregroundStyle(Ledger.ink2)
             }
-            if let target = manager.targetZone {
-                Text("Target · Zone \(target)").font(.footnote)
-                Toggle("Tap above target", isOn: $manager.zoneCues).font(.footnote)
-            }
-            Picker("Default target", selection: Binding(get: { manager.record?.fallbackTargetZone ?? 0 },
-                                                        set: manager.setFallbackZone)) {
-                Text("None").tag(0)
-                ForEach(1...5, id: \.self) { Text("Zone \($0)").tag($0) }
-            }
-            .font(.footnote)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+
+    @ViewBuilder
+    private func zoneParts(_ zone: Int) -> some View {
+        Text("Zone \(zone)")
+            .font(.headline)
+            .foregroundStyle(Ledger.ink)
+        if let target = manager.targetZone {
+            Text("target \(target)")
+                .font(.footnote)
+                .foregroundStyle(Ledger.ink2)
+        }
+    }
+}
+
+/// Zone settings, off the live screen: whether to tap above the target, and
+/// the target for steps that don't set one.
+@available(watchOS 27.0, *)
+struct ZoneSettingsLink: View {
+    @ObservedObject var manager: CardioWorkoutManager
+
+    var body: some View {
+        NavigationLink {
+            List {
+                Section {
+                    Toggle("Tap above target", isOn: $manager.zoneCues)
+                    Picker("Default target", selection: Binding(get: { manager.record?.fallbackTargetZone ?? 0 },
+                                                                set: manager.setFallbackZone)) {
+                        Text("None").tag(0)
+                        ForEach(1...5, id: \.self) { Text("Zone \($0)").tag($0) }
+                    }
+                } footer: {
+                    Text("The default is the target for steps that don't set their own.")
+                }
+            }
+            .navigationTitle("Zones")
+        } label: {
+            Label("Zone settings", systemImage: "heart.text.square")
+                .font(.footnote)
+                .foregroundStyle(Ledger.ink2)
+        }
     }
 }
