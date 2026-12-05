@@ -9,17 +9,25 @@ struct RepCounterButton: View {
     let name: String
     let owner: String?
     let limit: Int
+    /// A short "Count" that sits beside Log set, instead of a full-width row.
+    var compact = false
     let onOpen: () -> Void
     var onClose: () -> Void = {}
     let onConfirm: (Int, RepMotionEvidence?) -> Void
     @State private var showing = false
 
+    private var title: String { exercise.supportsTempo ? "Track reps & tempo" : "Count reps" }
+
     var body: some View {
-        Button(exercise.supportsTempo ? "Track reps & tempo" : "Count reps") {
+        Button {
             onOpen()
             showing = true
+        } label: {
+            Text(compact ? "Count" : title)
         }
-        .buttonStyle(SecondaryButtonStyle())
+        .buttonStyle(SecondaryButtonStyle(minHeight: compact ? 48 : 44))
+        .fixedSize(horizontal: compact, vertical: false)
+        .accessibilityLabel(title)
         .sheet(isPresented: $showing, onDismiss: onClose) {
             RepCounterView(exercise: exercise, name: name, owner: owner, limit: limit, onConfirm: onConfirm)
         }
