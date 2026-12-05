@@ -15,6 +15,8 @@ swiftc ios/App/Shared/FreeLiftQueue.swift ios/Tests/FreeLiftQueueTests.swift -o 
 "$out/free-queue"
 swiftc "$private" ios/App/WatchApp/FreeLiftMotion.swift ios/Tests/FreeLiftMotionTests.swift -o "$out/free-motion"
 "$out/free-motion"
+swiftc ios/App/WatchApp/MotionAccess.swift ios/Tests/MotionAccessTests.swift -o "$out/motion-access"
+"$out/motion-access"
 catalog=ios/App/WatchApp/RepExerciseCatalog.swift
 swiftc "$catalog" ios/App/WatchApp/FreeLiftCatalog.swift ios/Tests/FreeLiftCatalogTests.swift -o "$out/free-catalog"
 "$out/free-catalog" ios/App/WatchApp/FreeLiftCatalog.json

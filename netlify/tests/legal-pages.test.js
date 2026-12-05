@@ -11,7 +11,43 @@ const text = policy.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 describe("privacy policy", () => {
   it("carries the new revision date", () => {
-    expect(policy).toContain("Last updated: December 1, 2026");
+    expect(policy).toContain("Last updated: December 4, 2026");
+  });
+
+  it("says when the Watch reads wrist motion and what it keeps", () => {
+    const watch = text.split("iPhone, Apple Watch and courses")[1].split("Food, barcode and terrain lookups")[0];
+    expect(watch).toContain("Counting a set with the rep counter is your choice each time");
+    expect(watch).toMatch(/A free lifting workout is different\. The Watch listens for sets throughout the workout/);
+    expect(watch).toMatch(/walking, running, cycling or driving, so that these aren’t offered as a set/);
+    expect(watch).toContain("it keeps reading wrist motion to find each set and suggest which lift it was");
+    expect(watch).toContain("Free lifting has no switch to turn the listening off");
+    expect(watch).toContain("The Watch shows each count first");
+    expect(watch).toContain("No set is logged until you confirm it");
+    // What the Watch does when the athlete turns the setting off. The policy is HTML, so its "&" is written "&amp;".
+    // The Watch-side lines that keep these three sentences true are pinned in src/__tests__/privacyManifests.test.js.
+    // The three run on from one another with nothing between them to take a promise back.
+    expect(watch).toContain("No set is logged until you confirm it. To stop the Watch reading wrist motion altogether, "
+      + "turn Motion &amp; Fitness off for the app in your Apple Watch privacy settings. "
+      + "The rep counter then doesn’t start and free lifting doesn’t listen for sets; if either is running, it stops within a few seconds. "
+      + "You can still log every set yourself. Raw motion readings are held");
+    // They close the paragraph that says when the Watch reads, and the setting is named nowhere else in the policy.
+    expect(policy).toContain("No set is logged until you confirm it. To stop the Watch reading wrist motion altogether,");
+    expect(policy).toContain("You can still log every set yourself.</p>");
+    expect(policy.match(/Motion (?:&amp;|&|and) Fitness/gi)).toEqual(["Motion &amp; Fitness"]);
+    expect(policy).not.toMatch(/Motion & Fitness/);
+    expect(watch).toMatch(/Raw motion readings are held in the Watch’s memory [^.]*\. They are never saved or sent/);
+    // Not every summary holds every item: a detected set has no lift until it is confirmed.
+    expect(watch).toContain("A summary can include which lift it was and when");
+    expect(watch).toMatch(/summaries stay on the Watch and are left out of its backups/);
+    expect(watch).toContain("The Watch keeps a limited number of the most recent ones for each lift");
+    expect(watch).toMatch(/Rep learning is on for each lift until you turn it off/);
+    // Only deleting the account in the iPhone app reaches the Watch, so the policy says what to do otherwise.
+    expect(watch).toContain("Deleting your account in the iPhone app erases these summaries from the paired Watch the next time the two connect");
+    expect(watch).toContain("If you delete your account another way, removing the app from the Watch erases them");
+    expect(watch).toContain("it reads measurements such as heart rate, active energy and distance, and saves the workout");
+    expect(watch).toMatch(/including the rep count as the Watch counts\. The iPhone displays that count and does not save it/);
+    // One Action button press can log an estimate unseen, so the policy can't promise that every count is checked.
+    expect(text).not.toMatch(/You check every count|optional rep counting|HealthKit|Deleting your account in the app erases/);
   });
 
   it("names the services that receive lookups straight from the device", () => {

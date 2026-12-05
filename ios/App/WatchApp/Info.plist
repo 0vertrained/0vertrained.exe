@@ -11,7 +11,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Show your position on your saved race course and prompt you as you approach checkpoints.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>0VERTRAINED uses wrist motion during sets you choose to count, so you can review the detected reps before logging.</string>
+	<string>0VERTRAINED reads wrist motion to count reps in sets you choose to count, and throughout a free lifting workout to find sets and ignore walking, running, cycling and driving. No set is logged until you confirm it.</string>
 	<key>WKApplication</key>
 	<true/>
 	<key>UIBackgroundModes</key>

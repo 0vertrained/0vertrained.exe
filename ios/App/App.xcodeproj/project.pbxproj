@@ -36,6 +36,7 @@
 		FEADA184CC4F5985A244F7F0 /* FreeLiftMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6283CCA3EBEE540CA865A210 /* FreeLiftMotion.swift */; };
 		D207775C16FDD2F5357CF618 /* RepTempo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 730BC96D1F8E0BFEF24BBF2E /* RepTempo.swift */; };
 		A1247B98A0A55CE3BCA08C58 /* FreeLiftMotionSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF7A7A53A5B6548EBBE6EF89 /* FreeLiftMotionSession.swift */; };
+		F93703DB333F5ED8429089A2 /* MotionAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = B93C6BE25B54B5DFBCABDD15 /* MotionAccess.swift */; };
 		30C8C648B5BD5AAC8BD20465 /* FreeLiftSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98072FBCB085703AA0336D3 /* FreeLiftSession.swift */; };
 		5215590C3B6E5815BE49F6AA /* FreeLiftWatchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A5F614F153258A3A7CCDCA8 /* FreeLiftWatchView.swift */; };
 		3130317073E954A4AB11703D /* FreeLiftCatalog.json in Resources */ = {isa = PBXBuildFile; fileRef = ABAFF026F6EC5826A0984E75 /* FreeLiftCatalog.json */; };
@@ -193,6 +194,7 @@
 		6283CCA3EBEE540CA865A210 /* FreeLiftMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeLiftMotion.swift; sourceTree = "<group>"; };
 		730BC96D1F8E0BFEF24BBF2E /* RepTempo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepTempo.swift; sourceTree = "<group>"; };
 		CF7A7A53A5B6548EBBE6EF89 /* FreeLiftMotionSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeLiftMotionSession.swift; sourceTree = "<group>"; };
+		B93C6BE25B54B5DFBCABDD15 /* MotionAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionAccess.swift; sourceTree = "<group>"; };
 		D98072FBCB085703AA0336D3 /* FreeLiftSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeLiftSession.swift; sourceTree = "<group>"; };
 		7A5F614F153258A3A7CCDCA8 /* FreeLiftWatchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeLiftWatchView.swift; sourceTree = "<group>"; };
 		ABAFF026F6EC5826A0984E75 /* FreeLiftCatalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = FreeLiftCatalog.json; sourceTree = "<group>"; };
@@ -369,6 +371,7 @@
 				6283CCA3EBEE540CA865A210 /* FreeLiftMotion.swift */,
 				730BC96D1F8E0BFEF24BBF2E /* RepTempo.swift */,
 				CF7A7A53A5B6548EBBE6EF89 /* FreeLiftMotionSession.swift */,
+				B93C6BE25B54B5DFBCABDD15 /* MotionAccess.swift */,
 				D98072FBCB085703AA0336D3 /* FreeLiftSession.swift */,
 				7A5F614F153258A3A7CCDCA8 /* FreeLiftWatchView.swift */,
 				ABAFF026F6EC5826A0984E75 /* FreeLiftCatalog.json */,
@@ -673,6 +676,7 @@
 				FEADA184CC4F5985A244F7F0 /* FreeLiftMotion.swift in Sources */,
 				D207775C16FDD2F5357CF618 /* RepTempo.swift in Sources */,
 				A1247B98A0A55CE3BCA08C58 /* FreeLiftMotionSession.swift in Sources */,
+				F93703DB333F5ED8429089A2 /* MotionAccess.swift in Sources */,
 				30C8C648B5BD5AAC8BD20465 /* FreeLiftSession.swift in Sources */,
 				5215590C3B6E5815BE49F6AA /* FreeLiftWatchView.swift in Sources */,
 				C83D71D1AAD89A0DAD5A0B65 /* RepCalibrationStore.swift in Sources */,
