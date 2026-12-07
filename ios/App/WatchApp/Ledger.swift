@@ -12,6 +12,9 @@ enum Ledger {
     static let good = Color(hex: 0x7FD1A3)
     static let stop = Color(hex: 0xFF8A80)
     static let earned = Color(hex: 0xE3BD5F)
+    /// A switch's track when it's on: green, like the system's switches. The
+    /// app's ink tint would make it cream, where the white knob hardly shows.
+    static let switchOn = Color.green
 
     static let corner: CGFloat = 8
 }

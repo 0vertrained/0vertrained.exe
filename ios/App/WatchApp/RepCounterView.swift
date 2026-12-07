@@ -336,6 +336,7 @@ private struct RepCounterView: View {
                         learning = value
                     }
                 ))
+                .tint(Ledger.switchOn)
                 Text(learning ? "Log the final count on this Watch. Sensitivity changes when several sets support the same adjustment." :
                         "Using standard sensitivity. Turn learning on to resume your saved calibration.")
                     .font(.footnote)

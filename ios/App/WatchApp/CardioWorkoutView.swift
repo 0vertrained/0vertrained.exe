@@ -582,6 +582,7 @@ struct ZoneSettingsLink: View {
             List {
                 Section {
                     Toggle("Tap above target", isOn: $manager.zoneCues)
+                        .tint(Ledger.switchOn)
                     Picker("Default target", selection: Binding(get: { manager.record?.fallbackTargetZone ?? 0 },
                                                                 set: manager.setFallbackZone)) {
                         Text("None").tag(0)
