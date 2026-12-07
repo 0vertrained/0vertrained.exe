@@ -30,6 +30,7 @@ struct RepCounterButton: View {
         .accessibilityLabel(title)
         .sheet(isPresented: $showing, onDismiss: onClose) {
             RepCounterView(exercise: exercise, name: name, owner: owner, limit: limit, onConfirm: onConfirm)
+                .sheetCloseButton()
         }
     }
 }
@@ -284,7 +285,7 @@ private struct RepCounterView: View {
             if phase == .review { corrected = Double(min(limit, capture.count)) }
         }
         .onChange(of: corrected) { _, _ in editingTempo = false }
-        .sheet(isPresented: $showingCalibration) { calibrationSettings }
+        .sheet(isPresented: $showingCalibration) { calibrationSettings.sheetCloseButton() }
         .onChange(of: capture.count) { _, count in
             if capture.phase == .counting { WatchLiftMirror.shared.liveReps = count }
         }

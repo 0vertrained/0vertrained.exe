@@ -127,6 +127,27 @@ struct CornerButton: View {
     }
 }
 
+/// A sheet's close button, drawn like the corner buttons. The system's own
+/// takes the app's ink tint as its fill, which leaves its white X on a
+/// cream circle where it can hardly be seen.
+private struct SheetCloseButton: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                CornerButton(symbol: "xmark", label: "Close") { dismiss() }
+            }
+        }
+    }
+}
+
+extension View {
+    /// For the first screen of a sheet: its close button, in place of the
+    /// system's.
+    func sheetCloseButton() -> some View { modifier(SheetCloseButton()) }
+}
+
 /// Behind a control pinned to the bottom of a scrolling screen: black, and
 /// fading out just above it, so what scrolls underneath doesn't show through.
 struct BottomBarFade: View {

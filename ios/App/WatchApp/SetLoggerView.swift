@@ -354,6 +354,7 @@ struct SetLoggerView: View {
                 }
             }
             .navigationTitle("Options")
+            .sheetCloseButton()
         }
     }
 

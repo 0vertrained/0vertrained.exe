@@ -176,7 +176,7 @@ struct FreeLiftLiveView: View {
         }
         .onAppear { if draft == nil { store.listenForFreeSet() } }
         .sheet(item: $draft, onDismiss: { store.listenForFreeSet() }) { item in
-            NavigationStack { FreeLiftReview(draft: item, template: template, onDone: { draft = nil }) }
+            NavigationStack { FreeLiftReview(draft: item, template: template, onDone: { draft = nil }).sheetCloseButton() }
         }
         .confirmationDialog("Finish free lifting?", isPresented: $confirmingEnd, titleVisibility: .visible) {
             Button("Finish workout", role: .destructive) {

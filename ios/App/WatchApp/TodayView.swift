@@ -54,7 +54,7 @@ struct TodayView: View {
         }
         .navigationDestination(item: $store.actionExercise) { key in SetLoggerView(key: key) }
         .sheet(isPresented: $startingFreeLift) {
-            NavigationStack { FreeLiftStartView { startingFreeLift = false } }
+            NavigationStack { FreeLiftStartView { startingFreeLift = false }.sheetCloseButton() }
         }
         .navigationDestination(for: ExerciseKey.self) { key in
             SetLoggerView(key: key)
