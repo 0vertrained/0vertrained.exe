@@ -3,7 +3,7 @@
 // time, skipped cleared, the first logged set's progression decision kept,
 // and next time's prescription only once every set is in.
 import { describe, expect, it } from "vitest";
-import { completeSet } from "../workout/completeSet";
+import { answerReserve, completeSet } from "../workout/completeSet";
 import { buildExercisePrescription, buildProgressionDecision } from "../progressionEngine";
 import { reconcileExerciseSets } from "../workoutLogging";
 
@@ -55,5 +55,46 @@ describe("completeSet", () => {
     expect(two.exerciseComplete).toBe(true);
     expect(two.exData.nextPrescription).toBeTruthy();
     expect(two.exData.sets.map((set) => set.done)).toEqual([true, true]);
+  });
+});
+
+describe("answerReserve", () => {
+  const curl = { name: "Incline DB Curl", sets: 2, reps: "10", rir: "2" };
+  const last = { "2026-11-19": { workout: { exercises: { "Incline DB Curl": { sets: [
+    { weight: "30", reps: "10", rir: "2", done: true }, { weight: "30", reps: "10", rir: "2", done: true },
+  ] } } } } };
+  const at = "2026-11-26T15:00:00.000Z";
+  const log = (exData, setIndex, set) => {
+    const sets = reconcileExerciseSets(curl, exData.sets || []);
+    const prescription = buildExercisePrescription({ data: last, exercise: curl, todayKey });
+    return completeSet({ exData, sets, setIndex, set: { ...sets[setIndex], ...set }, exercise: curl, prescription, data: last, todayKey, completedAt: at, selectedSource: "target" });
+  };
+  const answer = (exData, setIndex, rir) => answerReserve({ exData, sets: exData.sets, setIndex, rir, exercise: curl, data: last, todayKey });
+
+  it("reads as if the first set had been logged with the answer", () => {
+    for (const rir of ["0", "2", "4"]) {
+      const before = log({}, 0, { weight: "35", reps: "10", rir }).exData;
+      const after = answer(log({}, 0, { weight: "35", reps: "10" }).exData, 0, rir);
+      expect(after).toEqual(before);
+    }
+    const outcome = (rir) => answer(log({}, 0, { weight: "35", reps: "10" }).exData, 0, rir).progressionDecision.outcome;
+    expect(log({}, 0, { weight: "35", reps: "10" }).exData.progressionDecision.outcome).toBe("unknown");
+    expect([outcome("2"), outcome("0")]).toEqual(["met", "missed"]);
+  });
+
+  it("works next time's target out again from the last set's answer", () => {
+    const one = log({}, 0, { weight: "35", reps: "10", rir: "2" }).exData;
+    const grind = answer(log(one, 1, { weight: "35", reps: "10" }).exData, 1, "0");
+    const easy = answer(log(one, 1, { weight: "35", reps: "10" }).exData, 1, "2");
+    expect(grind).toEqual(log(one, 1, { weight: "35", reps: "10", rir: "0" }).exData);
+    expect(easy).toEqual(log(one, 1, { weight: "35", reps: "10", rir: "2" }).exData);
+    expect(grind.nextPrescription.kind).not.toBe(easy.nextPrescription.kind);
+  });
+
+  it("leaves the first set's decision alone when a later set is answered", () => {
+    const one = log({}, 0, { weight: "35", reps: "10", rir: "2" }).exData;
+    const two = answer(log(one, 1, { weight: "35", reps: "8" }).exData, 1, "1");
+    expect(two.progressionDecision).toBe(one.progressionDecision);
+    expect(two.sets.map((set) => set.rir)).toEqual(["2", "1"]);
   });
 });
