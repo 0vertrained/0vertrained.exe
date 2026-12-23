@@ -72,6 +72,34 @@ To use the public build on the same phone, select **App** and press **Run**. Its
 
 **App Personal** and **WatchApp Personal** also include a wrist motion recorder for the developer's own devices. It records each lifting workout on the Watch so the rep detectors can be replayed on real sets with `npm run bench:motion`. The **App** and **WatchApp** schemes, and every archive, build the public app, which has none of it. See [what it stores and how to delete it](../docs/personal-motion-recorder.md) and [the first week](../docs/personal-motion-recorder-first-week.md).
 
+## On an iPhone Duo
+
+The app is two designs there, not one that stretches (`src/duo`):
+
+- **Folded** it does one thing at a time: the set in front of you and then the
+  rest clock, the call and Start, the week on seven lines, the gap and one
+  food that closes it, the week's one finding.
+- **Open** it is two facing pages: last time beside today, how the score adds
+  up beside the day's entries, this week beside next, what you ate beside
+  what's left, a trend beside the sets, food or sleep behind it.
+- Folding or opening the phone keeps your place: the set and its numbers, the
+  rest clock, the foods you ticked, the point on a chart.
+- The tabs, Log and one large button sit in the strip beside the camera. The
+  button is always the next thing to do.
+- Open the phone upright and fold it half way, so it stands on a bench. The
+  half that faces you becomes the rest clock, or the set you're about to do.
+- You're asked how many reps were left during the rest, not before you log.
+
+The page knows a Duo by its safe areas, which iOS gives only to an app built
+with Xcode 27.1 or later. Built with an older Xcode, the app shows the usual
+screens there. **App Personal** picks up everything but the half-folded clock
+from the `ios` branch without another build. That clock needs a new build,
+because only the native app can tell that the phone is half folded. **App**
+has its pages inside it, so it needs a new build for all of this.
+
+Safari on the Duo keeps the usual screens, because the strip beside the camera
+belongs to iOS there.
+
 ## Using the watch
 
 - The iPhone app sends the watch the next 7 days of lifts and runs, and sends
