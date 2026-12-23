@@ -53,7 +53,7 @@ describe("startNativeShell", () => {
   it("in the app, marks the page and loads the screens a moment after launch", () => {
     window.Capacitor = { isNativePlatform: () => true };
     const doc = document.implementation.createHTMLDocument("app");
-    const win = { setTimeout: vi.fn() };
+    const win = { setTimeout: vi.fn(), addEventListener: vi.fn() };
     expect(startNativeShell({ doc, win })).toBe(true);
     expect(doc.documentElement.classList.contains("native-app")).toBe(true);
     expect(win.setTimeout).toHaveBeenCalledWith(expect.any(Function), 1500);

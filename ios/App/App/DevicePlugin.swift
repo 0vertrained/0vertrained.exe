@@ -2,12 +2,15 @@ import UIKit
 import AuthenticationServices
 import Capacitor
 
-/// Haptics, keeping the screen on during a session, and reloading the site
-/// from the offline page. The page reaches it as Capacitor.Plugins.OTDevice.
+/// Haptics, keeping the screen on during a session, whether an iPhone Duo is
+/// partly folded, and reloading the site from the offline page. The page
+/// reaches it as Capacitor.Plugins.OTDevice.
 @objc(DevicePlugin)
 public class DevicePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPresentationContextProviding {
     private var authorization: ASWebAuthenticationSession?
     private var activationObserver: NSObjectProtocol?
+    private var watchingHinge = false
+    private var halfFolded = false
 
     override public func load() {
         activationObserver = NotificationCenter.default.addObserver(forName: UIScene.didActivateNotification,
@@ -26,6 +29,7 @@ public class DevicePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPrese
     public let jsName = "OTDevice"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "authorizeProvider", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "fold", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "haptic", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepAwake", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "retry", returnType: CAPPluginReturnPromise)
@@ -106,6 +110,35 @@ public class DevicePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPrese
             }
             call.resolve()
         }
+    }
+
+    /// Resolves with `half`: true while the phone is partly folded, as it is
+    /// when it stands on a bench. The page can measure everything else about
+    /// how a Duo is held, but not that (src/duo/position.js). From the first
+    /// call on, "fold" is sent with the same value whenever it changes.
+    @objc func fold(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            self?.watchHinge()
+            call.resolve(["half": self?.halfFolded ?? false])
+        }
+    }
+
+    /// The hinge came with the iOS 27.1 SDK. Xcode 27.0 has the same Swift
+    /// without it, so what is checked is the version of UIKit the app is built
+    /// against: 9127.0.85 in Xcode 27.1. Built with an older one, or running on
+    /// an older iOS, the page never hears that the phone is half folded.
+    @MainActor private func watchHinge() {
+        #if canImport(UIKit, _version: 9127.0.85)
+        guard #available(iOS 27.1, *), !watchingHinge, let view = bridge?.viewController?.viewIfLoaded else { return }
+        watchingHinge = true
+        view.addInteraction(UIHingeInteraction { [weak self] _, update in
+            guard let self else { return }
+            let half = update.hinge?.status == .partiallyOpen
+            guard half != self.halfFolded else { return }
+            self.halfFolded = half
+            self.notifyListeners("fold", data: ["half": half])
+        })
+        #endif
     }
 
     @objc func keepAwake(_ call: CAPPluginCall) {

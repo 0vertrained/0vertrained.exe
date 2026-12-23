@@ -1,0 +1,40 @@
+/* src/duo/duo.css
+   The iPhone Duo's two designs: folded, a screen that does one thing, and
+   opened, a spread of two facing pages. Position.js puts data-duo (folded,
+   side, opened, upright) and data-strip (right, left, bottom) on <html>, and
+   only on a Duo, so nothing here reaches another phone, an iPad or a browser.
+
+   Everything sits on one ruled line, 44 px apart, which is also the smallest
+   thing there is to tap. Opened, the lines run straight across both pages.
+   Grey is planned and ink is done. No control comes within 20 px of the fold. */
+
+:root {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
+.duo-probe { position: fixed; left: 0; top: 0; z-index: -1; visibility: hidden; pointer-events: none; }
+.duo-probe i { position: absolute; display: block; }
+.duo-probe i:first-child { width: var(--safe-l); height: var(--safe-r); }
+.duo-probe i:last-child { width: var(--safe-t); height: 1px; }
+
+html[data-duo] {
+  --strip-w: max(var(--safe-l), var(--safe-r));
+  /* The camera, clock and battery take the top 174 of a strip 84 points wide. */
+  --strip-top: calc(var(--strip-w) * 2.1);
+  --strip-end: max(20px, calc(var(--safe-b) - 10px));
+  --act-h: clamp(72px, 16.5dvh, 112px);
+  --page-h: 100dvh;
+  --page-end: var(--strip-end);
+  --ovt-content-width: 100%;
+  --ovt-shell-width: 100%;
+}
+html[data-duo="side"] { --page-end: calc(56px + var(--safe-b)); }
+html[data-duo="opened"] { --page-end: var(--safe-b); --pages: calc(50vw - var(--safe-l)) minmax(0, 1fr); --page-l: 0 28px; --page-r: 0 16px 0 24px; }
+html[data-duo="opened"][data-strip="left"] { --page-l: 0 24px 0 16px; --page-r: 0 28px 0 24px; }
+html[data-duo="upright"] { --bar-h: 73px; --page-end: calc(var(--bar-h) + var(--safe-b)); --pages: repeat(2, minmax(0, 1fr)); --page-l: 0 20px; --page-r: 0 20px; }
+html[data-duo] :is(.ot, .flow-screen) { padding-left: var(--safe-l); padding-right: var(--safe-r); }
+html[data-duo] .ot.has-tabs { --tabbar-h: 0px; }
+html[data-duo="side"] .ot.has-tabs { --tabbar-h: 56px; }
+html[data-duo="upright"] .ot.has-tabs { --tabbar-h: var(--bar-h); }

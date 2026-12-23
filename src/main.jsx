@@ -4,6 +4,7 @@ import App from "./App.jsx";
 import "./fonts";
 import "./index.css";
 import "./ledger.css";
+import "./duo/duo.css";
 import { initErrorReporting } from "./errorReporting";
 import { registerAppServiceWorker, reloadOnMissingChunk } from "./pwa";
 import { startNativeShell } from "./nativeShell";

@@ -2,6 +2,8 @@
 // What the page does differently inside the iPhone app, set up once at start.
 //
 // - html.native-app lets the stylesheets tell the app from a browser.
+// - On an iPhone Duo, how it is being held (./duo/position), which decides
+//   between the design for it folded and the one for it open.
 // - A swipe in from the left edge goes back, as in iOS apps: it presses the
 //   screen's own Back button, so it does exactly what Back does. A round
 //   arrow follows the finger and fills in once letting go will go back. It
@@ -10,6 +12,7 @@
 //   the network, and without this the first visit to a tab waits on its code.
 
 import { isNativeApp } from "./native";
+import { startDuo } from "./duo/position";
 
 const EDGE_PX = 24;
 const START_PX = 12;
@@ -130,6 +133,7 @@ export function installEdgeSwipeBack(doc = document) {
 export function startNativeShell({ doc = document, win = window } = {}) {
   if (!isNativeApp()) return false;
   doc.documentElement.classList.add("native-app");
+  startDuo({ doc, win });
   installEdgeSwipeBack(doc);
   win.setTimeout(() => prefetchScreens(), 1500);
   return true;
