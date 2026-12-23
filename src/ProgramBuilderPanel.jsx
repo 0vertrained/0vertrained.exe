@@ -17,6 +17,7 @@ import { usePro } from "./billing/useProSubscription";
 
 import { useMemo, useState } from "react";
 import { RadioRows, Seg, Switch } from "./ui/ledger";
+import { useStripAction } from "./ui/shell";
 import { AdaptiveLiftingChoice, BuilderEquipment, BuilderWeekPreview, TrainingWeekdays } from "./BuilderWeek";
 import {
   PROGRAM_BUILDER_GOALS,
@@ -119,6 +120,8 @@ export function ProgramBuilderPanel({ settings, onApply, initialGoal, hasRacePla
     setStep(next);
     (document.scrollingElement || document.documentElement).scrollTop = 0;
   };
+  useStripAction(step < 2 ? { icon: "next", words: "Next", label: `Next: ${STEPS[step + 1].toLowerCase()}`, onClick: () => go(step + 1) }
+    : { icon: "check", words: busy ? "Applying" : "Use this", label: "Use this program", disabled: busy, onClick: apply });
 
   return (
     <div className="shell" data-screen="train-builder">

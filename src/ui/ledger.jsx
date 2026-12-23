@@ -6,6 +6,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useSheetDrag } from "./sheetDrag";
 import { selectionHaptic } from "../native";
+import { useDuo } from "../duo/position";
 
 // Icons sit on a 24 grid with a 1.75 stroke, round joins and no fills. They are
 // decoration: the control that holds one always carries the words.
@@ -33,6 +34,9 @@ const ICONS = {
   info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></>,
   pause: <path d="M9 6v12M15 6v12" />,
   play: <path d="M8 5l11 7-11 7z" />,
+  skip: <path d="M6 6l9 6-9 6zM18 6v12" />,
+  grip: <path d="M8 8h8M8 12h8M8 16h8" />,
+  heart: <path d="M12 20c-4.6-3.4-7.5-6.2-7.5-9.7A4 4 0 0 1 12 8a4 4 0 0 1 7.5 2.3C19.5 13.8 16.6 16.6 12 20z" />,
 };
 
 export function Icon({ name, size, className = "" }) {
@@ -68,12 +72,15 @@ export function SyncStatus({ status, className = "t-c c2", style }) {
 // level down shows a labelled Back; a full-screen flow shows a labelled Close.
 export function TopBar({ title, sub = "", back, onBack, close, onClose, status, onProfile, children }) {
   const isRoot = !back && !close;
+  // An open iPhone Duo puts it on a line of its own, where the dot has
+  // nothing to part it from.
+  const alone = useDuo().position === "opened";
   return (
     <header className="top">
       {isRoot && <Mark />}
       {back && <button type="button" className="back" data-nav="back" onClick={onBack}><Icon name="back" size="s" />{back}</button>}
       {close && <button type="button" className="back" style={{ gap: 4 }} onClick={onClose}><Icon name="close" size="s" />{close}</button>}
-      <h1 className="t-bs grow clip" tabIndex={-1}>{title}{sub && <span className="c2" style={{ fontWeight: 400 }}>{sub}</span>}</h1>
+      <h1 className="t-bs grow clip" tabIndex={-1}>{title}{sub && <span className="c2" style={{ fontWeight: 400 }}>{alone ? sub.replace(/^ · /, "") : sub}</span>}</h1>
       {children}
       <SyncStatus status={status} />
       {onProfile && !close

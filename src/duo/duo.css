@@ -38,3 +38,82 @@ html[data-duo] :is(.ot, .flow-screen) { padding-left: var(--safe-l); padding-rig
 html[data-duo] .ot.has-tabs { --tabbar-h: 0px; }
 html[data-duo="side"] .ot.has-tabs { --tabbar-h: 56px; }
 html[data-duo="upright"] .ot.has-tabs { --tabbar-h: var(--bar-h); }
+
+/* ── The strip ──────────────────────────────────────────────────────────────── */
+.d-strip { --strip-edge: var(--edge); position: fixed; top: 0; bottom: 0; right: 0; width: var(--strip-w); z-index: var(--z-sticky); display: flex; flex-direction: column; padding: var(--strip-top) 0 var(--strip-end); background: var(--sunk); border-left: 1px solid var(--strip-edge); color: var(--ink); }
+html[data-strip="left"] .d-strip { right: auto; left: 0; border-left: 0; border-right: 1px solid var(--strip-edge); }
+.d-strip-gap { flex: 1 1 0; min-height: 0; }
+.d-tabs { display: flex; flex-direction: column; flex: none; }
+.d-tab { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: clamp(44px, calc((100dvh - var(--strip-top) - var(--act-h) - var(--strip-end) - 72px) / 4), 62px); font: 500 12px/16px var(--f-ui); color: var(--ink-2); }
+/* The open tab is an index tab: it joins the page it belongs to. */
+.ot .d-tab[aria-current="page"] { margin-left: -1px; border: solid var(--edge); border-width: 1px 0; background: var(--bg); box-shadow: inset -4px 0 0 var(--ink); color: var(--ink); font-weight: 700; }
+html[data-strip="left"] .ot .d-tab[aria-current="page"] { margin: 0 -1px 0 0; box-shadow: inset 4px 0 0 var(--ink); }
+.ot .d-plus { display: flex; align-items: center; justify-content: center; height: 48px; margin: 0 8px; border: 2px solid var(--ink); border-radius: 8px; background: var(--bg); flex: none; }
+.ot .d-mini { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 52px; font: 600 12px/16px var(--f-ui); flex: none; }
+.ot .d-act { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: var(--act-h); margin: 8px 8px 0; border-radius: 8px; background: var(--accent); color: var(--on-accent); font: 600 16px/1.25 var(--f-ui); font-size: clamp(10px, calc((var(--strip-w) - 20px) / (var(--chars) * .6)), 16px); text-align: center; flex: none; }
+.d-act .i { stroke-width: 2.25; }
+.d-act > span { width: min-content; }
+html[data-strip="bottom"] .d-act > span { width: auto; white-space: nowrap; }
+.ot .d-act[aria-disabled="true"] { background: var(--press); color: var(--ink-3); }
+.d-act:not([aria-disabled="true"]):active { background: color-mix(in srgb, var(--accent) 72%, var(--bg)); }
+:is(.d-plus, .d-mini, .d-tab):active { background: var(--press); }
+.d-hint { padding: 0 4px; text-align: center; font: 400 12px/16px var(--f-ui); color: var(--ink-2); }
+.d-hint b { display: block; font: 500 14px/18px var(--f-data); color: var(--ink); }
+
+/* On its side the folded phone is too short for the tabs, so they lie along
+   the bottom of the page and the strip keeps Log and the next step. */
+html[data-duo="side"] .d-tabs { position: fixed; left: var(--safe-l); right: var(--safe-r); bottom: 0; flex-direction: row; padding-bottom: var(--safe-b); border-top: 1px solid var(--line); background: var(--bg); }
+html[data-duo="side"] .d-tab { flex: 1 1 0; height: 55px; }
+html[data-duo="side"] .ot .d-tab[aria-current="page"] { margin: 0; border: 0; box-shadow: inset 0 3px 0 var(--ink); }
+
+/* Opened upright, iOS has its bar back on top and there is no side to use. */
+html[data-strip="bottom"] .d-strip { top: auto; left: 0; right: 0; width: auto; flex-direction: row; align-items: center; gap: 8px; min-height: calc(var(--bar-h) + var(--safe-b)); padding: 8px 16px calc(8px + var(--safe-b)); border: 0; border-top: 1px solid var(--edge); }
+html[data-strip="bottom"] .d-tabs { flex: 1 1 auto; flex-direction: row; }
+html[data-strip="bottom"] .d-tab { flex: 1 1 0; height: 56px; }
+html[data-strip="bottom"] .ot .d-tab[aria-current="page"] { margin: 0; border: 0; border-radius: 0 0 8px 8px; box-shadow: inset 0 3px 0 var(--ink); }
+html[data-strip="bottom"] .d-strip-gap { display: none; }
+html[data-strip="bottom"] .ot .d-plus { width: 64px; height: 56px; margin: 0; }
+html[data-strip="bottom"] .ot .d-act { flex-direction: row; width: 176px; height: 56px; margin: 0; font-size: 16px; }
+html[data-strip="bottom"] .ot .d-act br { display: none; }
+
+/* ── The rest of the app ────────────────────────────────────────────────────── */
+/* A sheet opens over the right-hand page, clear of the fold. */
+html[data-duo="opened"] .ot .sheet { left: 50vw; max-height: 100dvh; border-radius: 20px 0 0 0; padding: 8px 20px calc(16px + var(--safe-b)) 24px; }
+html[data-duo="opened"] .ot .toast-dock { left: 50vw; padding: 0 16px 0 24px; }
+html[data-duo] .sheet { max-width: none; }
+html[data-duo] :is(.sheet, .toast-dock) { left: var(--safe-l); right: var(--safe-r); }
+html[data-duo="upright"] :is(.sheet, .toast-dock) { max-width: 560px; }
+html[data-duo] .toast-dock { max-width: none; }
+/* Clear of the next step at the foot of a page, and of its totals. */
+html[data-duo]:has(.d-foot) .toast-dock { bottom: calc(var(--page-end) + 110px); }
+html[data-duo]:has(.d-sums) .toast-dock { bottom: calc(var(--page-end) + 146px); }
+
+/* A workout running on the Watch has a line above the page, which gives up
+   the room for it. A refresh in the background says so to VoiceOver only, or
+   a page that fills the screen would jump each time. */
+html[data-duo] .d-own:has(> .mirror-entry) { --page-h: calc(100dvh - 45px); }
+html[data-duo] .flow-screen { --page-h: 100dvh; }
+html[data-duo="opened"] .d-own > .mirror-entry { width: auto; margin-left: calc(50vw - var(--safe-l)); padding-left: 24px; }
+html[data-duo="upright"] .d-own > .mirror-entry { margin-top: var(--safe-t); }
+html[data-duo="upright"] .d-own:has(> .mirror-entry) .d-spread { padding-top: 0; }
+html[data-duo] .d-own > p[role="status"] { position: absolute; width: 1px; height: 1px; padding: 0 !important; border: 0 !important; overflow: hidden; clip-path: inset(50%); }
+
+/* Opened, every screen without a design of its own is a chapter: its name and
+   the way back on the left-hand page, and what it holds on the right. */
+html[data-duo="opened"] .ovt-app-shell:not(.d-own), html[data-duo="opened"] .flow-screen > .shell { display: grid; grid-template-columns: calc(50vw - var(--safe-l)) minmax(0, 1fr); align-content: start; align-items: start; max-width: none; }
+html[data-duo="opened"] :is(.ovt-app-shell:not(.d-own), .flow-screen > .shell) > * { grid-column: 2; max-width: none; min-width: 0; }
+html[data-duo="opened"] :is(.ovt-app-shell:not(.d-own), .flow-screen > .shell) > .top { grid-column: 1; grid-row: 1 / span 24; flex-wrap: wrap; align-content: flex-start; gap: 8px 12px; height: 100dvh; padding: 24px 28px; border-right: 1px solid var(--line); }
+html[data-duo="opened"] .flow-screen > .shell > :is(.main, .foot) { width: auto; }
+html[data-duo="opened"] :is(.ovt-app-shell:not(.d-own), .flow-screen > .shell) > .top > .back { flex: 1 0 100%; }
+html[data-duo="opened"] :is(.ovt-app-shell:not(.d-own), .flow-screen > .shell) > .top > h1 { flex: 1 0 100%; order: 1; padding-top: 8px; font: 600 44px/48px var(--f-voice); letter-spacing: -.02em; white-space: normal; overflow: visible; text-wrap: balance; }
+html[data-duo="opened"] :is(.ovt-app-shell:not(.d-own), .flow-screen > .shell) > .top > h1 > .c2 { display: block; font: 500 20px/28px var(--f-voice); letter-spacing: 0; }
+html[data-duo="opened"] :is(.ovt-app-shell:not(.d-own), .flow-screen > .shell) > .top > :not(.back, h1, .mark) { order: 2; }
+html[data-duo="opened"] .main { padding: 24px 16px calc(16px + var(--safe-b)) 24px; }
+html[data-duo="opened"] .foot { padding-left: 24px; }
+html[data-duo="upright"] .ovt-app-shell:not(.d-own) :is(.main, .top), html[data-duo="upright"] .flow-screen > .shell { width: 100%; max-width: 560px; margin-inline: auto; }
+/* The strip's button is Save here, so a Save bar keeps only what else is on
+   it, and with the tabs beside the page there is nothing under it to clear. */
+html[data-duo] :is(.foot-tab > .btn-p, .foot-tab:not(:has(> :not(.btn-p)))) { display: none !important; }
+html:is([data-duo="folded"], [data-duo="opened"]) .shell:has(> .foot-tab) { padding-bottom: 0; }
+html:is([data-duo="folded"], [data-duo="opened"]) .shell:has(> .foot-tab) > .main { padding-bottom: calc(16px + var(--safe-b)); }
+html:is([data-duo="folded"], [data-duo="opened"]) .foot-tab { bottom: 0; padding-bottom: calc(12px + var(--safe-b)); }

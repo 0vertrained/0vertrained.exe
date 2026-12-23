@@ -30,6 +30,7 @@ import {
 } from "./periodizationSettings";
 import { RaceBlockSection } from "./RaceBlockSection";
 import { FoldRow, Icon, Seg } from "./ui/ledger";
+import { useStripAction } from "./ui/shell";
 import { useMediaQuery, BROADSHEET_QUERY } from "./ui/useMediaQuery";
 import { selectionHaptic } from "./native";
 
@@ -115,6 +116,7 @@ export function BlockScreen({ data, settings, program, onOpenProgram }) {
       setHistory(nextHistory);
     }
   };
+  useStripAction(dirty ? { icon: "check", words: "Save", label: "Save block", onClick: () => commit(draft) } : null);
   const startNextBlock = () => commit(buildNextBlockSettings(plan), appendBlockHistory(history, buildBlockSnapshot(plan, today)));
 
   const strip = (week) => (week.status === "completed" ? "Done" : week.status === "current" ? "Now" : sentence(week.focus || week.label));

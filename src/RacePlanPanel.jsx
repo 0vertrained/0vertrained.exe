@@ -14,6 +14,7 @@
 
 import { useMemo, useState } from "react";
 import { Icon, Seg } from "./ui/ledger";
+import { useStripAction } from "./ui/shell";
 import { DAYS } from "./constants";
 import { useConfirm } from "./ui/ConfirmDialog";
 import { samePrescription } from "./programSessions";
@@ -132,6 +133,7 @@ export function RacePlanPanel({ program, todayKey, onSave, onEnd, onOpenBlock })
     setBusy(true);
     try { await onSave?.(view.spec); } finally { setBusy(false); }
   };
+  useStripAction({ icon: "check", words: busy ? "Saving" : hasPlan ? "Update plan" : "Start plan", disabled: !canSave, onClick: save });
   const end = async () => {
     if (busy) return;
     if (!(await confirm({ message: "End this race plan and return to your program’s schedule?", confirmLabel: "End plan", destructive: true }))) return;

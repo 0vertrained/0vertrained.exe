@@ -5,11 +5,9 @@
 // own Back: Program and its editor (ProgramScreen.jsx), the builder, the race
 // plan, the block and history.
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { DAYS, DEFAULT_PROGRAM, getTodayKey } from "./constants";
-import { getProgramSessions, flattenProgramLifting, usesProgramSessions } from "./programSessions";
-import { summarizeProgramDay } from "./programSummary";
-import { isExerciseHandled } from "./workoutLogging";
-import { mondayKeyOf, describeBuildWeek, keepRacePlan } from "./raceBuild";
+import { DEFAULT_PROGRAM, getTodayKey } from "./constants";
+import { buildTrainWeek } from "./trainWeek";
+import { describeBuildWeek, keepRacePlan } from "./raceBuild";
 import { isRunPlanSpec } from "./runPlanGenerator";
 import { formatPlanDate, raceWeekCopy, hybridWeekLabel } from "./RaceWeekLine";
 import { summarizeProgramForHub } from "./moreHub";
@@ -22,10 +20,8 @@ import { ProgramBuilderPanel } from "./ProgramBuilderPanel";
 import { RacePlanPanel } from "./RacePlanPanel";
 import { useMediaQuery, BROADSHEET_QUERY } from "./ui/useMediaQuery";
 import { dayDate } from "./sections/charts";
-import { canResetWeek, hasSessionEditOn, movedFrom, raceMoveLock, resetWeek, swapDays, weekMovesFor } from "./weekMoves";
+import { canResetWeek, resetWeek, swapDays, weekMovesFor } from "./weekMoves";
 import { SessionSchedule } from "./MoveSession";
-import { legacyCardioSessionId } from "./cardioLog";
-import { workoutStarted } from "./sessionMoves";
 import { MoveDaySheet } from "./MoveDay";
 
 // The block brings the planner and the decision engine with it, so it loads
@@ -43,55 +39,10 @@ const loading = (what) => <div className="shell"><div className="main"><p classN
 
 const NBSP = "\u00a0";
 
-function keyOf(date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
+export { buildTrainWeek };
 
 function shortDate(dateKey, options) {
   return new Date(`${dateKey}T12:00:00`).toLocaleDateString("en-US", options).replace(" ", NBSP);
-}
-
-// The seven days of the week that holds todayKey, Monday first, each with its
-// planned day and what has been logged against it.
-export function buildTrainWeek({ program, entries, todayKey }) {
-  const monday = new Date(`${mondayKeyOf(todayKey)}T12:00:00`);
-  return DAYS.map((dayName, index) => {
-    const date = new Date(monday);
-    date.setDate(monday.getDate() + index);
-    const dateKey = keyOf(date);
-    const day = program?.[dayName] || {};
-    const summary = summarizeProgramDay(day);
-    const lifting = flattenProgramLifting(day);
-    const logged = entries?.[dateKey]?.workout || {};
-    const doneLifts = lifting.filter((exercise) => isExerciseHandled(exercise, logged.exercises?.[exercise.name] || {})).length;
-    const sessions = getProgramSessions(day);
-    const cardios = sessions.filter(session => session.cardio);
-    const hasCardio = cardios.length > 0;
-    const split = usesProgramSessions(day);
-    const legacyId = split ? legacyCardioSessionId(sessions, logged) : null;
-    const recorded = session => {
-      const block = split && session.id !== legacyId ? logged.cardioSessions?.[session.id] : logged.cardio;
-      return (parseFloat(block?.miles) || 0) > 0 || String(block?.time || "").trim() !== "";
-    };
-    const isRest = lifting.length === 0 && !hasCardio;
-    const done = !isRest && doneLifts === lifting.length && cardios.every(recorded);
-    const when = dateKey === todayKey ? "today" : dateKey < todayKey ? "past" : "ahead";
-    const from = movedFrom(program, dateKey);
-    const parts = from ? [`From ${from}`] : [];
-    if (lifting.length) parts.push(done ? "Lifting" : when === "ahead" ? `${lifting.length}${NBSP}exercises` : `${doneLifts} of ${lifting.length}${NBSP}exercises`);
-    for (const session of cardios) {
-      parts.push(summarizeProgramDay({ cardio: session.cardio }).cardioLabel);
-    }
-    if (done) parts.push("done");
-    return {
-      dayName, dateKey, when, isRest, done,
-      split, started: workoutStarted(logged),
-      label: `${dayName.slice(0, 3)}${NBSP}${date.getDate()}`,
-      title: isRest ? "Rest day" : (summary.label || dayName),
-      detail: isRest ? [...parts, "No training planned"].join(" · ") : parts.join(" · "),
-      liftCount: lifting.length, sessions, moveLock: raceMoveLock(program, dateKey) || (hasSessionEditOn(program, dateKey) ? "Individual session rescheduled" : null),
-    };
-  });
 }
 
 export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onSaveClimbAttempt, onSaveRehearsalAttempt, program, liveProgram, entries, settings, onSaveProgram, onApplyGeneratedProgram, onStartToday, onOpenDay, initialView = null, homeRequest = 0 }) {

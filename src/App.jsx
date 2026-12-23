@@ -71,6 +71,8 @@ import { TodayTab } from "./TodayTab";
 import LiveLiftMirror from "./watch/LiveLiftMirror";
 import { useWatchBridge } from "./watch/useWatchBridge";
 import { useWatchRuns } from "./watch/useWatchRuns";
+import { useDuo } from "./duo/position";
+import { buildTrainWeek, trainingStep } from "./trainWeek";
 import { APP_UPDATE_EVENT, OPEN_LINK_EVENT } from "./pwa";
 import { linkedTab, withoutTabLink } from "./tabLink";
 
@@ -109,6 +111,7 @@ function AppInner({ onThemeChange }) {
   const { themeId } = useTheme();
   const demoMode = isDemoMode();
   const isDesktop = useIsDesktop();
+  const duo = useDuo();
   // A screen one level down names itself and its Back here (see ui/shell).
   const screenBar = useShellBar();
   const [user, setUser]           = useState(undefined);
@@ -1535,6 +1538,22 @@ function AppInner({ onThemeChange }) {
     ? () => { setEditionAsked(true); navigateTo("Recovery"); }
     : null;
 
+  const startToday = () => { setLogDate(null); navigateTo("Today"); setTodayIntent({ kind: "workout", nonce: Date.now() }); };
+
+  // What the strip beside the iPhone Duo's camera offers on a screen with no
+  // next step of its own: today's session. Before anything is logged Today is
+  // a welcome, and the next step is the first workout.
+  const nextStep = () => {
+    if (welcomeOnly) return { go: "log", icon: "plus", words: "Log workout", label: "Log your first workout" };
+    const training = trainingStep(buildTrainWeek({ program: recoveryProgram, entries: data, todayKey: currentDayKey }).find((day) => day.when === "today"));
+    return training && { go: "train", ...training };
+  };
+  const duoStep = duo.position && loaded && !accountUnavailable ? nextStep() : null;
+  const takeStep = () => {
+    if (duoStep.go === "log") openQuickWorkout("choose");
+    else startToday();
+  };
+
   return (
     <ProContext.Provider value={pro}><div className={`ot ovt-app-shell${isDesktop ? "" : " has-tabs"}`}>
       <a className="skip" href="#main">Skip to content</a>
@@ -1616,7 +1635,7 @@ function AppInner({ onThemeChange }) {
               owner={demoMode ? "demo" : localAccountReady ? accountOwner : null} onSaveClimbAttempt={saveClimbAttempt} onSaveRehearsalAttempt={saveRehearsalAttempt}
               program={program} liveProgram={recoveryProgram} entries={data} settings={settings}
               onSaveProgram={handleSaveProgram} onApplyGeneratedProgram={handleApplyGeneratedProgram}
-              onStartToday={() => { setLogDate(null); navigateTo("Today"); setTodayIntent({ kind: "workout", nonce: Date.now() }); }}
+              onStartToday={startToday}
               onOpenDay={(dateKey) => { setLogDate(dateKey); navigateTo("Today"); }}
             />
           )}
@@ -1639,7 +1658,7 @@ function AppInner({ onThemeChange }) {
         )}
       </AppMain>
 
-      <BottomNav currentTab={overlay === "profile" ? null : tab} onTabChange={changeTab} tabsOrder={TABS_ORDER} onQuickAction={() => setSheetOpen(true)} />
+      <BottomNav currentTab={overlay === "profile" ? null : tab} onTabChange={changeTab} tabsOrder={TABS_ORDER} onQuickAction={() => setSheetOpen(true)} action={duoStep} onAction={takeStep} />
 
       {isBroadsheet && (
         <CommandPalette

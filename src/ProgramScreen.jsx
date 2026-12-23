@@ -17,6 +17,7 @@ import { shiftDate } from "./coachWindows";
 import { weekdayOf, weekMovesFor } from "./weekMoves";
 import { formatPlanDate, hybridWeekLabel } from "./RaceWeekLine";
 import { FoldRow, Icon, LinkRow, Seg } from "./ui/ledger";
+import { useStripAction } from "./ui/shell";
 import { AddExerciseSheet } from "./AddExercise";
 import { HybridRaceAlignment } from "./HybridRaceAlignmentSection";
 import { buildCardio, CARDIO_SESSIONS, exercisePrescription } from "./programExerciseLibrary";
@@ -551,6 +552,7 @@ export function ProgramEditor({ program, initialDay = null, onSaveProgram, onDon
     setBusy(false);
     if (ok) onDone?.();
   };
+  useStripAction(dirty ? { icon: "check", words: busy ? "Saving" : "Save", label: "Save program", disabled: busy, onClick: save } : null);
 
   const sessionsDay = usesProgramSessions(p);
   const sessions = sessionsDay ? getProgramSessions(p) : [];

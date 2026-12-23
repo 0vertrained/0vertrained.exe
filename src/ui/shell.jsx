@@ -3,13 +3,14 @@
 // called and where Back goes. A screen one level down says so with
 // useTopBar({ title, back, onBack }); the shell shows that until the screen
 // unmounts, then returns to the tab's own title.
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 const ShellContext = createContext(null);
 
 export function ShellProvider({ children }) {
   const [bar, setBar] = useState(null);
-  const value = useMemo(() => ({ bar, setBar }), [bar]);
+  const [action, setAction] = useState(null);
+  const value = useMemo(() => ({ bar, setBar, action, setAction }), [bar, action]);
   return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;
 }
 
@@ -28,7 +29,10 @@ export function useTopBar(bar) {
   const sub = bar?.sub ?? "";
   const back = bar?.back ?? null;
   const close = bar?.close ?? null;
-  useEffect(() => {
+  // Before the paint: on the iPhone Duo a tab's first screen draws its own
+  // heading and has no bar, so a bar that came a frame late would push the
+  // screen down after it was already showing.
+  useLayoutEffect(() => {
     if (!setBar || title == null) return undefined;
     setBar({
       title, sub, back, close,
@@ -37,6 +41,25 @@ export function useTopBar(bar) {
     });
     return () => setBar(null);
   }, [setBar, title, sub, back, close]);
+}
+
+// On the iPhone Duo the strip's large button is always the next thing to do
+// (src/duo/Strip.jsx), and the screen that is showing says what that is.
+export function useStripAction(action) {
+  const setAction = useContext(ShellContext)?.setAction;
+  const run = useRef(null);
+  useLayoutEffect(() => { run.current = action?.onClick || null; });
+  const { icon = null, words = null, label = null, disabled = false } = action || {};
+  useLayoutEffect(() => {
+    if (!setAction || !words) return undefined;
+    setAction({ icon, words, label: label || words, disabled, onClick: () => run.current?.() });
+    return () => setAction(null);
+  }, [setAction, icon, words, label, disabled]);
+}
+
+// What the current screen asked for, or null.
+export function useShellAction() {
+  return useContext(ShellContext)?.action || null;
 }
 
 // Focus follows the screen. Going one level down puts focus on Back or
@@ -52,7 +75,7 @@ export function useScreenFocus({ title, back, close }) {
     previous.current = { key, deep: Boolean(way) };
     if (!before || before.key === key) return;
     if (!before.deep && !way) return;
-    const bar = document.querySelector(".ovt-app-shell > .top, #main > .screen-title");
+    const bar = document.querySelector(".ovt-app-shell > .top, #main > .screen-title, #main .d-head");
     if (!bar) return;
     if (way) {
       bar.querySelector(".back")?.focus({ preventScroll: true });
