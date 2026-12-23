@@ -12,6 +12,8 @@ export const CARDIO_PRESETS = [
   { key: "emom10", label: "EMOM 10",            work: 60,  rest: 0,   rounds: 10, warmup: 180 },
 ];
 
+export const SEGMENT_NAMES = { work: "Work", rest: "Rest", warmup: "Warm-up", cooldown: "Cool-down", steady: "Steady" };
+
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(v) || lo));
 
 export function normalizePlan(raw = {}) {

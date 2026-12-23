@@ -293,6 +293,24 @@ html[data-strip="bottom"] .d-strip-clock { padding: 0 12px; font-size: 26px; }
 html[data-strip="bottom"] .d-strip-ink { transform: scaleX(var(--ink-level)); transform-origin: 0 0; }
 html[data-strip="bottom"] .ot .d-pulse { right: auto; left: 156px; top: auto; bottom: calc(var(--safe-b) + 14px); width: 72px; }
 
+/* ── The interval runner ────────────────────────────────────────────────────── */
+.d-setup { container: setup / inline-size; display: flex; flex-direction: column; gap: 18px; padding: 16px 0; }
+@container setup (max-width: 300px) { .d-setup .step { width: 168px !important; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 4px; } }
+@container setup (max-width: 250px) { .d-setup .step { width: 148px !important; } .d-setup .stepv > .n-md { font-size: 22px; } }
+.d-parts { margin: 0; }
+.d-part { color: var(--ink-2); }
+.d-part > .d-fig { width: 64px; }
+.d-part[data-done] { color: var(--ink); }
+.d-part[aria-current] { color: var(--ink); font-weight: 600; box-shadow: inset 4px 0 0 var(--ink); padding-left: 14px; }
+.d-run { height: 100dvh; }
+/* However many parts there are, the clock stays beside the one you're in. */
+.d-spread > .d-run { position: sticky; top: var(--safe-t); align-self: start; height: calc(100dvh - var(--safe-t)); }
+html[data-duo="upright"] .d-spread > .d-run { padding-bottom: calc(var(--page-end) + 14px); }
+html[data-duo="side"] .d-run > .d-up-next { align-self: end; }
+.d-run > .d-then { margin-top: 0; }
+.d-bench-down > .d-up-next { margin-top: -14px; border-top: 0; }
+.d-two { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+
 /* What a wide window would set in columns stays in one on a page this size. */
 html[data-duo] .today-layout { display: flex; align-items: stretch; }
 html[data-duo] .today-layout > .today-rail, html[data-duo] .today-layout > [data-section="telemetry"] { display: contents; }
