@@ -23,6 +23,8 @@ import { dayDate } from "./sections/charts";
 import { canResetWeek, resetWeek, swapDays, weekMovesFor } from "./weekMoves";
 import { SessionSchedule } from "./MoveSession";
 import { MoveDaySheet } from "./MoveDay";
+import { shiftDate } from "./coachWindows";
+import { TrainPages } from "./duo/TrainPages";
 
 // The block brings the planner and the decision engine with it, so it loads
 // when it is opened.
@@ -33,7 +35,7 @@ const BlockScreen = lazy(() => import("./BlockScreen").then((module) => ({ defau
 // History is Progress's; it loads when it is opened here too.
 const ProgressHistory = lazy(() => import("./ProgressHistory").then((module) => ({ default: module.ProgressHistory })));
 
-const TITLES = { freeLift: "Free lifting library", climb: "Race the Climb", rehearsal: "Race rehearsal", program: "Program", edit: "Edit the week", build: "Build a program", race: "Race plan", block: "Block", history: "History" };
+const TITLES = { plan: "The plan", freeLift: "Free lifting library", climb: "Race the Climb", rehearsal: "Race rehearsal", program: "Program", edit: "Edit the week", build: "Build a program", race: "Race plan", block: "Block", history: "History" };
 const PARENT = { edit: "Program", build: "Program" };
 const loading = (what) => <div className="shell"><div className="main"><p className="t-s c2" role="status">Loading {what}…</p></div></div>;
 
@@ -45,8 +47,10 @@ function shortDate(dateKey, options) {
   return new Date(`${dateKey}T12:00:00`).toLocaleDateString("en-US", options).replace(" ", NBSP);
 }
 
-export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onSaveClimbAttempt, onSaveRehearsalAttempt, program, liveProgram, entries, settings, onSaveProgram, onApplyGeneratedProgram, onStartToday, onOpenDay, initialView = null, homeRequest = 0 }) {
+export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onSaveClimbAttempt, onSaveRehearsalAttempt, program, liveProgram, entries, settings, onSaveProgram, onApplyGeneratedProgram, onStartToday, onOpenDay, initialView = null, homeRequest = 0, duo = null, nextProgram = null }) {
   // "home", or one of its screens: program, edit, build, race, block, history.
+  // On the iPhone Duo (`duo`) home is the week alone, so what sits under it
+  // on the phone is a screen too: "plan".
   const [historyRun, setHistoryRun] = useState(initialHealthRun || null);
   // Today and Progress can open Train on Race the Climb, the block, or an
   // open race rehearsal.
@@ -88,19 +92,25 @@ export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onS
   const raceCopy = hasRacePlan ? raceWeekCopy(describeBuildWeek(program, todayKey)) : null;
   // This week's moved days, kept on the program for this week only.
   const weekMoved = Boolean(weekMovesFor(program, todayKey));
-  const swapThisWeek = (first, second) => onSaveProgram(swapDays(program || DEFAULT_PROGRAM, todayKey, first, second), { savedMessage: `${first} and ${second} swapped for this week` });
-  const resetThisWeek = () => onSaveProgram(resetWeek(program || DEFAULT_PROGRAM, todayKey), { savedMessage: "This week is back as planned" });
+  const nextKey = shiftDate(todayKey, 7);
+  const swapIn = (dateKey, first, second) => onSaveProgram(swapDays(program || DEFAULT_PROGRAM, dateKey, first, second), { savedMessage: `${first} and ${second} swapped for ${dateKey === todayKey ? "this" : "next"} week` });
+  const resetIn = (dateKey) => onSaveProgram(resetWeek(program || DEFAULT_PROGRAM, dateKey), { savedMessage: `${dateKey === todayKey ? "This" : "Next"} week is back as planned` });
+  const swapThisWeek = (first, second) => swapIn(todayKey, first, second);
+  const resetThisWeek = () => resetIn(todayKey);
 
+  // Where Back goes from a screen: Program for its two, the plan for the rest
+  // of them on the iPhone Duo, and otherwise Train.
+  const up = PARENT[view] ? "program" : duo && view !== "plan" ? "plan" : "home";
   const dayOpen = view === "history" && Boolean(selectedDay) && !isBroadsheet;
   useTopBar(view === "home" ? null : dayOpen
     ? { title: dayDate(selectedDay), back: "History", onBack: () => setSelectedDay(null) }
     : {
       title: TITLES[view] || "Train",
-      back: PARENT[view] || "Train",
+      back: up === "home" ? "Train" : TITLES[up],
       onBack: async () => {
         if (view === "edit" && leaveGuard.current && !(await leaveGuard.current())) return;
         setSelectedDay(null);
-        setView(PARENT[view] ? "program" : "home");
+        setView(up);
       },
     });
 
@@ -176,6 +186,30 @@ export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onS
     );
   }
 
+  if (duo && view === "home") {
+    const weeks = [week, ...(nextProgram ? [buildTrainWeek({ program: nextProgram, entries, todayKey, weekOf: nextKey })] : [])];
+    const keys = [todayKey, nextKey];
+    return (
+      <TrainPages shell={duo} weeks={weeks} onOpenDay={onOpenDay} onOpenPlan={() => setView("plan")}
+        onSwap={(index, first, second) => swapIn(keys[index], first, second)}
+        onReset={(index) => weekMovesFor(program, keys[index]) && canResetWeek(program, keys[index]) ? () => resetIn(keys[index]) : null} />
+    );
+  }
+
+  const planRows = (
+    <ul className="rows">
+      <li><LinkRow label="Program" sub={planSummary.hasProgram ? planSummary.line : "No program yet. Build one or pick a preset."} onClick={() => setView("program")} /></li>
+      <li><LinkRow label="Free lifting library" sub="Browse workouts and movements for Apple Watch" onClick={() => setView("freeLift")} /></li>
+      <li><LinkRow label="Block" sub={hybridWeek ? `Road & Trail Hybrid · ${hybridWeekLabel(hybridWeek)}` : "Where this week sits in the block"} onClick={() => setView("block")} /></li>
+      <li><LinkRow label="Race the Climb" sub="Rehearse a climb indoors against a ghost or pacer" onClick={() => { setHistoryRun(null); setView("climb"); }} /></li>
+      <li><LinkRow label="Race rehearsal" sub={program?.__rehearsal?.name || "Draw a course and practice your splits and aid stops"} onClick={() => setView("rehearsal")} /></li>
+      <li><LinkRow label="Race plan" sub={hasRacePlan ? `${program.__raceBuild.raceName} · ${formatPlanDate(program.__raceBuild.raceDate)}${raceCopy ? ` · ${raceCopy.countdown}` : ""}` : "Train for a 5K, 10K or half, built around your lifting"} onClick={() => setView("race")} /></li>
+      <li><LinkRow label="History" sub="Every session and run" onClick={() => setView("history")} /></li>
+    </ul>
+  );
+  const sessionMoves = <SessionSchedule {...{ program, entries, week, todayKey, onSaveProgram }} />;
+  if (view === "plan") return <div className="shell"><div className="main">{planRows}{sessionMoves}</div></div>;
+
   return (
     <div className="shell">
       <div className="main" style={{ gap: 16 }}>
@@ -227,7 +261,7 @@ export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onS
               );
             })}
           </ol>
-          <SessionSchedule {...{ program, entries, week, todayKey, onSaveProgram }} />
+          {sessionMoves}
           <button type="button" className="btn btn-g btn-sm" onClick={() => setMoveOpen(true)} style={{ alignSelf: "flex-start", paddingLeft: 0 }}>
             {weekMoved ? "Move another day" : "Move a day this week"}
           </button>
@@ -235,15 +269,7 @@ export function TrainTab({ owner, watchQueueOwner = owner, initialHealthRun, onS
 
         <section aria-labelledby="train-plan" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <h2 id="train-plan" className="t-h">The plan</h2>
-          <ul className="rows">
-            <li><LinkRow label="Program" sub={planSummary.hasProgram ? planSummary.line : "No program yet. Build one or pick a preset."} onClick={() => setView("program")} /></li>
-            <li><LinkRow label="Free lifting library" sub="Browse workouts and movements for Apple Watch" onClick={() => setView("freeLift")} /></li>
-            <li><LinkRow label="Block" sub={hybridWeek ? `Road & Trail Hybrid · ${hybridWeekLabel(hybridWeek)}` : "Where this week sits in the block"} onClick={() => setView("block")} /></li>
-            <li><LinkRow label="Race the Climb" sub="Rehearse a climb indoors against a ghost or pacer" onClick={() => { setHistoryRun(null); setView("climb"); }} /></li>
-            <li><LinkRow label="Race rehearsal" sub={program?.__rehearsal?.name || "Draw a course and practice your splits and aid stops"} onClick={() => setView("rehearsal")} /></li>
-            <li><LinkRow label="Race plan" sub={hasRacePlan ? `${program.__raceBuild.raceName} · ${formatPlanDate(program.__raceBuild.raceDate)}${raceCopy ? ` · ${raceCopy.countdown}` : ""}` : "Train for a 5K, 10K or half, built around your lifting"} onClick={() => setView("race")} /></li>
-            <li><LinkRow label="History" sub="Every session and run" onClick={() => setView("history")} /></li>
-          </ul>
+          {planRows}
         </section>
       </div>
     </div>

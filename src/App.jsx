@@ -71,7 +71,7 @@ import { TodayTab } from "./TodayTab";
 import LiveLiftMirror from "./watch/LiveLiftMirror";
 import { useWatchBridge } from "./watch/useWatchBridge";
 import { useWatchRuns } from "./watch/useWatchRuns";
-import { useDuo } from "./duo/position";
+import { isOpen, useDuo } from "./duo/position";
 import { buildTrainWeek, trainingStep } from "./trainWeek";
 import { buildOperatingTargets } from "./physiqueOS";
 import { APP_UPDATE_EVENT, OPEN_LINK_EVENT } from "./pwa";
@@ -782,6 +782,10 @@ function AppInner({ onThemeChange }) {
   const liftUnit = weightUnit(settings);
   const liveProgram = useMemo(() => liveTrainingWeek({ program: trainingProgram, data, dateKey: todayKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, unit: liftUnit }),
     [trainingProgram, data, todayKey, currentDayKey, ouraRecovery, customReadiness, liftUnit]);
+  // Train puts next week beside this one when the iPhone Duo is open.
+  const twoWeeks = isOpen(duo.position) && tab === "Train";
+  const nextWeekProgram = useMemo(() => twoWeeks ? liveTrainingWeek({ program: trainingProgram, data, dateKey: shiftDate(currentDayKey, 7), currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, unit: liftUnit }) : null,
+    [twoWeeks, trainingProgram, data, currentDayKey, ouraRecovery, customReadiness, liftUnit]);
   const recoveryProgram = todayKey === currentDayKey ? liveProgram : liveTrainingWeek({ program: trainingProgram, data, dateKey: currentDayKey, currentDateKey: currentDayKey, wearableScore: ouraRecovery, readiness: customReadiness, unit: liftUnit });
 
   const scheduleSave = (dateKey, dayPayload) => {
@@ -1551,7 +1555,8 @@ function AppInner({ onThemeChange }) {
   const duoScreen = Boolean(duo.position) && !overlay && !screenBar && loaded && !accountUnavailable && (
     tab === "Today" ? !showWelcome && !isPastDay
     : tab === "Fuel" ? !dayZero.fuel.isZero
-    : tab === "Progress" && !dayZero.progress.isZero);
+    : tab === "Progress" ? !dayZero.progress.isZero
+    : true);
   const duoShell = duo.position ? {
     ...duo,
     firstWeek,
@@ -1659,7 +1664,7 @@ function AppInner({ onThemeChange }) {
               key={(accountOwner || "demo") + (trainLanding || "home")} initialView={trainLanding} homeRequest={trainHome} initialHealthRun={trainLanding === "climb" && climbHistoryRequest?.owner === accountOwner ? climbHistoryRequest?.run : null}
               watchQueueOwner={localAccountReady ? accountOwner : null}
               owner={demoMode ? "demo" : localAccountReady ? accountOwner : null} onSaveClimbAttempt={saveClimbAttempt} onSaveRehearsalAttempt={saveRehearsalAttempt}
-              program={program} liveProgram={recoveryProgram} entries={data} settings={settings}
+              program={program} liveProgram={recoveryProgram} nextProgram={nextWeekProgram} duo={duoShell} entries={data} settings={settings}
               onSaveProgram={handleSaveProgram} onApplyGeneratedProgram={handleApplyGeneratedProgram}
               onStartToday={startToday}
               onOpenDay={(dateKey) => { setLogDate(dateKey); navigateTo("Today"); }}

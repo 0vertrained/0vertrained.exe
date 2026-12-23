@@ -9,7 +9,7 @@ import { useState } from "react";
 import { Icon, Sheet } from "./ui/ledger";
 
 // Why a day can't be picked, or null when it can.
-function blockedReason(day, from) {
+export function blockedReason(day, from) {
   if (day.started || day.done) return "Training already logged";
   if (day.moveLock) return day.moveLock;
   if (from && day.dayName === from.dayName) return "The day you picked";
@@ -42,21 +42,22 @@ function DayButton({ day, from, onPick }) {
 /**
  * The sheet. `week` is Train's week (buildTrainWeek); onSwap(first, second)
  * gets two day names; onReset puts the week back, or is null when nothing
- * has moved.
+ * has moved. `start` is a day already picked, from a screen that has one, and
+ * `weekName` is which week this is.
  */
-export function MoveDaySheet({ open, week, onSwap, onReset = null, onClose }) {
-  const [from, setFrom] = useState(null);
+export function MoveDaySheet({ open, week, onSwap, onReset = null, onClose, start = null, weekName = "this week" }) {
+  const [from, setFrom] = useState(start);
   const close = () => { setFrom(null); onClose(); };
   return (
-    <Sheet open={open} title={from ? `Swap ${from.dayName} with` : "Move a day this week"} onClose={close}>
+    <Sheet open={open} title={from ? `Swap ${from.dayName} with` : `Move a day ${weekName}`} onClose={close}>
       {open && (
         <>
           <p className="t-s c2">
             {from
-              ? `${from.title} moves to the day you pick, and that day’s training moves to ${from.dayName}. Only this week changes.`
+              ? `${from.title} moves to the day you pick, and that day’s training moves to ${from.dayName}. Only ${weekName} changes.`
               : "Pick the day whose training you want to move. It swaps with the day you pick next. Your program stays as it is."}
           </p>
-          <ol className="rows" aria-label={from ? `Days to swap with ${from.dayName}` : "This week’s days"}>
+          <ol className="rows" aria-label={from ? `Days to swap with ${from.dayName}` : `The days of ${weekName}`}>
             {week.map((day) => (
               <DayButton
                 key={day.dateKey}
@@ -71,7 +72,7 @@ export function MoveDaySheet({ open, week, onSwap, onReset = null, onClose }) {
             ))}
           </ol>
           {from && <button type="button" className="btn btn-s btn-b" onClick={() => setFrom(null)}>Pick a different day</button>}
-          {!from && onReset && <button type="button" className="btn btn-s btn-b" onClick={() => { onReset(); close(); }}>Put this week back as planned</button>}
+          {!from && onReset && <button type="button" className="btn btn-s btn-b" onClick={() => { onReset(); close(); }}>Put {weekName} back as planned</button>}
         </>
       )}
     </Sheet>

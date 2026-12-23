@@ -360,6 +360,51 @@ html[data-duo="side"] .d-ask-big { padding: 12px 0 4px; font-size: 34px; }
 .d-chart > figcaption .t-c { display: inline-flex; align-items: center; gap: 6px; }
 .d-chart > .ch { max-width: none; }
 
+/* ── Train ──────────────────────────────────────────────────────────────────── */
+/* Seven lines fill the page exactly, folded or open, so nothing scrolls. */
+html[data-duo] .d-weeks { --page-end: 0px; }
+.d-weeks .d-page { padding-bottom: 0; }
+.d-drag, .d-week { display: flex; flex-direction: column; flex: 1 1 auto; margin-bottom: 0; }
+html[data-duo="side"] .d-weeks { padding-bottom: calc(56px + var(--safe-b)); }
+html[data-duo="upright"] .d-weeks { padding-bottom: calc(var(--bar-h) + var(--safe-b)); }
+/* A line bleeds to the edges of its page, so today is a band of ink. What is
+   touched stops 20 px short of the fold (--clear-l, --clear-r). */
+.d-day-row { --out-l: 20px; --out-r: 16px; --clear-l: 0px; --clear-r: 0px; position: relative; display: flex; align-items: stretch; flex: 1 1 0; min-height: 44px; margin: 0 calc(var(--out-r) * -1) 0 calc(var(--out-l) * -1); }
+.d-day-row + .d-day-row { border-top: 1px solid var(--line); }
+html[data-duo="opened"] .d-day-row { --out-l: 24px; --clear-l: 20px; }
+html[data-duo="opened"] .d-page:first-child .d-day-row { --out-l: 28px; --out-r: 28px; --clear-l: 0px; --clear-r: 20px; }
+html[data-duo="upright"] .d-day-row { --out-r: 20px; }
+html[data-strip="left"] .d-day-row { --out-l: 16px; --out-r: 20px; }
+html[data-duo="opened"][data-strip="left"] .d-day-row { --out-l: 24px; --out-r: 28px; }
+html[data-duo="opened"][data-strip="left"] .d-page:first-child .d-day-row { --out-l: 16px; --out-r: 24px; }
+.ot .d-day-open { display: flex; align-items: center; gap: 14px; flex: 1 1 0; min-width: 0; margin: 0 var(--clear-r) 0 var(--clear-l); padding: 4px calc(var(--out-r) - var(--clear-r)) 4px calc(var(--out-l) - var(--clear-l)); color: var(--ink-2); }
+.d-day-row[data-when="past"] .d-day-open, .d-day-row:has(.good) .d-day-open { color: var(--ink); }
+.d-day-row:is([data-rest], [data-open]) .d-day-open { color: var(--ink-2); }
+.d-day-row[data-when="today"] { background: var(--ink); border-color: var(--ink); }
+.d-day-row[data-when="today"] > :is(.d-day-open, .d-grip) { color: var(--bg); }
+.d-day-row[data-when="today"] .good { color: inherit; }
+.d-day-row[data-when="today"] + .d-day-row { border-color: var(--ink); }
+.d-day-open:active { background: var(--press); }
+.d-day-row[data-when="today"] .d-day-open:active { background: color-mix(in srgb, var(--ink) 80%, var(--bg)); }
+.d-date { flex: none; width: 44px; text-align: right; font: 500 12px/14px var(--f-ui); }
+.d-date > span, .d-date > b { display: block; }
+.d-date > b { font: 600 26px/28px var(--f-data); letter-spacing: -.02em; }
+.d-day-name { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; padding-left: 4px; font: 400 14px/20px var(--f-ui); }
+.d-day-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-day-name > b { font: 600 19px/24px var(--f-ui); }
+.d-day-row[data-rest] .d-day-name > b { font-weight: 400; }
+/* 44 px to hold, for a mark that is 20. */
+.ot .d-grip { flex: none; display: flex; align-items: center; justify-content: center; width: max(44px, calc(32px + var(--out-r) - var(--clear-r))); margin: 0 var(--clear-r) 0 calc(var(--out-r) * -1); padding-right: max(0px, calc(var(--out-r) - var(--clear-r) - 12px)); touch-action: none; cursor: grab; color: var(--edge); }
+.d-day-row:has(.d-grip) .d-day-open { padding-right: 0; margin-right: var(--out-r); }
+.d-day-row[data-target] { background: var(--press); }
+.d-day-row[data-when="today"][data-target] { background: color-mix(in srgb, var(--ink) 80%, var(--bg)); }
+.d-day-row[data-lifted] { background: none; }
+.d-day-row[data-lifted], .d-day-row[data-lifted] + .d-day-row { border-color: var(--line); }
+.d-day-row[data-lifted] > :not(.d-gap) { opacity: 0; }
+.d-gap { position: absolute; inset: 10px var(--out-r) 10px var(--out-l); display: flex; align-items: center; padding: 0 14px; border: 2px dashed var(--edge); border-radius: 8px; color: var(--ink-2); pointer-events: none; }
+.d-lifted { position: fixed; z-index: 20; display: flex; align-items: center; gap: 14px; padding: 0 16px 0 12px; border: 2px solid var(--ink); border-radius: 12px; background: var(--surface); box-shadow: var(--sh-toast); pointer-events: none; }
+.d-drag[data-dragging] { cursor: grabbing; }
+
 /* ── Fuel ───────────────────────────────────────────────────────────────────── */
 /* The gap: as large as its digits and the page allow. */
 .d-gap-words { padding-top: clamp(12px, 5dvh, 34px); }
