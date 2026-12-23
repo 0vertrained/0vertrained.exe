@@ -24,7 +24,9 @@ import { EnergyIntelligence } from "./EnergyIntelligence";
 import { confirmedCalories, loggedCalories } from "./adaptiveTDEE";
 import { getTodayKey } from "./constants";
 import { DAY_MODES, buildOperatingTargets } from "./physiqueOS";
-import { addFoodToDay, dayFoods, loggedPlanFood, makeFoodItem, recentFoods, removeFoodFromDay, savedFoods, setFoodServings, toggleSavedFood, unlogPlannedRecipe } from "./foodLog";
+import { fuelPicks, leadingGap } from "./fuelPicks";
+import { FuelPages } from "./duo/FuelPages";
+import { addFoodToDay, dayFoods, itemTotals, loggedPlanFood, makeFoodItem, recentFoods, removeFoodFromDay, savedFoods, setFoodServings, toggleSavedFood, unlogPlannedRecipe, untrackedTotals } from "./foodLog";
 import { FoodEditSheet, SaveMealSheet, ScannedFoodSheet, TodayFoods, YourFoods } from "./FoodLog.jsx";
 import { barcodeScanner, scanFood } from "./barcode";
 
@@ -91,10 +93,13 @@ function FoodLogConfirmation({ todayKey, nutrition, data, onConfirm, canSelectDa
 // dayMode is the mode Today reads for this day (full, minimum or rescue)
 // until one is chosen. It sets the protein target here as it does there, so
 // the two screens ask for the same.
-export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, showToast, todayKey, loaded, data, onPatchSettings = null, dayMode = null }) {
+export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, showToast, todayKey, loaded, data, onPatchSettings = null, dayMode = null, duo = null }) {
   // today: what is needed · log: search and add · plan: meals and recipes ·
-  // targets: what you burn and the calorie target that follows from it.
+  // targets: what you burn and the calorie target that follows from it. On
+  // the iPhone Duo (`duo`) today is the gap or the balance, and what the
+  // phone shows there is a screen under it: all.
   const [fuelView, setFuelView] = useState("today");
+  const [ticked, setTicked] = useState(null); // foods being tried against the gap; null means the first
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
   const usualGoals   = settings?.goals || DEFAULT_GOALS;
   const day          = buildOperatingTargets({ mode: todayData?.intelligence?.physiqueOS?.mode || dayMode, goals: usualGoals, settings });
@@ -150,10 +155,11 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
   }, [fuelView]);
 
   const subView = fuelView !== "today" && !(isBroadsheet && fuelView === "log");
+  const under = Boolean(duo) && (fuelView === "plan" || fuelView === "targets");
   useTopBar(subView ? {
-    title: fuelView === "log" ? "Log food" : fuelView === "plan" ? "Meal plan" : "Targets",
-    back: "Fuel",
-    onBack: () => setFuelView("today"),
+    title: { log: "Log food", plan: "Meal plan", all: "Macros and water" }[fuelView] || "Targets",
+    back: under ? "Macros" : "Fuel",
+    onBack: () => setFuelView(under ? "all" : "today"),
   } : null);
 
   // Keep hooks above this guard so loading → loaded never changes hook order.
@@ -464,6 +470,17 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
     );
   }
 
+  // Everything chosen goes on the day in one write, and Undo takes all of it off.
+  const eat = (picks) => {
+    const items = picks.map(({ kind, name, source }) => kind === "plan"
+      ? makeFoodItem({ name, ...source.recipe.macros }, { source: "plan", slot: source.slot, planId: source.recipe.id })
+      : makeFoodItem({ ...source, name }, { source: kind === "quick" ? "quick" : source.source || "saved" })).filter(Boolean);
+    if (!items.length) return;
+    writeNutrition(items.reduce((day, item) => addFoodToDay(day, item), nutRef.current || {}));
+    setTicked(null);
+    logged(items.length > 1 ? `${items.length} foods` : items[0].name, () => writeNutrition(items.reduce((day, item) => removeFoodFromDay(day, item.id), nutRef.current || {})));
+  };
+
   // Changing or removing a logged food, and saving several as one meal.
   const sheets = (
     <>
@@ -482,6 +499,25 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
 
   if (fuelView === "log" && !isBroadsheet) {
     return <div className="shell" data-screen="fuel-log"><div className="main">{logPanel}{sheets}</div></div>;
+  }
+
+  if (duo && fuelView === "today") {
+    const recipe = nextRecipe && !isLogged(nut, nextMeal.slot, nextRecipe) ? nextRecipe : null;
+    return (
+      <div className="shell" data-screen="fuel">
+        <FuelPages shell={duo} fuel={{
+          gap: leadingGap(stillNeeded, nut, goals), needs: stillNeeded, ticked, setTicked, eat,
+          picks: stillNeeded.protein > 0 || stillNeeded.calories > 0
+            ? fuelPicks({ needs: stillNeeded, quickAdds: nutritionRecommendation.quickAdds, saved, recent, planned: recipe && { slot: nextMeal.slot, recipe } }) : [],
+          date: new Date(`${todayKey}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" }).replace(" ", NBSP),
+          foods: dayFoods(nut).map((item) => ({ id: item.id, name: item.name, ...itemTotals(item) })),
+          extra: untrackedTotals(nut), totals: { protein: num(nut.protein), calories: num(nut.calories) },
+          water: { now: num(nut.water), goal: num(goals.water), add: addWater },
+          edit: setEditingId, openLog: () => setFuelView("log"), openAll: () => setFuelView("all"),
+        }} />
+        {sheets}
+      </div>
+    );
   }
 
   return (

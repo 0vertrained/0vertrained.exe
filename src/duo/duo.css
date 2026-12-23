@@ -360,6 +360,40 @@ html[data-duo="side"] .d-ask-big { padding: 12px 0 4px; font-size: 34px; }
 .d-chart > figcaption .t-c { display: inline-flex; align-items: center; gap: 6px; }
 .d-chart > .ch { max-width: none; }
 
+/* ── Fuel ───────────────────────────────────────────────────────────────────── */
+/* The gap: as large as its digits and the page allow. */
+.d-gap-words { padding-top: clamp(12px, 5dvh, 34px); }
+.d-gap-n { display: block; margin-left: -.06em; font: 600 296px/.73 var(--f-data); font-size: min(296px, 43dvh, calc((100cqw + 16px) / (var(--n) * .53))); letter-spacing: -.08em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.d-gap-words > span:last-child { display: block; padding-top: 22px; font: 600 34px/40px var(--f-voice); letter-spacing: -.015em; }
+.d-fuel > .c2 { padding-top: 6px; }
+html[data-duo="side"] .d-fuel { display: grid; grid-template: auto auto 1fr / minmax(0, 1.2fr) minmax(0, 1fr); column-gap: 28px; align-content: start; }
+html[data-duo="side"] .d-fuel > .d-head { grid-column: 1 / -1; }
+html[data-duo="side"] .d-fuel > :not(.d-head) { grid-column: 1; }
+html[data-duo="side"] .d-fuel > .d-foot { grid-area: 2 / 2 / 4 / 3; align-self: end; margin: 0 0 12px; }
+html[data-duo="side"] .d-gap-n { font-size: min(43dvh, calc(52cqw / (var(--n) * .53))); }
+html[data-duo="side"] .d-gap-words > span:last-child { padding-top: 14px; font-size: 26px; line-height: 32px; }
+
+/* The balance: eaten facing left to eat, in the same two columns. */
+.d-balance { --col-g: 72px; --col-kcal: 78px; }
+.d-balance > .d-page:last-child { --col-g: 38px; --col-kcal: 60px; }
+.d-columns { font: 600 13px/18px var(--f-ui); color: var(--ink-2); }
+.d-columns > :not(.grow), .d-fig { flex: none; width: var(--col-g); text-align: right; white-space: nowrap; }
+.d-columns > :last-child, .d-fig:last-child { width: var(--col-kcal); }
+.d-fig { font: 500 16px/24px var(--f-data); font-variant-numeric: tabular-nums; }
+.d-food > .d-name { line-height: 20px; }
+.d-food[aria-pressed="true"] > .d-name { font-weight: 600; }
+.d-tick { display: flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border: 2px solid var(--edge); border-radius: 6px; color: var(--bg); }
+.d-food[aria-pressed="true"] > .d-tick { border-color: var(--ink); background: var(--ink); }
+.d-tick .i { width: 16px; height: 16px; stroke-width: 3; }
+.d-line > .d-edge { color: var(--edge); }
+/* Both totals stay in sight however long the day's list is. */
+.d-sums { position: sticky; bottom: var(--page-end); z-index: 1; flex: none; background: var(--bg); box-shadow: 0 var(--page-end) 0 var(--bg); }
+.d-sum { min-height: 89px; font: 600 18px/24px var(--f-ui); }
+.d-sum > .d-fig { width: auto; min-width: var(--col-g); font: 600 24px/28px var(--f-data); letter-spacing: -.02em; }
+.d-sum > .d-fig:last-child { min-width: var(--col-kcal); }
+.d-sums > .d-line { margin-top: 4px; border-bottom: 0; }
+.d-says { display: flex; align-items: center; min-height: 48px; font: 500 18px/24px var(--f-voice); text-wrap: balance; }
+
 /* ── The rest of the app ────────────────────────────────────────────────────── */
 /* A sheet opens over the right-hand page, clear of the fold. */
 html[data-duo="opened"] .ot .sheet { left: 50vw; max-height: 100dvh; border-radius: 20px 0 0 0; padding: 8px 20px calc(16px + var(--safe-b)) 24px; }

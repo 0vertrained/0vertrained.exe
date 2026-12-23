@@ -73,6 +73,7 @@ import { useWatchBridge } from "./watch/useWatchBridge";
 import { useWatchRuns } from "./watch/useWatchRuns";
 import { useDuo } from "./duo/position";
 import { buildTrainWeek, trainingStep } from "./trainWeek";
+import { buildOperatingTargets } from "./physiqueOS";
 import { APP_UPDATE_EVENT, OPEN_LINK_EVENT } from "./pwa";
 import { linkedTab, withoutTabLink } from "./tabLink";
 
@@ -1545,9 +1546,11 @@ function AppInner({ onThemeChange }) {
   const startToday = () => { setLogDate(null); navigateTo("Today"); setTodayIntent({ kind: "workout", nonce: Date.now() }); };
 
   // On the iPhone Duo each tab's first screen is one of the two designs in
-  // src/duo, with its own heading. A past day keeps the phone's screen, beside
-  // the same strip.
-  const duoScreen = Boolean(duo.position) && !overlay && !screenBar && loaded && !accountUnavailable && tab === "Today" && !showWelcome && !isPastDay;
+  // src/duo, with its own heading. A past day and a tab with nothing in it
+  // yet keep the phone's screens, beside the same strip.
+  const duoScreen = Boolean(duo.position) && !overlay && !screenBar && loaded && !accountUnavailable && (
+    tab === "Today" ? !showWelcome && !isPastDay
+    : tab === "Fuel" && !dayZero.fuel.isZero);
   const duoShell = duo.position ? {
     ...duo,
     status: syncState({ isOnline, saving: saving || entrySync.uploading, pendingCount: Object.keys(pendingSaves).length, demoMode, storageRisk: entrySync.storageRisk }),
@@ -1557,16 +1560,21 @@ function AppInner({ onThemeChange }) {
   // Today's read of the day, while it is still this account's and this day's.
   const callToday = todayCall?.dateKey === currentDayKey && todayCall.owner === (user?.id ?? null) ? todayCall : null;
   // What the strip offers on a screen with no next step of its own: today's
-  // session. Before anything is logged Today is a welcome, and the next step
-  // is the first workout.
+  // session, then food until the protein is in. Before anything is logged
+  // Today is a welcome, and the next step is the first workout.
   const nextStep = () => {
     if (welcomeOnly) return { go: "log", icon: "plus", words: "Log workout", label: "Log your first workout" };
     const training = trainingStep(buildTrainWeek({ program: recoveryProgram, entries: data, todayKey: currentDayKey }).find((day) => day.when === "today"));
-    return training && { go: "train", ...training };
+    if (training) return { go: "train", ...training };
+    const day = data[currentDayKey] || {};
+    const { protein } = buildOperatingTargets({ mode: day.intelligence?.physiqueOS?.mode || callToday?.mode, goals: settings?.goals, settings });
+    const left = Math.round(protein - (Number(day.nutrition?.protein) || 0));
+    return left > 0 ? { go: "eat", icon: "fuel", words: "Eat next", label: `Eat next: ${left} grams of protein to go` } : null;
   };
   const duoStep = duo.position && loaded && !accountUnavailable ? nextStep() : null;
   const takeStep = () => {
     if (duoStep.go === "log") openQuickWorkout("choose");
+    else if (duoStep.go === "eat") changeTab("Fuel");
     else startToday();
   };
 
@@ -1659,7 +1667,7 @@ function AppInner({ onThemeChange }) {
             <div className={loaded && !dayZero.fuel.isZero ? "tab-screen" : "legacy-screen"}>
             {loaded && dayZero.fuel.isZero
               ? <DayZeroSpecimen tab="Fuel" onAction={() => setShowTutorial(true)} />
-              : <><BaselineBanner tab="Fuel" firstWeek={firstWeek} settings={settings} entries={data} program={liveProgram} ouraConnected={ouraConnected} /><FuelTab key={todayKey} settings={settings} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} todayKey={todayKey} loaded={loaded} data={data} onPatchSettings={handlePatchSettings} dayMode={todayKey === currentDayKey ? callToday?.mode : null} /></>}
+              : <><BaselineBanner tab="Fuel" firstWeek={firstWeek && !duoScreen} settings={settings} entries={data} program={liveProgram} ouraConnected={ouraConnected} /><FuelTab key={todayKey} settings={settings} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} todayKey={todayKey} loaded={loaded} data={data} onPatchSettings={handlePatchSettings} duo={duoShell} dayMode={todayKey === currentDayKey ? callToday?.mode : null} /></>}
             </div>
           )}
           {tab === "Progress" && (
