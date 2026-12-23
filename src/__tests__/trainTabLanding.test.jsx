@@ -1,6 +1,6 @@
 // Train opened from Today or Progress: Race the Climb reads distances in the
 // athlete's units, and an open phone rehearsal opens where it was left.
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { ThemeProvider } from "../theme";
 import { ShellProvider } from "../ui/shell";
@@ -11,6 +11,9 @@ import { openRehearsalKey, readOpenRehearsal } from "../rehearsal/attempts";
 
 vi.mock("../rehearsal/CourseMap", () => ({ default: () => <div aria-label="Test course map" /> }));
 
+// Both screens load when they are opened. They are loaded here first, so a
+// busy machine can't spend a test's whole wait on the import.
+beforeAll(() => Promise.all([import("../climb/ClimbHub"), import("../rehearsal/RaceRehearsal")]));
 beforeEach(() => localStorage.clear());
 afterEach(() => { cleanup(); localStorage.clear(); });
 
