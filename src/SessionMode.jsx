@@ -15,10 +15,14 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useMediaQuery, BROADSHEET_QUERY, WORKOUT_PANES_QUERY } from "./ui/useMediaQuery";
 import { Flow, Icon, Seg, Sheet, Switch, TopBar } from "./ui/ledger";
 import { CascadeSet } from "./CascadeSet";
-import { CurrentSetComposer, LoggedSets } from "./workout/CurrentSetComposer";
+import { CurrentSetComposer, LoggedSets, ReserveScale, SetDetails, SetSource, SetTarget, setDraft } from "./workout/CurrentSetComposer";
 import { sessionPrescription } from "./customTrainingDay";
 import { proposeSet } from "./workout/setFill";
-import { completeSet } from "./workout/completeSet";
+import { answerReserve, completeSet } from "./workout/completeSet";
+import { buildLiftLog } from "./workout/liftLog";
+import { dayMonth, fmtClock, spokenClock } from "./workout/words";
+import { WorkoutPages } from "./duo/WorkoutPages";
+import { useDuo } from "./duo/position";
 import { WhoopWorkoutPulse } from "./workout/WhoopWorkoutPulse";
 import { useWhoopBluetooth } from "./whoop/bluetooth";
 import { getTodayKey } from "./constants";
@@ -32,11 +36,13 @@ import { buildSessionArbitration, buildSessionVolumeProjection } from "./trainin
 import { entryFieldPath } from "./entryPath";
 import { readExerciseNote, writeExerciseNote, readSupersetPref, writeSupersetPref } from "./liftLogPrefs";
 import { playRestChirp, triggerHaptic, useScreenWakeLock } from "./sessionDevice";
-import { cancelRestAlert, hideRestTimer, scheduleRestAlert, showRestTimer } from "./native";
+import { cancelRestAlert, hideRestTimer, scheduleRestAlert, selectionHaptic, showRestTimer } from "./native";
 import { AddExerciseSheet } from "./AddExercise";
 import { addToDay } from "./addedExercises";
 import {
+  TRACKING_MODES,
   completedSetCount,
+  displaySet,
   exerciseTargetSummary,
   firstIncompleteExerciseIndex,
   firstIncompleteSetIndex,
@@ -62,22 +68,6 @@ const SKIP_REASONS = [["equipment", "Equipment"], ["fatigue", "Fatigue"], ["time
 const RANGE_WORDS = { below_mev: "below range", above_mrv: "above range" };
 const sentence = (text) => String(text || "").replace(/^./, (first) => first.toUpperCase());
 
-function fmtClock(totalSeconds) {
-  const seconds = Math.max(0, Math.round(totalSeconds));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-// A duration as it is read aloud: "1 minute 30 seconds".
-function spokenClock(totalSeconds) {
-  const seconds = Math.max(0, Math.round(totalSeconds));
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return [
-    minutes ? `${minutes} minute${minutes === 1 ? "" : "s"}` : null,
-    rest || !minutes ? `${rest} second${rest === 1 ? "" : "s"}` : null,
-  ].filter(Boolean).join(" ");
-}
-
 // Where the sets are. Shown beside the title so it is never a guess.
 function syncStatus({ online, saving, savePending, storageRisk }) {
   if (storageRisk) return { key: "offline", label: "Keep app open", sr: "Device storage is full or unavailable. Keep the app open until your sets sync." };
@@ -85,10 +75,6 @@ function syncStatus({ online, saving, savePending, storageRisk }) {
   if (savePending) return { key: "pending", label: "Saved on device", sr: "Saved on this device. Sync is pending." };
   if (saving) return { key: "saving", label: "Saving", sr: "Saving" };
   return { key: "synced", label: "Saved", sr: "Saved" };
-}
-
-function dayMonth(dateKey) {
-  return new Date(`${dateKey}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" }).replace(" ", NBSP);
 }
 
 // The rest timer. It shows the time left, takes Pause, +15 s and +30 s, and
@@ -209,7 +195,8 @@ function WorkoutRunner({
 }) {
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
   const mediumPanes = useMediaQuery(WORKOUT_PANES_QUERY);
-  const dockQueue = isBroadsheet || mediumPanes;
+  const duo = useDuo();
+  const dockQueue = !duo.position && (isBroadsheet || mediumPanes);
   const [initial] = useState(() => restoreRunner(configuredLifting || [], workoutData, sessionId, owner, todayKey));
   const [idx, setIdx] = useState(initial.idx);
   const [activeSetIndex, setActiveSetIndex] = useState(initial.setIndex);
@@ -348,6 +335,13 @@ function WorkoutRunner({
     () => buildSessionVolumeProjection({ data: allData, todayKey, lifting, workoutData }),
     [allData, todayKey, lifting, workoutData]
   );
+  // The iPhone Duo shows the lifts around this one too: all of them side by
+  // side when it is open, and what comes next when it is folded.
+  const onDuo = Boolean(duo.position);
+  const log = useMemo(
+    () => onDuo ? buildLiftLog({ lifting, workoutData, data: allData, todayKey, unit }) : null,
+    [onDuo, lifting, workoutData, allData, todayKey, unit]
+  );
   const canPair = idx < (lifting?.length || 0) - 1;
   const previous = lifting?.[idx - 1];
   const pairedFromPrev = previous && (workoutData?.exercises?.[previous.name]?.pairNext ?? readSupersetPref(owner, todayName, previous.name));
@@ -388,6 +382,11 @@ function WorkoutRunner({
     const next = sets.map((set, index) => index === setIndex ? { ...nextSet, watchEventID: undefined } : set);
     saveExercise({ ...exData, sets: next });
     if (validationError) setValidationError("");
+  };
+
+  const acceptTarget = (setIndex, nextSet) => {
+    if (exData.progressionDecision) return;
+    onUpdate(entryFieldPath("workout", "exercises", exercise.name, "progressionDecision"), buildProgressionDecision(prescription, nextSet, { setIndex, selectedSource: "target" }));
   };
 
   const goToExercise = (nextIndex) => {
@@ -586,6 +585,19 @@ function WorkoutRunner({
     if (nextSetIndex >= 0) setActiveSetIndex(nextSetIndex);
   };
 
+  // Any set of any lift, from the open iPhone Duo's log. A logged set opens
+  // for a fix, and a planned one becomes the next to do. While a rest is
+  // running it only opens, and the clock goes on.
+  const openSet = (liftIndex, setIndex) => {
+    const target = lifting[liftIndex];
+    const done = workoutData?.exercises?.[target.name]?.sets?.[setIndex]?.done === true;
+    setChoice(null);
+    setValidationError("");
+    setActiveSetIndex(setIndex);
+    setEditing(done || Boolean(rest));
+    if (liftIndex !== idx) setIdx(liftIndex);
+  };
+
   // One state at a time decides what the screen and its primary button are.
   const view = hardStop ? "stop"
     : exData.skipped ? "skipped"
@@ -595,16 +607,19 @@ function WorkoutRunner({
     : "set";
 
   const nextName = nextExerciseIndex >= 0 ? (workoutData?.exercises?.[lifting[nextExerciseIndex].name]?.performedName || lifting[nextExerciseIndex].name) : null;
-  const onward = sessionDone ? { label: "Finish session", onClick: finishSession }
-    : nextName ? { label: `Next exercise: ${nextName}`, onClick: goNextExercise }
-    : { label: "Exit session", onClick: onClose };
+  // `words` and `icon` are the same button on the iPhone Duo's strip.
+  const onward = sessionDone ? { label: "Finish session", words: "Finish", icon: "done", onClick: finishSession }
+    : nextName ? { label: `Next exercise: ${nextName}`, words: "Next lift", icon: "next", onClick: goNextExercise }
+    : { label: "Exit session", words: "Exit", icon: "close", onClick: onClose };
   // The set in the composer: the one opened for edit, else the first still open.
   const currentIndex = view === "set" && sets[activeSetIndex]?.done && nextSetIndex >= 0 ? nextSetIndex : activeSetIndex;
-  const primary = view === "set" ? { label: "Log set", onClick: () => bankSet(currentIndex) }
-    : view === "edit" ? { label: "Done editing", onClick: closeEdit }
+  const primary = view === "stop" ? { label: "End session and save", words: "End and save", icon: "done", onClick: finishSession }
+    : view === "set" ? { label: "Log set", words: "Log set", icon: "check", onClick: () => bankSet(currentIndex) }
+    : view === "edit" ? { label: "Done editing", words: "Done", icon: "check", onClick: closeEdit }
     : view === "rest" ? (nextSetIndex >= 0
-      ? { label: restOver ? `Start set ${nextSetIndex + 1}` : `Skip rest, start set ${nextSetIndex + 1}`, onClick: startNextSet }
-      : restOver ? onward : { ...onward, label: sessionDone ? "Skip rest, finish session" : nextName ? "Skip rest, next exercise" : onward.label })
+      ? restOver ? { label: `Start set ${nextSetIndex + 1}`, words: `Start set${NBSP}${nextSetIndex + 1}`, icon: "play", onClick: startNextSet }
+        : { label: `Skip rest, start set ${nextSetIndex + 1}`, words: "Skip rest", icon: "skip", onClick: startNextSet }
+      : restOver ? onward : { ...onward, words: "Skip rest", icon: "skip", label: sessionDone ? "Skip rest, finish session" : nextName ? "Skip rest, next exercise" : onward.label })
     : onward;
   const footHint = view === "set" ? (
       paired && canPair ? `Then straight to ${lifting[idx + 1].name}.`
@@ -629,6 +644,38 @@ function WorkoutRunner({
   const fatigueFlag = deload.status === "safety" || deload.status === "deload";
   const swapReason = SWAP_REASONS.find((entry) => entry.value === substitutionReason) || SWAP_REASONS[0];
   const justLogged = rest && rest.exerciseIdx === idx ? rest.setIndex : -1;
+
+  const pulseRow = todayKey === getTodayKey() && strap && (
+    <WhoopWorkoutPulse compact={onDuo} personalSync={strap.personalSync} unit={unit} key={strap.owner + todayKey + sessionId} ref={pulse} saved={workoutData?.whoopHeartRate?.[sessionId]}
+      workout={workoutData} data={allData} dateKey={todayKey}
+      onSave={summary => onUpdate(`workout.whoopHeartRate.${sessionId}`, { ...summary, label: sessionLabel })} />
+  );
+
+  const stopNotice = (
+    <section role="alert" data-testid="clinician-guardrail" style={{ display: "flex", flexDirection: "column", gap: 10, border: "2px solid var(--stop)", borderRadius: "var(--r)", padding: 16 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}><Icon name="warn" className="stop" /><h2 style={{ font: "700 22px/28px var(--f-ui)" }}>Stop here.</h2></div>
+      <p className="t-b">A safety rule you entered from your clinician has been met. Logging is paused until you end the session or clear the flag.</p>
+      {painSet && <p className="t-s c2">Raised by: pain flagged on set {painSet.index + 1} of {painSet.name}.</p>}
+    </section>
+  );
+  const stopRules = (
+    <>
+      {clinicianGuardrails.stopRules && (
+        <section aria-labelledby="stop-rules" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <h3 id="stop-rules" className="t-h">Your stop rules</h3>
+          <p className="t-b">{clinicianGuardrails.stopRules}</p>
+        </section>
+      )}
+      {clinicianGuardrails.emergencyInstructions && (
+        <section className="card" aria-labelledby="stop-emergency" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <h3 id="stop-emergency" className="t-h">Your emergency instructions</h3>
+          <p className="t-b">{clinicianGuardrails.emergencyInstructions}</p>
+        </section>
+      )}
+      <p className="t-s c2">You wrote these rules with your clinician. The app does not change them.</p>
+    </>
+  );
+  const stopMistake = painSet && safetyFlag !== true && <button type="button" className="btn btn-s btn-b" onClick={clearPainFlags}>That flag was a mistake</button>;
 
   const railCard = (title, children, testId) => (
     <section data-testid={testId} style={{ display: "flex", flexDirection: "column", gap: 4, padding: "10px 0", borderBottom: "1px solid var(--line)" }}>
@@ -671,18 +718,128 @@ function WorkoutRunner({
     </>
   ));
 
+  // ── The iPhone Duo (src/duo/WorkoutPages.jsx) ──────────────────────────────
+  // The set whose numbers are up. During a rest that is the next one.
+  const shown = view === "set" || view === "edit" ? currentIndex : view === "rest" ? nextSetIndex : -1;
+  const draftFor = (setIndex) => setDraft({
+    exercise, unit, sets, setIndex, lastRaw, choice, prescription: nextPrescription ? null : prescription,
+    onReplaceSet: replaceSet, onChoice: setChoice, onAcceptPrescription: acceptTarget,
+  });
+
+  // Reps in reserve is asked once a set is over. A superset rests after its
+  // second half, so that rest asks about both.
+  const answer = (liftIndex, setIndex, rir) => {
+    const target = lifting[liftIndex];
+    const logged = workoutData?.exercises?.[target.name] || {};
+    const name = logged.performedName || target.name;
+    selectionHaptic();
+    onUpdate(entryFieldPath("workout", "exercises", target.name), answerReserve({
+      exData: logged, setIndex, rir, exercise: target, progressionExercise: { ...target, name }, performedName: name, data: allData, todayKey, unit,
+      sets: reconcileExerciseSets(target, logged.sets || []).map((set, index) => index === setIndex ? { ...set, watchEventID: undefined } : set),
+    }));
+  };
+  const reserveQuestion = () => {
+    const loggedLast = (liftIndex) => {
+      const logged = workoutData?.exercises?.[lifting[liftIndex].name]?.sets || [];
+      return logged.reduce((latest, set, index) => set?.done && (latest < 0 || String(set.completedAt) >= String(logged[latest].completedAt)) ? index : latest, -1);
+    };
+    const over = rest ? { lift: rest.exerciseIdx, set: rest.setIndex } : view === "done" ? { lift: idx, set: loggedLast(idx) } : null;
+    if (!over) return null;
+    const before = lifting[over.lift - 1];
+    const partnered = before && (workoutData?.exercises?.[before.name]?.pairNext ?? readSupersetPref(owner, todayName, before.name));
+    const asks = [partnered && { lift: over.lift - 1, set: loggedLast(over.lift - 1) }, over].filter((entry) => {
+      if (!entry || entry.set < 0) return false;
+      const item = lifting[entry.lift];
+      // A hold or a carry has no reps to have left, unless the plan asks for some.
+      return item.rir != null || ![TRACKING_MODES.TIMED_HOLD, TRACKING_MODES.CARRY].includes(resolveTrackingMode(item));
+    }).map((entry) => {
+      const item = lifting[entry.lift];
+      const data = workoutData?.exercises?.[item.name];
+      return { ...entry, item, name: data?.performedName || item.name, rir: String(data?.sets?.[entry.set]?.rir ?? "").trim() };
+    });
+    const ask = asks.find((entry) => entry.rir === "") || asks[asks.length - 1];
+    if (!ask) return null;
+    const named = asks.length > 1 || ask.lift !== idx;
+    return {
+      rir: ask.rir,
+      question: named ? `How many reps were left on ${ask.name}?` : "How many reps were left?",
+      short: named ? `Reps left, ${ask.name} set${NBSP}${ask.set + 1}?` : `Reps left, set${NBSP}${ask.set + 1}?`,
+      target: ask.item.rir != null && String(ask.item.rir).trim() !== "" ? String(ask.item.rir) : null,
+      answer: (rir) => answer(ask.lift, ask.set, rir),
+    };
+  };
+
+  const openSetsHere = sets.filter((set) => !set.done).length;
+  const lastOfAll = openSetsHere === 1 && !leftAfterThis.length;
+  const notices = [
+    storageRisk && { key: "storage", icon: "warn", tone: "stop", title: "Keep the app open", body: "Device storage is unavailable. Keep the app open and reconnect to sync your latest sets." },
+    guardrailsOn && (clinicianGuardrails.trainingRestrictions || clinicianGuardrails.exerciseHeartRateGuidance) && {
+      key: "clinician", icon: "info", title: "Clinician constraints", body: clinicianGuardrails.trainingRestrictions || clinicianGuardrails.exerciseHeartRateGuidance },
+    fatigueFlag && { key: "fatigue", icon: "warn", tone: deload.status === "safety" ? "stop" : "caution", title: deload.headline, body: deload.guidance,
+      dose: deload.prescription && `Sets −${deload.prescription.volumeReductionPct}% · load about ${deload.prescription.loadPct}% · RIR ${deload.prescription.targetRir}` },
+    showArbitration && { key: "arbitration", icon: "info", title: arbitration.headline, body: arbitration.guidance },
+  ].filter(Boolean);
+
+  const duoRun = () => {
+    const draft = shown >= 0 ? draftFor(shown) : null;
+    const restLift = rest ? lifting[rest.exerciseIdx] : null;
+    const restSet = restLift && workoutData?.exercises?.[restLift.name]?.sets?.[rest.setIndex];
+    const restName = restLift && (workoutData?.exercises?.[restLift.name]?.performedName || restLift.name);
+    const following = nextExerciseIndex >= 0 ? log[nextExerciseIndex] : null;
+    const lastTime = shown >= 0 ? log[idx].past[0]?.sets : null;
+    return {
+      view, idx, exercise, sets, shown, draft, log: log.map((row) => {
+        const half = (index) => index === idx ? paired && canPair : Boolean(lifting[index + 1]) && (workoutData?.exercises?.[lifting[index]?.name]?.pairNext ?? readSupersetPref(owner, todayName, lifting[index]?.name || ""));
+        return { ...row, superset: half(row.index) ? "first" : row.index > 0 && half(row.index - 1) ? "second" : null };
+      }),
+      name: performedName, label: sessionLabel, todayKey, unit, notices, plates, recordIndex,
+      dayName: todayKey === getTodayKey() ? "Today" : new Date(`${todayKey}T12:00:00`).toLocaleDateString("en-US", { weekday: "long" }),
+      status: syncStatus({ online, saving, savePending, storageRisk }),
+      error: validationError,
+      from: draft && !draft.stored.done && draft.chosen ? { target: "target", last: "last time" }[draft.chosen.key] || draft.chosen.name.toLowerCase() : null,
+      lastSet: lastTime ? { ...(lastTime[shown] || lastTime[lastTime.length - 1]), rir: "" } : null,
+      targetLine: exerciseTargetSummary(exercise),
+      why: prescription ? [prescription.rationale, prescription.caution].filter(Boolean).map((text) => weightText(text, unit)).join(" ") : exerciseTargetSummary(exercise),
+      nextTime: nextPrescription && { line: formatPrescription(nextPrescription, unit), why: weightText(nextPrescription.rationale, unit) },
+      skipped: exData.skipped || null,
+      undoSkip: () => saveExercise({ ...exData, sets, skipped: undefined }),
+      rest: rest && {
+        ...rest, remaining: restRemaining, over: restOver,
+        level: Math.max(0, Math.min(1, restRemaining / Math.max(1, rest.seconds))),
+      },
+      logged: restSet && { lift: rest.exerciseIdx, setIndex: rest.setIndex, record: rest.exerciseIdx === idx && recordIndex === rest.setIndex,
+        line: displaySet({ ...restSet, rir: "" }, { ...restLift, name: restName }, unit) },
+      upNext: draft ? { lift: rest?.exerciseIdx !== idx, name: rest?.exerciseIdx === idx ? `Set ${shown + 1}` : `${performedName}, set${NBSP}${shown + 1}`, line: displaySet({ ...draft.set, rir: "" }, { ...exercise, name: performedName }, unit), onClick: () => openSet(idx, shown) }
+        : following ? { lift: true, name: following.name, line: following.sets[0] ? displaySet({ ...following.sets[0].set, rir: "" }, { ...following.exercise, name: following.name }, unit) : "", onClick: () => setSheet("queue"), sheet: "dialog" }
+        : null,
+      ask: reserveQuestion(),
+      then: paired && canPair ? `Then straight to ${log[idx + 1].name}`
+        : pairedFromPrev ? `Then rest, then ${log[idx - 1].name}`
+        : nextName ? `Then ${nextName}` : "The last lift today",
+      hint: paired && canPair ? { words: "then no rest" } : lastOfAll ? { words: "the last set" } : { words: "then rest", clock: fmtClock(suggestRestSeconds(exercise)) },
+      answer, openSet, goTo: goToExercise, sheet: (name) => { setSkipAsk(false); setSheet(name); },
+    };
+  };
+  // "This set" is the one just logged while you rest, and otherwise the one
+  // on screen.
+  const detailIndex = justLogged >= 0 && view === "rest" ? justLogged : Math.max(0, shown >= 0 ? shown : sets.length - 1);
+  const detail = onDuo && sheet === "set" ? draftFor(detailIndex) : null;
+
   return (
     <Flow label={`${sessionLabel} workout session`} onClose={onClose} data-screen="session">
+      {onDuo ? (
+        <>
+          <p className="sr" role="status">{restStatus}</p>
+          <WorkoutPages duo={duo} run={duoRun()} pulse={pulseRow} stop={{ notice: stopNotice, rules: stopRules, mistake: stopMistake }}
+            primary={primary} onExit={onClose} onPauseRest={pauseRest} onAddRest={addRest} />
+        </>
+      ) : (
       <div className="shell session-shell" style={isBroadsheet ? { maxWidth: "none" } : undefined}>
         <TopBar title={sessionLabel} close="Exit" onClose={onClose} status={syncStatus({ online, saving, savePending, storageRisk })}>
           <span className="t-s c2" style={{ flex: "none" }} aria-label={`Exercise ${idx + 1} of ${lifting.length}`}>{idx + 1} of {lifting.length}</span>
         </TopBar>
         <p className="sr" role="status">{restStatus}</p>
-        {todayKey === getTodayKey() && strap && (
-          <WhoopWorkoutPulse personalSync={strap.personalSync} unit={unit} key={strap.owner + todayKey + sessionId} ref={pulse} saved={workoutData?.whoopHeartRate?.[sessionId]}
-            workout={workoutData} data={allData} dateKey={todayKey}
-            onSave={summary => onUpdate(`workout.whoopHeartRate.${sessionId}`, { ...summary, label: sessionLabel })} />
-        )}
+        {pulseRow}
 
         {!online && (
           <p className="banner" data-testid="session-offline-stamp" role={storageRisk ? "alert" : "status"} style={{ margin: "8px 16px 0" }}>
@@ -704,26 +861,7 @@ function WorkoutRunner({
           <div className="session-workspace" style={isBroadsheet ? { display: "flex", flexDirection: "column", minWidth: 0 } : undefined}>
           <div className="main" style={isBroadsheet ? { maxWidth: 560, width: "100%", margin: "0 auto" } : undefined}>
             {view === "stop" ? (
-              <>
-                <section role="alert" data-testid="clinician-guardrail" style={{ display: "flex", flexDirection: "column", gap: 10, border: "2px solid var(--stop)", borderRadius: "var(--r)", padding: 16 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}><Icon name="warn" className="stop" /><h2 style={{ font: "700 22px/28px var(--f-ui)" }}>Stop here.</h2></div>
-                  <p className="t-b">A safety rule you entered from your clinician has been met. Logging is paused until you end the session or clear the flag.</p>
-                  {painSet && <p className="t-s c2">Raised by: pain flagged on set {painSet.index + 1} of {painSet.name}.</p>}
-                </section>
-                {clinicianGuardrails.stopRules && (
-                  <section aria-labelledby="stop-rules" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                    <h3 id="stop-rules" className="t-h">Your stop rules</h3>
-                    <p className="t-b">{clinicianGuardrails.stopRules}</p>
-                  </section>
-                )}
-                {clinicianGuardrails.emergencyInstructions && (
-                  <section className="card" aria-labelledby="stop-emergency" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                    <h3 id="stop-emergency" className="t-h">Your emergency instructions</h3>
-                    <p className="t-b">{clinicianGuardrails.emergencyInstructions}</p>
-                  </section>
-                )}
-                <p className="t-s c2">You wrote these rules with your clinician. The app does not change them.</p>
-              </>
+              <>{stopNotice}{stopRules}</>
             ) : (
               <>
                 {guardrailsOn && (clinicianGuardrails.trainingRestrictions || clinicianGuardrails.exerciseHeartRateGuidance) && (
@@ -793,11 +931,7 @@ function WorkoutRunner({
                     prescription={nextPrescription ? null : prescription}
                     choice={choice}
                     onChoice={setChoice}
-                    onAcceptPrescription={(setIndex, nextSet) => {
-                      if (!exData.progressionDecision) {
-                        onUpdate(entryFieldPath("workout", "exercises", exercise.name, "progressionDecision"), buildProgressionDecision(prescription, nextSet, { setIndex, selectedSource: "target" }));
-                      }
-                    }}
+                    onAcceptPrescription={acceptTarget}
                   />
                 )}
 
@@ -825,7 +959,7 @@ function WorkoutRunner({
             {view === "stop" ? (
               <>
                 <button type="button" className="btn btn-p btn-lg btn-b" onClick={finishSession}>End session and save</button>
-                {painSet && safetyFlag !== true && <button type="button" className="btn btn-s btn-b" onClick={clearPainFlags}>That flag was a mistake</button>}
+                {stopMistake}
               </>
             ) : (
               <>
@@ -849,9 +983,51 @@ function WorkoutRunner({
         </div>
 
       </div>
+      )}
+
+      {/* What the phone's screen has room for and the iPhone Duo's leaves to a tap. */}
+      <Sheet open={onDuo && sheet === "set"} title={`${performedName}, set ${detailIndex + 1}`} onClose={() => setSheet(null)}>
+        {detail && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <SetSource draft={detail} />
+            {!detail.stored.done && <SetTarget prescription={nextPrescription ? null : prescription} unit={unit} />}
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div className="sec"><span id="sheet-rir" className="lbl">Reps in reserve (RIR)</span>{detail.targetRir && <span className="t-s c2">Target {detail.targetRir}</span>}</div>
+              <ReserveScale aria-labelledby="sheet-rir" value={detail.stored.rir} onChange={(rir) => detail.stored.done ? answer(idx, detailIndex, rir) : detail.detail("rir", rir)} />
+            </div>
+            <SetDetails draft={detail} unit={unit} />
+            {detail.stored.done && <button type="button" className="btn btn-s" onClick={() => { setSheet(null); reopenSet(detailIndex); }}>Mark as not done</button>}
+          </div>
+        )}
+      </Sheet>
+      <Sheet open={onDuo && sheet === "notices"} title="Before you lift" onClose={() => setSheet(null)}>
+        <ul className="rows">
+          {notices.map((notice) => (
+            <li key={notice.key} className="row" style={{ alignItems: "flex-start", padding: "6px 0" }}>
+              <Icon name={notice.icon} className={notice.tone || "c2"} />
+              <span className="kv grow"><span className="t-bs">{notice.title}</span><span className="t-s">{notice.body}</span>{notice.dose && <span className="n-s">{notice.dose}</span>}</span>
+            </li>
+          ))}
+        </ul>
+      </Sheet>
 
       <Sheet open={sheet === "options"} title={performedName} onClose={() => setSheet(null)}>
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {onDuo && (
+            <>
+              {!exData.skipped && (
+                <button type="button" className="row" onClick={() => setSheet("set")}>
+                  <span className="kv grow"><span className="t-bs">Set {detailIndex + 1}</span><span className="t-s c2">Where it’s filled from, set type, how it felt, pain flag</span></span>
+                  <Icon name="next" size="s" className="c2" />
+                </button>
+              )}
+              <button type="button" className="row" onClick={() => setSheet("queue")}>
+                <span className="kv grow"><span className="t-bs">Queue</span><span className="t-s c2">{handledExercises} of {lifting.length} exercises done</span></span>
+                <Icon name="next" size="s" className="c2" />
+              </button>
+              {!exData.skipped && <LoggedSets unit={unit} exercise={exercise} sets={sets} recordIndex={recordIndex} onSelect={(index) => { setSheet(null); openSet(idx, index); }} />}
+            </>
+          )}
           {exData.performedName && exData.performedName !== exercise.name ? (
             <div className="row" style={{ minHeight: 56 }}>
               <span className="kv grow"><span className="t-bs">Swapped in today</span><span className="t-s c2">{liftLogged ? swapNote : `Your program keeps ${exercise.name}.`}</span></span>

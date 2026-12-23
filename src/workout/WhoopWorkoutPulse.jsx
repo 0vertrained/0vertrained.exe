@@ -3,6 +3,7 @@ import { subscribeWhoopBluetooth } from "../whoop/bluetooth";
 import { WhoopReadingStatus } from "../whoop/WhoopReadingStatus";
 import { WorkoutPulseTimeline } from "./WorkoutPulseTimeline";
 import { extendPulse, PULSE_GAP_MS } from "./pulseTimeline";
+import { Icon, Sheet } from "../ui/ledger";
 
 const CHECKPOINT_MS = 30_000;
 
@@ -11,11 +12,14 @@ function freshSample(sample, now) {
     Number.isFinite(sample.timestamp) && sample.timestamp <= now && now - sample.timestamp < PULSE_GAP_MS;
 }
 
-export const WhoopWorkoutPulse = forwardRef(function WhoopWorkoutPulse({ unit = "lb", personalSync, saved, onSave, workout, data, dateKey }, ref) {
+// compact: the reading alone, on the iPhone Duo's strip, with the rest of the
+// row one tap away.
+export const WhoopWorkoutPulse = forwardRef(function WhoopWorkoutPulse({ compact = false, unit = "lb", personalSync, saved, onSave, workout, data, dateKey }, ref) {
   const [status, setStatus] = useState(null);
   const [live, setLive] = useState(null);
   const [lastReadingAt, setLastReadingAt] = useState(null);
   const [recording, setRecording] = useState(false);
+  const [open, setOpen] = useState(false);
   const capture = useRef(null);
   const write = useRef(onSave);
   const checkpointed = useRef(saved || null);
@@ -154,8 +158,8 @@ export const WhoopWorkoutPulse = forwardRef(function WhoopWorkoutPulse({ unit = 
 
   const connected = status?.status === "connected";
   if (!connected && !status?.savedDevice && !recording) return null;
-  return (
-    <section className="kv" aria-label="Workout heart rate" style={{ gap: 4, padding: "8px 16px" }}>
+  const row = (
+    <section className="kv" aria-label="Workout heart rate" style={{ gap: 4, padding: compact ? 0 : "8px 16px" }}>
       <div className="sec">
         <span className="t-s"><strong>{status?.device?.name || (personalSync ? "WHOOP" : "Heart-rate monitor")}</strong> · {live ? <span className="n">{live.bpm} bpm</span> : connected ? "Waiting for heart rate" : "Monitor disconnected"}</span>
         <button type="button" className="btn btn-s btn-sm" aria-pressed={recording} disabled={!connected && !recording} onClick={toggle}>{recording ? "Stop recording HR" : "Record HR"}</button>
@@ -169,5 +173,15 @@ export const WhoopWorkoutPulse = forwardRef(function WhoopWorkoutPulse({ unit = 
         <WorkoutPulseTimeline unit={unit} summary={saved} workout={workout} data={data} dateKey={dateKey} />
       </details>}
     </section>
+  );
+  if (!compact) return row;
+  return (
+    <>
+      <button type="button" className="d-pulse" aria-haspopup="dialog" data-recording={recording || undefined} onClick={() => setOpen(true)}
+        aria-label={`Heart rate: ${live ? `${live.bpm} beats per minute` : connected ? "waiting for a reading" : "monitor disconnected"}${recording ? ", recording" : ""}`}>
+        <Icon name="heart" size="s" /><span className="n-s">{live ? live.bpm : "–"}</span>
+      </button>
+      <Sheet open={open} title="Heart rate" onClose={() => setOpen(false)}>{row}</Sheet>
+    </>
   );
 });
