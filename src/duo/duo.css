@@ -276,6 +276,42 @@ html[data-duo="side"] .d-rest .d-ask { padding: 12px 0; align-self: center; }
   .d-extra { display: none; }
 }
 
+/* ── Workout, half-folded: a clock that stands on the bench ─────────────────── */
+/* The phone's two halves are the window's, and nothing to touch comes within
+   20 px of where they meet. */
+.d-bench { display: grid; grid-template-rows: 50dvh minmax(0, 1fr); height: 100dvh; }
+.d-bench-up { position: relative; display: flex; flex-direction: column; min-height: 0; padding: var(--safe-t) 28px 22px; overflow: hidden; }
+.d-bench-up > .d-head { position: static; border-bottom: 0; }
+.d-bench-up > .d-clock > span { font-size: min(34dvh, calc(100cqw / (var(--n) * .525))); }
+.d-bench-up > .d-ink { position: absolute; }
+.d-bench-next { display: flex; align-items: baseline; gap: 16px; min-height: 40px; flex: none; }
+.d-bench-next > .d-bench-set { font: 600 36px/40px var(--f-data); font-size: min(36px, 5.4vw); letter-spacing: -.02em; white-space: nowrap; }
+.d-bench-next > .n-s { font-size: min(20px, 3vw); white-space: nowrap; }
+.d-bench-next > .n-s:last-child { margin-left: auto; }
+.d-bench-down { container: bench / inline-size; display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 24px 28px calc(var(--page-end) + 14px); overflow-y: auto; background: var(--sunk); }
+.d-bench-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 24px; }
+.d-bench-down .d-num { grid-template-columns: 64px minmax(0, 1fr) 64px; align-items: center; }
+.d-bench-down .d-num-b { height: 76px; }
+.d-bench-down .d-num-v { display: flex; align-items: baseline; justify-content: center; gap: 6px; height: 76px; }
+.d-bench-down .d-num-n { --n: max(var(--digits), 3); font-size: min(64px, calc((100cqw - 44px) / (var(--n) * .56))); line-height: 76px; letter-spacing: -.04em; }
+.ot .d-bench-down .d-num-v > input { text-align: center; }
+.d-bench-down > :is(.d-three, .d-then) { margin-top: auto; }
+.d-bench-down > .d-why { padding: 4px 0; }
+.d-bench-down > .d-next-time { padding: 0; }
+.d-bench-down .d-three button { background: var(--surface); }
+.d-bench-down .d-ask > p { margin-bottom: 8px; }
+/* At the largest text sizes the numbers stand over their units. */
+@container bench (max-width: 560px) {
+  .d-bench-nums { gap: 16px; }
+  .d-bench-down .d-num { grid-template-columns: 48px minmax(0, 1fr) 48px; gap: 4px; margin: -4px 0; }
+  .d-bench-down .d-num-b { height: 60px; }
+  .d-bench-down .d-num-v { flex-direction: column; align-items: center; gap: 0; height: 64px; }
+  .d-bench-down .d-num-n { font-size: min(44px, calc(100cqw / (var(--n) * .56))); line-height: 42px; }
+  .d-bench-down .d-num-u { line-height: 20px; }
+  .d-bench-down > .d-next-time > .t-s { display: none; }
+}
+html[data-half][data-duo="upright"]:has(.d-bench) .d-strip { background: var(--sunk); border-color: var(--line); }
+
 /* The workout's strip. */
 .d-sync { display: flex; justify-content: center; padding: 4px 2px; text-align: center; }
 .d-strip-clock { position: relative; padding-bottom: 4px; text-align: center; font: 600 26px/36px var(--f-data); font-size: min(26px, calc(var(--strip-w) * .31)); letter-spacing: -.02em; }

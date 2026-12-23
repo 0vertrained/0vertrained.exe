@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon, SyncStatus } from "../ui/ledger";
 import { selectionHaptic } from "../native";
+import { weightField } from "../weightUnits";
 import { displaySet } from "../workoutLogging";
 import { LoggedSets, ReserveScale } from "../workout/CurrentSetComposer";
 import { lastTrained, lastTrainedName, logLine } from "../workout/liftLog";
@@ -104,6 +105,8 @@ function PlateStack({ perSide }) {
     </svg>
   );
 }
+
+const perSideText = ({ perSide }) => (perSide.length ? `${perSide.join(" + ")} a${NBSP}side` : "Empty bar");
 
 // What sits with the numbers: the plates to load, or the same set last time.
 function UnderNumbers({ run }) {
@@ -387,6 +390,57 @@ function LogPages({ run }) {
   );
 }
 
+// A set as large as the clock: "185×6", or "+45×8" for load on top of
+// bodyweight. The line under it has the units.
+function bigSet(fields) {
+  const load = fields.find((field) => weightField(field.prop));
+  const count = fields.find((field) => field !== load);
+  const heavy = load && (amount(load.value) || !load.optional) ? `${load.optional ? "+" : ""}${load.value || 0}` : null;
+  return [heavy, count && (count.value || "0")].filter(Boolean).join("×");
+}
+
+// ── Half-folded ──────────────────────────────────────────────────────────────
+// Stood on a bench with the fold level. The half that faces you is only there
+// to be read, from as far off as the bar: the clock while you rest, and the
+// set while you lift. Everything to touch lies flat in front of it.
+function BenchPage({ run }) {
+  const { rest, view, draft, ask, upNext, shown, sets } = run;
+  const resting = view === "rest";
+  const elsewhere = resting && upNext?.lift; // the rest leads to another lift
+  const figures = draft ? bigSet(draft.fields) : "";
+  return (
+    <div className="d-bench">
+      <section className="d-bench-up" aria-label={resting ? "Resting" : `Set ${shown + 1} of ${sets.length}`}>
+        <div className="d-head d-head-ui">
+          <h2 tabIndex={-1}>{elsewhere ? upNext.name : run.name}</h2>
+          <span className="n-s">{elsewhere ? "next" : shown >= 0 ? `Set ${shown + 1} of ${sets.length}` : `${sets.filter((set) => set.done).length} of ${sets.length} done`}</span>
+        </div>
+        {resting ? <RestClock rest={rest} /> : <BigClock aria-hidden="true" text={figures} />}
+        <div className="d-bench-next">
+          {resting ? upNext && <span className="d-bench-set">{upNext.line}</span>
+            : draft && <span className="n-s grow">{displaySet({ ...draft.set, rir: "" }, { ...run.exercise, name: run.name }, run.unit)}</span>}
+          {run.plates && !elsewhere && <span className="n-s">{perSideText(run.plates)}</span>}
+        </div>
+        {resting && <Ink level={rest.level} startedAt={rest.startedAt} />}
+      </section>
+      <section className="d-bench-down" aria-label="Controls">
+        <Notice run={run} />
+        {draft && <div className="d-bench-nums">{draft.fields.map((field) => <BigNumber key={`${shown}-${field.prop}`} field={field} />)}</div>}
+        {run.error && <p className="err" role="alert"><Icon name="warn" size="s" />{run.error}</p>}
+        {!draft && <NextTime run={run} />}
+        {ask && <RepsLeft ask={ask} />}
+        {resting ? <RestControls rest={rest} /> : (
+          <>
+            {run.lastSet && <div className="d-line"><span className="c2 grow">Last time, set {shown + 1}</span><span className="n-s">{displaySet(run.lastSet, run.exercise, run.unit)}</span></div>}
+            <p className="d-why">{run.why}</p>
+            <button type="button" className="d-line d-then" aria-haspopup="dialog" onClick={() => run.sheet("queue")}><span className="grow clip">{run.then}</span><Icon name="next" size="s" className="c2" /></button>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
 // ── Both ─────────────────────────────────────────────────────────────────────
 // A clinician's stop rule outranks the design: the same words the phone shows.
 function StopPages({ stop, open }) {
@@ -400,23 +454,25 @@ export function WorkoutPages({ duo, run: state, pulse = null, stop = null, prima
   const open = isOpen(duo.position);
   const { rest, view } = run;
   const resting = rest && view === "rest";
-  // Upright, iOS's bar is over the page, clear of the ink.
-  const inked = duo.position !== "upright" && (open || resting);
-  useBarOnInk(rest && inked ? rest.level : null);
+  const bench = duo.half && duo.position === "upright" && (view === "set" || resting);
+  // Upright, iOS's bar is over the page, and only the bench's clock inks that.
+  const inked = duo.position === "upright" ? bench && resting : open || resting;
+  useBarOnInk(rest && inked ? rest.level : null, bench);
   return (
     <>
       {pulse}
       {view === "stop" ? <StopPages stop={stop} open={open} />
+        : bench ? <BenchPage key={resting ? rest.startedAt : "set"} run={run} />
         : open ? <LogPages run={run} />
         : view === "rest" ? <RestPage key={rest.startedAt} run={run} />
         : view === "done" || view === "skipped" ? <DonePage run={run} />
         : <SetPage run={run} />}
-      <Strip className="d-strip-work" role="group" aria-label="Workout controls" ink={open && rest ? rest.level : null}>
+      <Strip className="d-strip-work" role="group" aria-label="Workout controls" ink={open && rest && !(bench && resting) ? rest.level : null}>
         <StripButton icon="close" onClick={run.exit}>Exit</StripButton>
         {view !== "stop" && <StripButton icon="more" aria-haspopup="dialog" aria-label="Options: this set, queue, swap, notes, warm-up, skip" onClick={() => run.sheet("options")}>Options</StripButton>}
         {run.status.key !== "synced" && <span className="d-sync"><SyncStatus status={run.status} /></span>}
         <span className="d-strip-gap" />
-        {rest && !(resting && !open)
+        {rest && !(resting && (!open || bench))
           ? <p className="d-strip-clock" role="timer" aria-label={rest.over ? "Rest is over" : `${spokenClock(rest.remaining)} of rest left`} style={open ? { "--ink-level": rest.level } : undefined}>{rest.over ? `+${fmtClock(-rest.remaining)}` : fmtClock(rest.remaining)}</p>
           : run.hint && view === "set" && <p className="d-hint">{run.hint.words}{run.hint.clock && <b>{run.hint.clock}</b>}</p>}
         <StripAction {...run.primary} />

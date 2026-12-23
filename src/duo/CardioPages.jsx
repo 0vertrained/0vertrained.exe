@@ -2,7 +2,8 @@
 // The interval runner on the iPhone Duo. Folded, it is the clock for the part
 // you're in. Open, the whole session is on the left page, part by part, and
 // the clock is on the right; before it starts, the page on the right is where
-// it is set and the one on the left shows what that makes.
+// it is set and the one on the left shows what that makes. Stood on a shelf
+// half-folded, the half that faces you is the clock.
 //
 // The runner (src/CardioSession.jsx) keeps the time and hands it over as
 // `run`, so folding or opening the phone changes the page and nothing else.
@@ -79,6 +80,19 @@ function ClockPage({ run, ink, ...buttons }) {
   );
 }
 
+function BenchClock({ run, ...buttons }) {
+  return (
+    <div className="d-bench">
+      <section className="d-bench-up" aria-label="Now">
+        <Head {...heading(run)} />
+        <Clock run={run} />
+        <Ink key={run.at} level={run.level} startedAt={run.began} />
+      </section>
+      <section className="d-bench-down" aria-label="Controls"><Partway run={run} {...buttons} /></section>
+    </div>
+  );
+}
+
 function OverPage({ run, onLeave }) {
   return (
     <section className="d-page d-run" aria-label="Session over">
@@ -93,16 +107,17 @@ function OverPage({ run, onLeave }) {
 export function CardioPages({ duo, run, onStart, onPause, onResume, onSkip, onEnd, onLog, onClose, onLeave }) {
   const open = isOpen(duo.position);
   const running = run.phase === "running";
-  // Upright, iOS's bar is over the page, clear of the ink.
-  useBarOnInk(running && duo.position !== "upright" ? run.level : null);
+  const bench = running && duo.half && duo.position === "upright";
+  // Upright, iOS's bar is over the page, and only the bench's clock inks that.
+  useBarOnInk(running && (bench || duo.position !== "upright") ? run.level : null, bench);
   const page = running ? <ClockPage run={run} ink={!open} onSkip={onSkip} onEnd={onEnd} /> : run.phase === "done" ? <OverPage run={run} onLeave={onLeave} />
     : <section className="d-page" aria-label="Set it up"><Head title={open ? "Set it up" : run.title} /><div className="d-setup">{run.setup}</div></section>;
   return (
     <>
       {running && run.pulse}
       {running && <p className="sr" role="status">{run.says}</p>}
-      {open ? <div className="d-spread d-session"><PartsPage run={run} />{page}</div> : page}
-      <Strip className="d-strip-work" role="group" aria-label="Session controls" ink={running && open ? run.level : null}>
+      {bench ? <BenchClock run={run} onSkip={onSkip} onEnd={onEnd} /> : open ? <div className="d-spread d-session"><PartsPage run={run} />{page}</div> : page}
+      <Strip className="d-strip-work" role="group" aria-label="Session controls" ink={running && open && !bench ? run.level : null}>
         <StripButton icon="close" onClick={onClose}>Close</StripButton>
         <span className="d-strip-gap" />
         {run.phase === "setup" ? <StripAction icon="play" words="Start" onClick={onStart} />
