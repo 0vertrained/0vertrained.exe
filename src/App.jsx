@@ -1550,9 +1550,11 @@ function AppInner({ onThemeChange }) {
   // yet keep the phone's screens, beside the same strip.
   const duoScreen = Boolean(duo.position) && !overlay && !screenBar && loaded && !accountUnavailable && (
     tab === "Today" ? !showWelcome && !isPastDay
-    : tab === "Fuel" && !dayZero.fuel.isZero);
+    : tab === "Fuel" ? !dayZero.fuel.isZero
+    : tab === "Progress" && !dayZero.progress.isZero);
   const duoShell = duo.position ? {
     ...duo,
+    firstWeek,
     status: syncState({ isOnline, saving: saving || entrySync.uploading, pendingCount: Object.keys(pendingSaves).length, demoMode, storageRisk: entrySync.storageRisk }),
     onProfile: openProfile,
     onLog: () => setSheetOpen(true),
@@ -1672,8 +1674,8 @@ function AppInner({ onThemeChange }) {
           )}
           {tab === "Progress" && (
             <div className={loaded && !dayZero.progress.isZero ? "tab-screen" : "legacy-screen"}>
-            {!dayZero.progress.isZero && <BaselineBanner tab="Progress" firstWeek={firstWeek} settings={settings} entries={data} program={liveProgram} ouraConnected={ouraConnected} />}
-            <ProgressTab progressInfo={dayZero.progress} homeRequest={progressHome} onRaceClimb={run => { setClimbHistoryRequest({ owner: accountOwner, run }); setTrainLanding("climb"); navigateTo("Train"); }} owner={integrationAccountReady ? accountOwner : null} data={data} settings={settings} program={recoveryProgram} baseProgram={program} loaded={loaded} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onOpenDay={(dateKey) => { setLogDate(dateKey); navigateTo("Today"); }} onOpenEdition={openEdition} onOpenBlock={() => { setTrainLanding("block"); navigateTo("Train"); }} />
+            {!dayZero.progress.isZero && <BaselineBanner tab="Progress" firstWeek={firstWeek && !duoScreen} settings={settings} entries={data} program={liveProgram} ouraConnected={ouraConnected} />}
+            <ProgressTab duo={dayZero.progress.isZero ? null : duoShell} progressInfo={dayZero.progress} homeRequest={progressHome} onRaceClimb={run => { setClimbHistoryRequest({ owner: accountOwner, run }); setTrainLanding("climb"); navigateTo("Train"); }} owner={integrationAccountReady ? accountOwner : null} data={data} settings={settings} program={recoveryProgram} baseProgram={program} loaded={loaded} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onOpenDay={(dateKey) => { setLogDate(dateKey); navigateTo("Today"); }} onOpenEdition={openEdition} onOpenBlock={() => { setTrainLanding("block"); navigateTo("Train"); }} />
             </div>
           )}
           </>)}

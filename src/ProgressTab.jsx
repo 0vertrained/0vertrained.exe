@@ -33,6 +33,7 @@ import { RaceWeekLine } from "./RaceWeekLine";
 import { PhysiqueSection } from "./sections/PhysiqueSection";
 import { ProgressPhotos } from "./sections/ProgressPhotos";
 import { ColumnChart, dayDate } from "./sections/charts";
+import { ProgressPages } from "./duo/ProgressPages";
 
 const lazyNamed = (loader, name) => lazy(() => loader().then((module) => ({ default: module[name] })));
 const CalibrationReport = lazyNamed(() => import("./ProgressInsights"), "CalibrationReport");
@@ -46,7 +47,7 @@ const MuscleRecencyMap = lazyNamed(() => import("./LiftIntelligenceSection"), "M
 const RecoveryLoadFigure = lazyNamed(() => import("./sections/TrendCharts"), "RecoveryLoadFigure");
 
 const NBSP = "\u00a0";
-const SCREEN_TITLES = { strength: "Strength", running: "Running", body: "Body", recovery: "Recovery", review: "Weekly review", history: "History" };
+const SCREEN_TITLES = { all: "Every trend", strength: "Strength", running: "Running", body: "Body", recovery: "Recovery", review: "Weekly review", history: "History" };
 const column = (gap) => ({ display: "flex", flexDirection: "column", gap });
 
 // Pace is logged as "m:ss" per mile.
@@ -65,11 +66,15 @@ function secondsToPace(secs) {
 }
 
 // Progress tab
-export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, program, baseProgram = program, loaded, updateEntryAtDate, showToast, onOpenDay, onOpenEdition = null, onOpenBlock = null, homeRequest = 0 }) {
-  // Train links straight to the block ("program") and to history; Back from
-  // either returns there.
-  // home | strength | running | body | recovery | review | history
-  const [subView, setSubView] = useState("home");
+export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, program, baseProgram = program, loaded, updateEntryAtDate, showToast, onOpenDay, onOpenEdition = null, onOpenBlock = null, homeRequest = 0, duo = null }) {
+  // The screens opened from home, newest last: strength, running, body,
+  // recovery, review, history or a lift's day. Back takes the last one off.
+  // On the iPhone Duo (`duo`) home is the week's finding, or a trend and what
+  // is behind it, and what a phone shows there is a screen of its own: all.
+  const [path, setPath] = useState([]);
+  const subView = path[path.length - 1] || "home";
+  const openScreen = (screen) => setPath([...path, screen]);
+  const [followed, setFollowed] = useState({}); // the trend and the point last followed back
   const previewTrends = progressInfo?.isZero === true;
   const [selectedDay, setSelectedDay] = useState(null);
   const [sourceLift, setSourceLift] = useState(null);
@@ -81,7 +86,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
     setHandledHome(homeRequest);
     setSelectedDay(null);
     setSourceLift(null);
-    setSubView("home");
+    setPath([]);
   }
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
   // The saved block settings, read once for the weekly review's block row.
@@ -92,10 +97,10 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
   // A screen under Progress: its name in the top bar, and Back to where it
   // came from. A day opened from History on a phone goes back to History.
   const dayOpen = Boolean(selectedDay) && !isBroadsheet && subView === "history";
-  useTopBar(subView === "liftDay" ? { title: dayDate(selectedDay), back: "Strength", onBack: () => { setSelectedDay(null); setSubView("strength"); } }
-    : subView === "home" ? null : dayOpen
+  useTopBar(subView === "home" ? null : dayOpen
     ? { title: dayDate(selectedDay), back: "History", onBack: () => setSelectedDay(null) }
-    : { title: SCREEN_TITLES[subView] || "Progress", back: "Progress", onBack: () => { setSelectedDay(null); setSubView("home"); } });
+    : { title: subView === "liftDay" ? dayDate(selectedDay) : SCREEN_TITLES[subView] || "Progress", back: SCREEN_TITLES[path[path.length - 2]] || "Progress",
+        onBack: () => { setSelectedDay(null); setPath(path.slice(0, -1)); } });
   // Each screen starts at its top.
   const firstView = useRef(true);
   useEffect(() => {
@@ -154,7 +159,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
   }
 
   if (previewTrends) {
-    return <DayZeroSpecimen tab="Progress" progressInfo={progressInfo} onAction={() => setSubView("history")} />;
+    return <DayZeroSpecimen tab="Progress" progressInfo={progressInfo} onAction={() => openScreen("history")} />;
   }
 
   const entries  = Object.entries(data).sort((a,b) => a[0].localeCompare(b[0]));
@@ -215,7 +220,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
           const delta = previous ? reps - previous.reps : null;
           const comparison = previous && (delta === 0 ? "Same reps" :
             `${delta > 0 ? "+" : "−"}${Math.abs(delta)} ${Math.abs(delta) === 1 ? "rep" : "reps"}`) + " at this weight vs " + dayDate(previous.date);
-          return <li key={name}><button type="button" className="row" onClick={() => { setSourceLift(lift); setSelectedDay(date); setSubView("liftDay"); }}>
+          return <li key={name}><button type="button" className="row" onClick={() => { setSourceLift(lift); setSelectedDay(date); openScreen("liftDay"); }}>
             <span className="kv grow"><span className="t-bs">{name}</span><span className="t-s c2">{dayDate(date)}</span>
               {comparison && <span className="t-s c2">{comparison}</span>}</span>
             <span className="n">{formatWeight(weight, unit)} × {reps}</span><Icon name="next" size="s" className="c2" />
@@ -448,6 +453,15 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
   }
 
   // ── Home ──
+  if (duo && subView === "home") {
+    return (
+      <div className="shell" data-screen="progress">
+        <ProgressPages shell={duo} data={data} goals={goals} unit={unit} review={review} limiter={limiter} todayKey={todayKey} kept={followed} onKeep={setFollowed}
+          onAll={() => openScreen("all")} onReview={() => openScreen("review")} onBlock={onOpenBlock} onEdition={onOpenEdition}
+          onOpenDay={(dateKey) => { setSourceLift(null); setSelectedDay(dateKey); openScreen("liftDay"); }} />
+      </div>
+    );
+  }
   const streakLine = streak.count > 0
     ? `Logging streak: ${streak.count} day${streak.count === 1 ? "" : "s"}.`
     : "No logging streak right now. It starts again with the next thing you log.";
@@ -470,7 +484,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
       ) : (
         <h2 id="limiter" className={isBroadsheet ? "t-xl" : "t-hl"}>Nothing is holding the week back.</h2>
       )}
-      <button type="button" className={isBroadsheet ? "btn btn-p" : "btn btn-p btn-b"} onClick={() => setSubView("review")} style={{ marginTop: 6, alignSelf: isBroadsheet ? "flex-start" : undefined }}>Open the weekly review</button>
+      <button type="button" className={isBroadsheet ? "btn btn-p" : "btn btn-p btn-b"} onClick={() => openScreen("review")} style={{ marginTop: 6, alignSelf: isBroadsheet ? "flex-start" : undefined }}>Open the weekly review</button>
     </section>
   );
   // Sunday evening: the week's edition, while it is out.
@@ -494,7 +508,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
         <div className="main" style={{ gap: 32 }}>
           <div style={{ display: "flex", alignItems: "flex-end", gap: 16, flexWrap: "wrap" }}>
             <p className="t-b c2 grow">{streakLine}</p>
-            <button type="button" className="btn btn-s" onClick={() => setSubView("history")}>History</button>
+            <button type="button" className="btn btn-s" onClick={() => openScreen("history")}>History</button>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 32, alignItems: "start" }}>
             <div style={column(24)}>
@@ -519,7 +533,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
               <section key={key} aria-labelledby={`trend-${key}`} style={{ ...column(8), borderTop: "1px solid var(--edge)", paddingTop: 12 }}>
                 <div className="sec">
                   <h2 id={`trend-${key}`} className="t-title">{label}</h2>
-                  <button type="button" className="btn btn-g btn-sm" aria-label={`Open ${label.toLowerCase()}`} onClick={() => setSubView(key)}>Open</button>
+                  <button type="button" className="btn btn-g btn-sm" aria-label={`Open ${label.toLowerCase()}`} onClick={() => openScreen(key)}>Open</button>
                 </div>
                 <Suspense fallback={<p className="t-s c2">{sub}.</p>}>
                   {key === "strength" && <LiftIntelligenceSection unit={unit} data={data} glance />}
@@ -545,7 +559,7 @@ export function ProgressTab({ progressInfo, owner, onRaceClimb, data, settings, 
           <ul className="rows">
             {trends.map(([key, label, sub]) => (
               <li key={key}>
-                <button type="button" className="row" onClick={() => setSubView(key)} style={{ minHeight: 60 }}>
+                <button type="button" className="row" onClick={() => openScreen(key)} style={{ minHeight: 60 }}>
                   <span className="kv grow"><span className="t-bs">{label}</span><span className="t-s c2">{sub}</span></span>
                   <Icon name="next" size="s" className="c2" />
                 </button>

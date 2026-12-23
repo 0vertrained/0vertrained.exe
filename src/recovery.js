@@ -190,6 +190,13 @@ export function resolveRecovery({ subjective = null, ouraScore = null, wearableS
   return null;
 }
 
+/** Whether any training was done on a day: a set ticked, cardio logged, or a workout on the watch. */
+export function trainedOn(day) {
+  return getLoggedCardioBlocks(day.workout).length > 0 ||
+    loggedLiftEntries(day.workout).some(([, entry]) => entry?.sets?.some(set => set?.done === true)) ||
+    Boolean(day.workout?.watchWorkouts?.some(workout => workout?.seconds > 0));
+}
+
 // Calculate weekly review from a map of { dateKey: dayData }
 export function calcWeeklyReview(data, goals) {
   const today = new Date();
@@ -207,9 +214,7 @@ export function calcWeeklyReview(data, goals) {
   const daysLogged = weekData.length;
 
   // Workouts — count days with any exercises or cardio logged
-  const workoutsDone = weekData.filter(day => getLoggedCardioBlocks(day.workout).length > 0 ||
-    loggedLiftEntries(day.workout).some(([, entry]) => entry?.sets?.some(set => set?.done === true)) ||
-    day.workout?.watchWorkouts?.some(workout => workout?.seconds > 0)).length;
+  const workoutsDone = weekData.filter(trainedOn).length;
 
   // Miles
   const totalMiles = weekData.reduce((acc, d) =>

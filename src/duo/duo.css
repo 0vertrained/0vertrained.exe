@@ -394,6 +394,57 @@ html[data-duo="side"] .d-gap-words > span:last-child { padding-top: 14px; font-s
 .d-sums > .d-line { margin-top: 4px; border-bottom: 0; }
 .d-says { display: flex; align-items: center; min-height: 48px; font: 500 18px/24px var(--f-voice); text-wrap: balance; }
 
+/* ── Progress ───────────────────────────────────────────────────────────────── */
+/* The finding, and the seven days it was read from. */
+.d-finding > .d-ask-big { padding-bottom: 0; }
+.d-finding > .d-reason { padding-top: 14px; }
+.d-evidence { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; min-height: 0; padding: 18px 0; }
+.d-evidence > .ch { max-width: none; }
+.d-marks { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.d-marks > span { display: flex; flex-direction: column; align-items: center; gap: 8px; font: 500 13px/18px var(--f-ui); color: var(--ink-2); }
+.d-marks i { display: flex; align-items: center; justify-content: center; width: 100%; max-width: 56px; aspect-ratio: 1; border: 1.5px solid var(--edge); border-radius: 8px; color: var(--bg); }
+.d-marks > [data-done] { color: var(--ink); font-weight: 600; }
+.d-marks > [data-done] > i { border-color: var(--ink); background: var(--ink); }
+.d-marks .i { stroke-width: 2.5; }
+html[data-duo="side"] .d-finding { display: grid; grid-template: repeat(4, auto) 1fr auto / minmax(0, 1fr) minmax(0, 1fr); column-gap: 28px; }
+html[data-duo="side"] .d-finding > * { grid-column: 1; }
+html[data-duo="side"] .d-finding > :is(.d-head, .d-line) { grid-column: 1 / -1; }
+html[data-duo="side"] .d-finding > .d-ask-big { grid-row: 3; font-size: 38px; }
+html[data-duo="side"] .d-finding > .d-reason { grid-row: 4; }
+html[data-duo="side"] .d-finding > .d-evidence { grid-area: 3 / 2 / 6 / 3; padding: 14px 0 8px; }
+html[data-duo="side"] .d-finding > .d-foot { grid-area: 6 / 2 / 7 / 3; margin: 0; padding-top: 10px; }
+
+/* A trend facing what is behind it. The chart takes the room the lines leave. */
+.d-follow .d-fig { width: auto; }
+.d-columns > .d-link { width: auto; }
+.d-trend-chart { position: relative; flex: 1 1 0; min-height: 150px; max-height: 360px; margin-top: 6px; touch-action: pan-y; cursor: ew-resize; -webkit-user-select: none; user-select: none; }
+.d-trend-chart > .ch { position: absolute; inset: 0; height: 100%; max-width: none; }
+.ch .goal { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+.ch .d-at { stroke: var(--ink); stroke-width: 1.5; fill: none; }
+.ch .d-at-col { stroke: var(--ink); stroke-width: 2.5; }
+.ch .d-at-foot { stroke: var(--ink); stroke-width: 4; fill: none; }
+.ch .d-at-n { font: 600 16px var(--f-data); fill: var(--ink); paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+.ch .d-at-day { font: 600 12px var(--f-ui); fill: var(--ink); }
+.d-follow .d-says { border-bottom: 1px solid var(--line); font-size: 16px; line-height: 21px; padding: 6px 0; flex: none; }
+.d-trend { gap: 10px; }
+.d-trend > .d-name { font: 400 16px/20px var(--f-ui); }
+.d-trend[aria-pressed="true"] { box-shadow: inset 4px 0 0 var(--ink); padding-left: 14px; }
+.d-trend[aria-pressed="true"] > :is(.d-name, .d-fig) { font-weight: 600; }
+.d-behind { min-width: 0; line-height: 20px; padding: 3px 0; }
+.d-behind > small { display: block; font: 400 13px/16px var(--f-ui); color: var(--ink-2); }
+.d-said { flex: 0 1 auto; max-width: 68%; text-align: right; font: 400 15px/19px var(--f-ui); color: var(--ink-2); text-wrap: balance; }
+.d-line > [data-strong] { font-weight: 600; color: var(--ink); }
+.d-line:has(> [data-strong]) > .d-said { color: var(--ink); font-weight: 400; }
+.d-made { min-height: 76px; font: 600 18px/24px var(--f-ui); }
+.d-made > .d-fig { font: 600 24px/28px var(--f-data); letter-spacing: -.02em; }
+.d-made small { font-weight: 400; }
+/* To the point before, the day itself, and the point after. */
+.d-turn { display: flex; align-items: center; justify-content: space-between; min-height: 48px; }
+.d-turn > .d-link { order: 2; gap: 4px; text-decoration: none; }
+.d-turn > .d-link:first-child { order: 0; margin-left: -4px; }
+.d-turn > .d-link:last-child:not(:nth-child(2)) { order: 1; text-decoration: underline; }
+.d-turn > [aria-disabled="true"] { color: var(--edge); }
+
 /* ── The rest of the app ────────────────────────────────────────────────────── */
 /* A sheet opens over the right-hand page, clear of the fold. */
 html[data-duo="opened"] .ot .sheet { left: 50vw; max-height: 100dvh; border-radius: 20px 0 0 0; padding: 8px 20px calc(16px + var(--safe-b)) 24px; }
