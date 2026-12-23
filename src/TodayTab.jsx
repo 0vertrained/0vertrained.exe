@@ -27,6 +27,7 @@ import { computeStillNeeded } from "./fuelNeeds";
 import { MorningCheckin } from "./MorningCheckin";
 import { buildTodayDecision, buildDecisionResponseEntry, rememberedReadiness, rememberReadiness } from "./todayDecision";
 import { recoveryReadFromLoad, recordRecoveryContext, resolveSharedCall } from "./sharedCall";
+import { describeTodayCall } from "./recovery/verdictResolver";
 import { getDecisionFeedbackBrief } from "./decisionFeedback";
 import { SessionComplete } from "./SessionComplete";
 import { LoadingShell } from "./ui/primitives";
@@ -65,6 +66,10 @@ import { formatDuration, formatPace, parseRunTime } from "./runPaces";
 import { isRunPlanSpec } from "./runPlanGenerator";
 import { datedSessionEdits, movedFrom } from "./weekMoves";
 import { readOpenRehearsal } from "./rehearsal/attempts";
+import { readCheckin } from "./checkinMorning";
+import { buildCallLedger, callReason } from "./callLedger";
+import { useTopBar } from "./ui/shell";
+import { TodayPages } from "./duo/TodayPages";
 
 // SessionMode is lazy — it only loads when a session actually starts,
 // keeping it out of the initial bundle.
@@ -73,9 +78,10 @@ const CardioSession = lazy(() => import("./CardioSession.jsx").then(m => ({ defa
 
 // First week
 // A new account's setup checklist: where the baseline stands, the one next
-// step, and the full list behind a disclosure. It never blocks Today.
-function FirstWeekCard({ settings, entries, program, ouraConnected, setTab, onLogWorkout, showToast }) {
-  const [expanded, setExpanded] = useState(false);
+// step, and the full list behind a disclosure. It never blocks Today. In a
+// sheet, which has its own heading, the full list is all there is (`bare`).
+function FirstWeekCard({ settings, entries, program, ouraConnected, setTab, onLogWorkout, showToast, bare = false }) {
+  const [expanded, setExpanded] = useState(bare);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [note, setNote] = useState("");
   const [fallbackText, setFallbackText] = useState(null);
@@ -113,24 +119,26 @@ function FirstWeekCard({ settings, entries, program, ouraConnected, setTab, onLo
   };
 
   return (
-    <section className="card" data-section="first-week" aria-labelledby="first-week" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <div className="sec"><h2 id="first-week" className="t-h">Baseline week</h2><span className="t-s c2">{summary.label}</span></div>
+    <section className={bare ? undefined : "card"} data-section="first-week" aria-label={bare ? "Setup" : undefined} aria-labelledby={bare ? undefined : "first-week"} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {!bare && <div className="sec"><h2 id="first-week" className="t-h">Baseline week</h2><span className="t-s c2">{summary.label}</span></div>}
       <p className="t-s c2">
         {summary.complete
           ? "Setup checklist complete. Keep logging to firm up your baseline."
           : "The app is learning what is normal for you. Aim for 3 to 7 logged days."}
       </p>
 
-      {summary.next && (
+      {!bare && summary.next && (
         <div className="row" style={{ borderTop: "1px solid var(--line)", paddingTop: 8 }}>
           <span className="kv grow"><span className="t-c c2">Next step</span><span className="t-bs">{summary.next.label}</span></span>
           <button type="button" className="btn btn-s btn-sm" onClick={() => goTo(summary.next)}>{summary.next.cta}</button>
         </div>
       )}
 
-      <button type="button" className="btn btn-g btn-sm" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} style={{ alignSelf: "flex-start", paddingLeft: 0 }}>
-        {expanded ? "Hide checklist" : `Show all steps (${summary.done} of ${summary.total})`}
-      </button>
+      {!bare && (
+        <button type="button" className="btn btn-g btn-sm" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} style={{ alignSelf: "flex-start", paddingLeft: 0 }}>
+          {expanded ? "Hide checklist" : `Show all steps (${summary.done} of ${summary.total})`}
+        </button>
+      )}
 
       {expanded && (
         <>
@@ -249,7 +257,7 @@ function useOpenRehearsal(owner, enabled) {
   return useMemo(() => (owner && enabled ? readOpenRehearsal(owner) : null), [owner, enabled]);
 }
 
-export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb, onOpenRehearsal, onLogWorkout, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, storageRisk = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null}) {
+export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb, onOpenRehearsal, onLogWorkout, integrationRevision = 0, todayName, todayData, updateToday, updateEntryAtDate, showToast, loaded, program, baseProgram = null, onSaveProgram = null, onChangeStartDate = null, onUseRaceForPaces = null, settings, allData, logDate, setLogDate, ouraRecovery, wearableSample = null, setTab, saving = false, isOnline = true, savePending = false, storageRisk = false, intent = null, onIntentHandled = null, onOpenEdition = null , recoveryLoad = null, onCall = null, duo = null, onBuildProgram = null}) {
   // Broadsheet: below 1440px every wrapper is display:contents and
   // this component lays out as before.
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
@@ -548,10 +556,18 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
   // if there is one to start, or show the run fields. It is handed back once
   // acted on, so coming back to Today later does not repeat it.
   const intentNonce = intent?.nonce;
+  // On the iPhone Duo (`duo`) Today is the call and the day's entries, and
+  // the plan row by row is a screen one level down from them.
+  const [planOpen, setPlanOpen] = useState(false);
+  const [duoSheet, setDuoSheet] = useState(null);
+  const onDuo = Boolean(duo) && !isLoggingPast;
+  useTopBar(onDuo && planOpen ? { title: "Today’s plan", back: "Today", onBack: () => setPlanOpen(false) } : null);
+  const openPlan = () => { setPlanOpen(true); requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "auto" })); };
   useEffect(() => {
     if (!intentNonce || !loaded) return;
-    const toPlan = () => requestAnimationFrame(() => planRef.current?.scrollIntoView?.({ behavior: "auto", block: "start" }));
-    if (intent.kind === "run") { setRunOpen(true); toPlan(); }
+    const toPlan = () => { if (onDuo) setPlanOpen(true); requestAnimationFrame(() => planRef.current?.scrollIntoView?.({ behavior: "auto", block: "start" })); };
+    if (intent.kind === "checkin") { if (onDuo) setDuoSheet("checkin"); }
+    else if (intent.kind === "run") { setRunOpen(true); toPlan(); }
     else if (!isLoggingPast && ["start", "continue", "cardio"].includes(nextAction?.status)) runNextAction();
     else toPlan();
     onIntentHandled?.();
@@ -578,8 +594,8 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
   // start, continue, cardio, then closing out the day.
   const primary = isLoggingPast ? null
     : !nextAction ? null
-    : nextAction.status === "start" ? { label: "Start session", onGo: runNextAction }
-    : nextAction.status === "continue" ? { label: "Resume session", onGo: runNextAction }
+    : nextAction.status === "start" ? { label: "Start session", words: "Start", onGo: runNextAction }
+    : nextAction.status === "continue" ? { label: "Resume session", words: "Resume", onGo: runNextAction }
     : nextAction.status === "cardio" ? { label: isRunCardio(pendingCardio?.cardio) ? "Start run" : "Start cardio", onGo: runNextAction }
     : null;
   // Once the lifting is done the card names it and offers the Box Score, and
@@ -689,6 +705,83 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
     );
   };
 
+  // ── The iPhone Duo (src/duo/TodayPages.jsx) ────────────────────────────────
+  const duoDay = () => {
+    const grouped = (value) => Math.round(value).toLocaleString("en-US");
+    const isDone = (key) => ops.closeout.items.find((item) => item.key === key)?.done === true;
+    const checkin = readCheckin(bod);
+    const call = sharedCall || describeTodayCall(todayDecision.call);
+    const feel = { very_sore: "very sore", slept_poorly: "slept poorly", high_stress: "high stress", low_energy: "low energy", illness_or_injury: "ill or injured" }[checkin.flags[0]];
+    const openFuel = () => setTab?.("Fuel");
+    const taken = userSupps.filter((name) => todayData.supplements?.[name]).length;
+    const loggedRuns = [
+      !hasPlainCardio && unplannedLogged ? wo.cardio : null,
+      ...Object.entries(wo.cardioSessions || {}).filter(([id, logged]) => (logged?.quickLogID || logged?.activityRefs?.some((ref) => ref.source === "apple"))
+        && !(sessionAwareProgram && programSessions.some((session) => session.id === id && session.cardio))).map(([, logged]) => logged),
+    ].filter(hasCardioResult);
+    const setup = firstWeek ? summarizeChecklist(buildFirstWeekChecklist({ settings, entries: allData, program, ouraConnected })) : null;
+    const openSetup = () => setDuoSheet("setup");
+    const fromSetup = (go) => go && ((...args) => { setDuoSheet(null); go(...args); });
+    const climb = activeClimb ? { name: "Resume climb", value: null } : baseProgram?.__climbs?.[todayKey] ? { name: "Race the Climb", value: null } : null;
+    const sessions = programSessions.flatMap((session, index) => {
+      const lifts = session.lifting || [];
+      const handled = lifts.filter((exercise) => isExerciseHandled(exercise, wo.exercises[exercise.name] || {})).length;
+      const done = lifts.length > 0 && (endedEarly(session) || handled === lifts.length);
+      const title = sessionAwareProgram ? [session.label, session.title].filter(Boolean).join(" · ") : sessionTitle;
+      return [
+        lifts.length > 0 && { key: `lift-${session.id}`, name: title, big: liftingSessionCount === 1, done, value: done ? `${handled} of ${lifts.length}` : handled ? `${handled} of ${lifts.length}` : liftingSessionCount > 1 ? `${lifts.length} lifts` : "", onClick: openPlan },
+        session.cardio && { key: `cardio-${session.id || index}`, name: [cardioLabel(session.cardio), cardioTarget(session.cardio)].filter(Boolean).join(", "), big: totalExercises === 0 && programSessions.length === 1,
+          done: hasCardioResult(logFor(session)), value: hasCardioResult(logFor(session)) ? cardioResultText(logFor(session)) : "", onClick: openPlan },
+      ].filter(Boolean);
+    });
+    return {
+      weekday: todayName, date: new Date(`${todayKey}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" }).replace(" ", "\u00a0"),
+      body: bod, updateToday, checkin, call,
+      ledger: buildCallLedger({ call, recovery, load: recoveryLoad, verdict: recoveryVerdict, decision: todayDecision, body: bod, todayKey }),
+      reason: callReason({ call, checkin, load: recoveryLoad, verdict: recoveryVerdict, decision: todayDecision, todayKey }),
+      history: recoveryLoad?.snapshot?.recoveryHistory || [],
+      modeLabel: ops.targets.modeLabel,
+      session: todayPlan.isRest ? { title: "Rest day", line: "Planned in your program" }
+        : finished ? { title: sessionTitle, line: finished.line, onBoxScore: finished.onOpen }
+        : { title: splitTimeline ? (startedLift || openLifts[0])?.title || sessionTitle : sessionTitle,
+          line: `${programSessions.length > 1 ? `${programSessions.length} sessions` : totalExercises ? `${totalExercises}\u00a0exercises` : cardioTarget(p.cardio) || "Cardio"}, ${ops.targets.modeLabel} day` },
+      notices: [
+        setup?.next && { key: "setup", icon: "open", name: setup.next.label, value: `${setup.done} of ${setup.total}`, onClick: openSetup },
+        onBuildProgram && { key: "plan", icon: "plus", name: "Build my program", onClick: onBuildProgram },
+        prFlash ? { key: "pr", icon: "done", name: `PR: ${prFlash.name}`, value: formatWeight(prFlash.weight, weightUnit(settings)) }
+          : boxScore?.prs?.length > 0 && { key: "pr", icon: "done", name: `New best: ${boxScore.prs.map((pr) => pr.name).join(", ")}`, onClick: () => setSessionDone(true) },
+        typeof onOpenEdition === "function" && { key: "edition", icon: "progress", name: "The Sunday Edition is out", onClick: onOpenEdition },
+        upcomingHybridStart && { key: "start", icon: "today", name: `Road & Trail Hybrid starts ${upcomingHybridStart}`, onClick: onChangeStartDate || openPlan },
+      ].filter(Boolean),
+      entries: [
+        setup && { key: "setup", name: "Baseline week", done: setup.complete, value: `${setup.done} of ${setup.total}`, onClick: openSetup },
+        { key: "checkin", name: "Check-in", done: checkin.complete, value: checkin.complete ? feel || "no flags" : `${checkin.answered} of ${checkin.total}`, onClick: () => setDuoSheet("checkin") },
+        ...(sessions.length ? sessions : [{ key: "rest", name: "Rest day", big: true, done: true, value: "", onClick: openPlan }]),
+        ...loggedRuns.map((logged, index) => ({ key: `run-${index}`, name: cardioLabel(logged), done: true, value: cardioResultText(logged), onClick: openPlan })),
+        onOpenClimb && climb && { key: "climb", ...climb, onClick: onOpenClimb },
+        onOpenRehearsal && openRehearsal && { key: "rehearsal", name: "Resume rehearsal", value: null, onClick: onOpenRehearsal },
+        ops.nextMeal && { key: "meal", name: ops.nextMeal.name, value: Number.isFinite(ops.nextMeal.protein) ? `${ops.nextMeal.protein}\u00a0g` : "", onClick: openFuel },
+        { key: "protein", name: "Protein", done: isDone("protein"), value: `${grouped(ops.protein)} of ${grouped(ops.targets.protein)}\u00a0g`, onClick: openFuel },
+        { key: "calories", name: "Calories", done: isDone("calories"), value: `${grouped(ops.calories)} of ${grouped(ops.targets.calories)}`, onClick: openFuel },
+        { key: "steps", name: "Steps", done: isDone("steps"), value: `${grouped(ops.steps)} of ${grouped(ops.targets.steps)}`, onClick: () => ops.setSheet("closeout") },
+        { key: "log", name: "Weight and supplements", done: Boolean(bod.weight) && taken === userSupps.length, value: [bod.weight ? formatWeight(bod.weight, weightUnit(settings)) : null, userSupps.length ? `${taken} of ${userSupps.length}` : null].filter(Boolean).join(", "), onClick: openPlan },
+        { key: "sleep", name: "Sleep tonight", value: `${ops.targets.sleepHours}\u00a0h`, onClick: () => ops.setSheet("mode") },
+        { key: "closeout", name: ops.storedCloseout ? "Day closed" : "Close out the day", done: Boolean(ops.storedCloseout), value: ops.storedCloseout ? `${ops.score}%` : "", onClick: () => ops.setSheet("closeout") },
+        { key: "add", icon: "plus", name: "Add a run, a lift or a meal", onClick: duo.onLog },
+      ].filter(Boolean),
+      stress: <OuraStressLine owner={reminderOwner} enabled={ouraConnected} todayKey={todayKey} body={bod} updateToday={updateToday} fill />,
+      next: primary ? { icon: "play", words: primary.words || primary.label, label: primary.label, onClick: primary.onGo }
+        : !closeIsNext || ops.storedCloseout ? null
+        // Training is done, so food is next until the protein is in or the
+        // evening is here.
+        : !isDone("protein") && new Date().getHours() < 20 ? { icon: "fuel", words: "Eat next", label: `Eat next: ${grouped(ops.targets.protein - ops.protein)} grams of protein to go`, onClick: openFuel }
+        : { icon: "done", words: "Close day", label: "Close out the day", onClick: () => ops.setSheet("closeout") },
+      setup: setup && <FirstWeekCard bare settings={settings} entries={allData} program={program} ouraConnected={ouraConnected} setTab={fromSetup(setTab)} onLogWorkout={fromSetup(onLogWorkout)} showToast={showToast} />,
+      sheet: duoSheet, closeSheet: () => setDuoSheet(null), openCheckin: () => setDuoSheet("checkin"),
+      openWhy: () => ops.setSheet("detail"), openMode: () => ops.setSheet("mode"), openRecovery: () => setTab?.("Recovery"),
+    };
+  };
+
   return (
     <div className="shell" data-screen="today">
       <RaceSheet
@@ -739,7 +832,8 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
         />
       )}
 
-      {/* Keep these regions mounted as the available space changes. */}
+      {onDuo && !planOpen ? <TodayPages shell={duo} day={duoDay()} /> : (
+      /* Keep these regions mounted as the available space changes. */
       <div className="main today-layout" style={isBroadsheet ? { display: "grid", gridTemplateColumns: "var(--ovt-rail-m) 1fr var(--ovt-rail-s)", gap: 24, alignItems: "start" } : undefined}>
 
       {/* Logging a past day: step by a day, pick a date, and say plainly that
@@ -772,6 +866,7 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
         </button>
       )}
 
+      {!onDuo && (
       <section data-section="decision-rail" className="today-rail" style={isBroadsheet ? { display: "flex", flexDirection: "column", gap: 12, minWidth: 0 } : undefined}>
 
       {/* First-week setup: new accounts only, and only for today. */}
@@ -801,6 +896,7 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
         </>
       )}
       </section>
+      )}
 
       <section data-section="session-ledger" ref={planRef} aria-labelledby="today-plan" className="today-plan">
         <h2 id="today-plan" className="t-ss">{isLoggingPast ? "Training" : "Today’s plan"}</h2>
@@ -1009,6 +1105,7 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
         </>)}
       </section>
       </div>
+      )}
 
       {!isLoggingPast && (
         <CallSheets

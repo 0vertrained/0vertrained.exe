@@ -47,14 +47,16 @@ export function syncState({ isOnline, saving, pendingCount, demoMode, storageRis
 // a screen one level down swaps the mark for a labelled Back, and a
 // full-screen one for a labelled Close. At 1024 px and up the four tabs move
 // into the bar in the same order, Log sits beside them, and the screen's h1
-// moves into the page (see ScreenTitle in App.jsx).
-export function Header({ title, sub, back, onBack, close, onClose, saving, storageRisk, demoMode, onOpenProfile, isOnline, pendingSaves, currentTab, onTabChange, onQuickAction, onOpenPalette, tabsOrder = [] }) {
+// moves into the page (see ScreenTitle in App.jsx). Hidden while the screen
+// draws its own heading, as the tabs do on the iPhone Duo.
+export function Header({ hidden = false, title, sub, back, onBack, close, onClose, saving, storageRisk, demoMode, onOpenProfile, isOnline, pendingSaves, currentTab, onTabChange, onQuickAction, onOpenPalette, tabsOrder = [] }) {
   const isDesktop = useIsDesktop();
   const isBroadsheet = useIsBroadsheet();
   const pendingCount = Object.keys(pendingSaves || {}).length;
   const status = syncState({ isOnline, saving, pendingCount, demoMode, storageRisk });
   useScreenFocus({ title, back, close });
 
+  if (hidden) return null;
   if (!isDesktop) {
     return <TopBar title={title} sub={sub} back={back} onBack={onBack} close={close} onClose={onClose} status={status} onProfile={onOpenProfile} />;
   }

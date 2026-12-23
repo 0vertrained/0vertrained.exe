@@ -48,30 +48,36 @@ function demote(call, floor) {
   return CALL_ORDER[Math.max(a, b)];
 }
 
+// `words` is the headline in two breaths, for a screen that is mostly the call.
 const COPY = {
   push: {
     stamp: "PUSH",
     headline: "Green light — load the bar.",
+    words: ["Green light.", "Load the bar."],
     deck: (s) => `Recovery ${s} with clear markers. High-intensity work and PR attempts are on the table if warm-ups move well.`,
   },
   train: {
     stamp: "TRAIN",
     headline: "Run the plan as written.",
+    words: ["Run the plan.", "As written."],
     deck: (s) => `Recovery ${s}. Proceed with the planned session — no need to add volume just because the score is good.`,
   },
   capped: {
     stamp: "TRAIN — CAPPED",
     headline: "Train today. Don't chase the PR.",
+    words: ["Train today.", "Don’t chase the PR."],
     deck: () => `Readiness supports training, but a limiter lowers the ceiling — run the planned session as written and skip added volume.`,
   },
   easy: {
     stamp: "EASY",
     headline: "Back off — keep it technical.",
+    words: ["Back off.", "Keep it technical."],
     deck: () => "Reduce top-end intensity or volume today. Favor technique work, easy cardio, and mobility.",
   },
   recover: {
     stamp: "RECOVER",
     headline: "Today is a recovery day.",
+    words: ["Recovery day.", "Food, sleep and easy movement."],
     deck: () => "Skip intensity. Sleep, food, hydration, and easy movement are the training.",
   },
 };
@@ -89,6 +95,8 @@ export function describeCall(call) {
     headline: copy.headline.replace("'", "’"),
   };
 }
+
+export const callWords = (call) => (COPY[call] || COPY.train).words;
 
 // Today's decision engine speaks in four calls; the screen speaks in the
 // resolver's five. "modify" (cut volume, cap intensity) is the resolver's

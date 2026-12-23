@@ -5,6 +5,28 @@ import { Fold, Icon, Seg } from "./ui/ledger";
 const sentence = (text) => (text ? text.charAt(0).toUpperCase() + text.slice(1) : text);
 const rowLabel = (row) => row.label.charAt(0) + row.label.slice(1).toLowerCase();
 
+// The four rows themselves. The iPhone Duo asks them on a page of their own.
+export function CheckinRows({ body = {}, updateToday }) {
+  return CHECKIN_ROWS.map((row) => (
+    <div key={row.field} className="ci">
+      <span className="t-ss" aria-hidden="true">{rowLabel(row)}</span>
+      <Seg
+        label={rowLabel(row)}
+        options={row.options.map((opt) => ({ value: opt.value, label: opt.text }))}
+        value={selectedOption(row, body?.[row.field])?.value}
+        onChange={(value) => {
+          updateToday(`body.${row.field}`, String(value));
+          // Your own answer replaces the one filled from Oura.
+          if (row.field === "stress" && body?.stressFrom) updateToday("body.stressFrom", "");
+        }}
+      />
+      {row.field === "stress" && body?.stressFrom === "oura" && (
+        <span className="t-s c2" style={{ gridColumn: "1 / -1" }}>From Oura’s daytime stress yesterday. Tap to change it.</span>
+      )}
+    </div>
+  ));
+}
+
 // The one place the check-in is entered: four rows of three choices on the
 // sleepQuality / soreness / stress / energy fields of the day being logged.
 // It sits above Today's call until it's answered, so you rate how you feel
@@ -24,24 +46,7 @@ export function MorningCheckin({ body = {}, updateToday }) {
             <h2 id="checkin-title" className="t-ss">How do you feel?</h2>
             <span className="t-s c2">{checkin.complete ? `${checkin.answered} of ${checkin.total} answered` : "Before you see the score"}</span>
           </div>
-          {CHECKIN_ROWS.map((row) => (
-            <div key={row.field} className="ci">
-              <span className="t-ss" aria-hidden="true">{rowLabel(row)}</span>
-              <Seg
-                label={rowLabel(row)}
-                options={row.options.map((opt) => ({ value: opt.value, label: opt.text }))}
-                value={selectedOption(row, body?.[row.field])?.value}
-                onChange={(value) => {
-                  updateToday(`body.${row.field}`, String(value));
-                  // Your own answer replaces the one filled from Oura.
-                  if (row.field === "stress" && body?.stressFrom) updateToday("body.stressFrom", "");
-                }}
-              />
-              {row.field === "stress" && body?.stressFrom === "oura" && (
-                <span className="t-s c2" style={{ gridColumn: "1 / -1" }}>From Oura’s daytime stress yesterday. Tap to change it.</span>
-              )}
-            </div>
-          ))}
+          <CheckinRows body={body} updateToday={updateToday} />
           {checkin.complete && (
             <button type="button" className="btn btn-s btn-sm" style={{ alignSelf: "flex-end" }} onClick={() => setEditing(false)}>Done</button>
           )}

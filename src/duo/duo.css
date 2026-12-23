@@ -293,6 +293,73 @@ html[data-strip="bottom"] .d-strip-clock { padding: 0 12px; font-size: 26px; }
 html[data-strip="bottom"] .d-strip-ink { transform: scaleX(var(--ink-level)); transform-origin: 0 0; }
 html[data-strip="bottom"] .ot .d-pulse { right: auto; left: 156px; top: auto; bottom: calc(var(--safe-b) + 14px); width: 72px; }
 
+/* What a wide window would set in columns stays in one on a page this size. */
+html[data-duo] .today-layout { display: flex; align-items: stretch; }
+html[data-duo] .today-layout > .today-rail, html[data-duo] .today-layout > [data-section="telemetry"] { display: contents; }
+html[data-duo] .today-layout > .today-plan { padding: 0; border: 0; }
+
+/* ── Today ──────────────────────────────────────────────────────────────────── */
+/* A folded page that is a screen of its own, with the next one under it. */
+.d-full { flex: none; container-type: inline-size; }
+.d-entry > .d-edge { color: var(--edge); }
+.d-entry { color: var(--ink-2); }
+.d-entry[data-done] { color: var(--ink); }
+.d-entry[data-done] > .grow { font-weight: 600; }
+.d-entry > .n-s { color: var(--ink-2); }
+.d-entry-big { min-height: 88px; color: var(--ink); }
+.d-entry-big > .grow { font: 600 20px/26px var(--f-ui); }
+.d-mark { display: flex; align-items: center; gap: 10px; min-height: 60px; flex: none; }
+.ot .d-score { display: flex; align-items: baseline; gap: 5px; min-height: 44px; padding-top: 6px; }
+.d-score > .t-s:only-child { align-self: center; margin-top: -6px; }
+/* Pencil until the check-in is answered, and ink after it. */
+.pencil :is(.d-words, .d-verdict > h2, .stamp) { color: var(--ink-2); }
+.d-words { padding-top: clamp(8px, 4dvh, 34px); text-wrap: wrap; }
+.d-words > span:first-child { display: block; margin-left: -.04em; font: 600 88px/.955 var(--f-voice); font-size: min(88px, 15dvh, 25.4cqw); letter-spacing: -.035em; }
+.d-words > span:last-child { display: block; padding-top: 10px; font: 500 36px/1.17 var(--f-voice); font-size: min(36px, 10.4cqw); letter-spacing: -.015em; }
+.ot .d-reason { padding-top: 22px; font: 500 19px/29px var(--f-voice); color: var(--ink-2); text-wrap: pretty; }
+.d-ask-big { padding: 24px 0 8px; font: 600 52px/1.04 var(--f-voice); font-size: min(52px, 15cqw); letter-spacing: -.03em; text-wrap: balance; }
+.d-checkin-rows { display: flex; flex-direction: column; gap: 14px; margin-top: auto; }
+.ot .d-checkin-rows .seg button { min-height: 56px; }
+.d-head + .d-checkin-rows { margin: 0; padding: 18px 0; }
+.d-day { min-height: 0; }
+.d-page.d-day { padding-bottom: var(--page-end); }
+html[data-duo="folded"] .d-day, html[data-duo="side"] .d-day { min-height: var(--page-h); }
+.d-day > .row { border-top: 0 !important; border-bottom: 1px solid var(--line); padding: 10px 0 !important; }
+/* On its side the call keeps its lines short enough to read, and the session
+   stands beside it. */
+html[data-duo="side"] .d-call { display: grid; grid-template: repeat(5, auto) 1fr / minmax(0, 1.5fr) minmax(0, 1fr); column-gap: 28px; align-content: start; }
+html[data-duo="side"] .d-call > .d-head { grid-column: 1 / -1; }
+html[data-duo="side"] .d-call > :not(.d-head) { grid-column: 1; }
+html[data-duo="side"] .d-call > .d-foot { grid-area: 2 / 2 / 7 / 3; align-self: end; margin: 0 0 12px; }
+html[data-duo="side"] .d-checkin-rows { gap: 6px; }
+html[data-duo="side"] .ot .d-checkin-rows .seg button { min-height: 44px; }
+html[data-duo="side"] .d-ask-big { padding: 12px 0 4px; font-size: 34px; }
+
+/* The books: what the night earned, one tick to a point. */
+.d-books { table-layout: fixed; }
+.d-books th, .d-books td { height: 44px; padding: 0; border-bottom: 1px solid var(--line); vertical-align: middle; text-align: left; }
+.d-books th { width: 44%; font-weight: 400; }
+.d-books th > * { display: block; }
+.d-books th > span { font: 600 15px/19px var(--f-ui); }
+.d-books th > small { font: 400 13px/17px var(--f-ui); color: var(--ink-2); }
+.d-books td:last-child { width: 58px; text-align: right; font: 500 16px/24px var(--f-data); font-variant-numeric: tabular-nums; }
+.d-books td b { font-weight: 600; }
+.d-books td small { font-size: 13px; color: var(--ink-2); }
+.d-books [data-off] th > span { color: var(--ink-3); }
+.d-ticks { display: block; width: calc(var(--of) / var(--most) * 100%); max-width: calc(var(--of) * 5px); height: 18px; }
+.ot .d-recovery { width: 100%; min-height: 45px; font: 600 18px/24px var(--f-ui); }
+.d-recovery small { font: 400 13px/17px var(--f-ui); color: var(--ink-2); }
+.d-total-n { font: 600 30px/34px var(--f-data); letter-spacing: -.01em; }
+.d-limit { flex-wrap: wrap; gap: 0 12px; padding: 9px 0; }
+.d-limit > .grow { flex: 1 1 auto; }
+.d-verdict { padding: 14px 0 16px; border-bottom: 1px solid var(--line); }
+.d-verdict > .d-mark { min-height: 36px; }
+.d-verdict > h2 { font: 600 30px/36px var(--f-voice); letter-spacing: -.015em; text-wrap: balance; }
+.d-chart { padding-top: 18px; }
+.d-chart > figcaption { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+.d-chart > figcaption .t-c { display: inline-flex; align-items: center; gap: 6px; }
+.d-chart > .ch { max-width: none; }
+
 /* ── The rest of the app ────────────────────────────────────────────────────── */
 /* A sheet opens over the right-hand page, clear of the fold. */
 html[data-duo="opened"] .ot .sheet { left: 50vw; max-height: 100dvh; border-radius: 20px 0 0 0; padding: 8px 20px calc(16px + var(--safe-b)) 24px; }

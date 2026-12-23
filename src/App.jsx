@@ -51,7 +51,7 @@ import { editionWindow } from "./editionWindow";
 import { perfStart, perfMark } from "./perf";
 import { useCoachInvitation } from "./coachEnabled";
 import { DEMO_USER, DEMO_SETTINGS, buildDemoEntries, buildDemoOuraData, getDemoWhoopData, isDemoMode } from "./demoData";
-import { Header } from "./AppHeader";
+import { Header, syncState } from "./AppHeader";
 import { BottomNav, QuickActionSheet, QUICK_ACTIONS, COACH_ACTION, TABS_ORDER } from "./AppBottomNav";
 import { Flow, Icon, Sheet, Toast, TopBar } from "./ui/ledger";
 import { NavMain } from "./ui/navTransition";
@@ -238,6 +238,8 @@ function AppInner({ onThemeChange }) {
     tabScrollPositions.current.Today = 0;
     navigateTo("Today");
     if (tab === "Today") window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+    // The iPhone Duo keeps it behind the day's first entry.
+    if (duo.position) setTodayIntent({ kind: "checkin", nonce: Date.now() });
   };
   useEffect(() => {
     if (!isBroadsheet) return;
@@ -1461,7 +1463,9 @@ function AppInner({ onThemeChange }) {
   const dayZero = detectDayZero({ data, settings, ouraConnected, demoMode });
   const noWorkouts = localAccountReady && !hasWorkoutHistory;
   const explored = exploringOwner === accountOwner;
-  const showWelcome = noWorkouts && !logDate && !explored;
+  // On the iPhone Duo the first workout is one of Today's entries, so there the
+  // welcome is only for someone without a plan.
+  const showWelcome = noWorkouts && !logDate && !explored && !(duo.position && isOnboarded(settings));
   const welcomeOnly = showWelcome && !isOnboarded(settings) && !program?.__climbs?.[todayKey];
   const openProgramSetup = () => { setQuickWorkout(null); setShowTutorial(true); };
   const quickKind = localAccountReady && quickWorkout?.owner === accountOwner && quickWorkout.kind;
@@ -1540,9 +1544,19 @@ function AppInner({ onThemeChange }) {
 
   const startToday = () => { setLogDate(null); navigateTo("Today"); setTodayIntent({ kind: "workout", nonce: Date.now() }); };
 
-  // What the strip beside the iPhone Duo's camera offers on a screen with no
-  // next step of its own: today's session. Before anything is logged Today is
-  // a welcome, and the next step is the first workout.
+  // On the iPhone Duo each tab's first screen is one of the two designs in
+  // src/duo, with its own heading. A past day keeps the phone's screen, beside
+  // the same strip.
+  const duoScreen = Boolean(duo.position) && !overlay && !screenBar && loaded && !accountUnavailable && tab === "Today" && !showWelcome && !isPastDay;
+  const duoShell = duo.position ? {
+    ...duo,
+    status: syncState({ isOnline, saving: saving || entrySync.uploading, pendingCount: Object.keys(pendingSaves).length, demoMode, storageRisk: entrySync.storageRisk }),
+    onProfile: openProfile,
+    onLog: () => setSheetOpen(true),
+  } : null;
+  // What the strip offers on a screen with no next step of its own: today's
+  // session. Before anything is logged Today is a welcome, and the next step
+  // is the first workout.
   const nextStep = () => {
     if (welcomeOnly) return { go: "log", icon: "plus", words: "Log workout", label: "Log your first workout" };
     const training = trainingStep(buildTrainWeek({ program: recoveryProgram, entries: data, todayKey: currentDayKey }).find((day) => day.when === "today"));
@@ -1555,14 +1569,14 @@ function AppInner({ onThemeChange }) {
   };
 
   return (
-    <ProContext.Provider value={pro}><div className={`ot ovt-app-shell${isDesktop ? "" : " has-tabs"}`}>
+    <ProContext.Provider value={pro}><div className={`ot ovt-app-shell${isDesktop ? "" : " has-tabs"}${duoScreen ? " d-own" : ""}`}>
       <a className="skip" href="#main">Skip to content</a>
       {showTutorial && (demoMode || localAccountReady) && (
         <Suspense fallback={null}>
           <Tutorial owner={demoMode ? null : user?.id} onComplete={handleTutorialComplete} onClose={() => setShowTutorial(false)} />
         </Suspense>
       )}
-      <Header title={bar.title} sub={bar.sub} back={bar.back} onBack={bar.onBack} close={bar.close} onClose={bar.onClose} storageRisk={entrySync.storageRisk} saving={saving || entrySync.uploading} demoMode={demoMode} onOpenProfile={overlay === "profile" && !isDesktop ? undefined : openProfile} isOnline={isOnline} pendingSaves={pendingSaves} currentTab={overlay === "profile" ? null : tab} onTabChange={changeTab} onQuickAction={() => setSheetOpen(true)} onOpenPalette={() => setPaletteOpen(true)} tabsOrder={TABS_ORDER} />
+      <Header hidden={duoScreen} title={bar.title} sub={bar.sub} back={bar.back} onBack={bar.onBack} close={bar.close} onClose={bar.onClose} storageRisk={entrySync.storageRisk} saving={saving || entrySync.uploading} demoMode={demoMode} onOpenProfile={overlay === "profile" && !isDesktop ? undefined : openProfile} isOnline={isOnline} pendingSaves={pendingSaves} currentTab={overlay === "profile" ? null : tab} onTabChange={changeTab} onQuickAction={() => setSheetOpen(true)} onOpenPalette={() => setPaletteOpen(true)} tabsOrder={TABS_ORDER} />
       {integrationAccountReady && <LiveLiftMirror key={accountOwner} owner={accountOwner} />}
       {appLoadState.showRefreshing && <RefreshingBar label="Refreshing your latest data in the background" />}
 
@@ -1619,13 +1633,13 @@ function AppInner({ onThemeChange }) {
             <div className={loaded && !welcomeOnly ? "tab-screen" : "legacy-screen"}>
             {showWelcome && <WorkoutWelcome owner={accountOwner} onChoose={openQuickWorkout}
               onPlan={isOnboarded(settings) ? null : openProgramSetup} onExplore={() => setExploringOwner(accountOwner)} />}
-            {localAccountReady && !showWelcome && !isOnboarded(settings) && !logDate && (
+            {localAccountReady && !showWelcome && !isOnboarded(settings) && !logDate && !duoScreen && (
               <div className="first-workout-links first-workout-shortcuts">
                 <button className="btn btn-p" type="button" onClick={() => openQuickWorkout("choose")}>Log a workout</button>
                 <button className="btn btn-g" type="button" onClick={openProgramSetup}>Build my program</button>
               </div>
             )}
-            {!welcomeOnly && <TodayTab renderNextSession={renderNextSession} owner={demoMode ? "demo" : localAccountReady ? accountOwner : null} onLogWorkout={localAccountReady ? () => openQuickWorkout("choose") : undefined} reminderOwner={integrationAccountReady ? accountOwner : null} onOpenClimb={() => { setClimbHistoryRequest(null); setTrainLanding("climb"); navigateTo("Train"); }} onOpenRehearsal={() => { setClimbHistoryRequest(null); setTrainLanding("rehearsal"); navigateTo("Train"); }} key={accountOwner} integrationRevision={integrationRevision} todayName={todayName} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onExport={exportJSON} loaded={loaded} program={liveProgram} baseProgram={program} onSaveProgram={handleSaveProgram} onUseRaceForPaces={applyRaceToPaces} settings={settings} allData={data} logDate={logDate} setLogDate={setLogDate} ouraRecovery={ouraRecovery} wearableSample={wearableSample} setTab={navigateTo} onChangeStartDate={() => { setTrainLanding("block"); navigateTo("Train"); }} saving={saving || entrySync.uploading} storageRisk={entrySync.storageRisk} isOnline={isOnline} savePending={Boolean(pendingSaves[todayKey])} intent={todayIntent} onIntentHandled={() => setTodayIntent(null)} onOpenEdition={openEdition} recoveryLoad={currentLoad} onCall={(read) => setTodayCall({ ...read, owner: user?.id ?? null })} />}
+            {!welcomeOnly && <TodayTab renderNextSession={renderNextSession} owner={demoMode ? "demo" : localAccountReady ? accountOwner : null} onLogWorkout={localAccountReady ? () => openQuickWorkout("choose") : undefined} reminderOwner={integrationAccountReady ? accountOwner : null} onOpenClimb={() => { setClimbHistoryRequest(null); setTrainLanding("climb"); navigateTo("Train"); }} onOpenRehearsal={() => { setClimbHistoryRequest(null); setTrainLanding("rehearsal"); navigateTo("Train"); }} key={accountOwner} integrationRevision={integrationRevision} todayName={todayName} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} onExport={exportJSON} loaded={loaded} program={liveProgram} baseProgram={program} onSaveProgram={handleSaveProgram} onUseRaceForPaces={applyRaceToPaces} settings={settings} allData={data} logDate={logDate} setLogDate={setLogDate} ouraRecovery={ouraRecovery} wearableSample={wearableSample} setTab={navigateTo} onChangeStartDate={() => { setTrainLanding("block"); navigateTo("Train"); }} saving={saving || entrySync.uploading} storageRisk={entrySync.storageRisk} isOnline={isOnline} savePending={Boolean(pendingSaves[todayKey])} intent={todayIntent} onIntentHandled={() => setTodayIntent(null)} onOpenEdition={openEdition} duo={showWelcome ? null : duoShell} onBuildProgram={isOnboarded(settings) ? null : openProgramSetup} recoveryLoad={currentLoad} onCall={(read) => setTodayCall({ ...read, owner: user?.id ?? null })} />}
             </div>
           )}
           {tab === "Train" && (
