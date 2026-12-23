@@ -99,6 +99,9 @@ async function localAccount(page, settings = {}) {
 
 const password = "fixture-only1";
 const chooser = page => page.getByRole("heading", { name: "Log your first workout", exact: true });
+// The logger takes focus as it opens. Typing waits for that: on a busy machine
+// the first field's text could otherwise go to the dialog and be lost.
+const loggerReady = page => expect(page.locator(".flow-screen")).toBeFocused();
 
 test("a new athlete logs two workout dates across visits without completing setup", async ({ page }) => {
   const { username, entries, funnelEvents } = await localAccount(page);
@@ -110,6 +113,7 @@ test("a new athlete logs two workout dates across visits without completing setu
   await page.getByRole("button", { name: "Finish", exact: true }).click();
   await expect(chooser(page)).toBeVisible();
   await page.getByRole("button", { name: /^Run or cardio\b/ }).click();
+  await loggerReady(page);
   await page.getByRole("combobox", { name: "When", exact: true }).selectOption("yesterday");
   await page.getByLabel("Duration (minutes)", { exact: true }).fill("24");
   await page.getByRole("button", { name: "Save cardio", exact: true }).click();
@@ -123,6 +127,7 @@ test("a new athlete logs two workout dates across visits without completing setu
   await expect(chooser(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Log a workout", exact: true }).click();
   await page.getByRole("dialog", { name: "Log a workout" }).getByRole("button", { name: /^Run or cardio\b/ }).click();
+  await loggerReady(page);
   await page.getByRole("combobox", { name: "Activity", exact: true }).selectOption("bike");
   await page.getByLabel("Duration (minutes)", { exact: true }).fill("32");
   await page.getByRole("button", { name: "Save cardio", exact: true }).click();
@@ -139,6 +144,7 @@ test("a new athlete logs two workout dates across visits without completing setu
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Log a workout", exact: true }).click();
   await page.getByRole("dialog", { name: "Log a workout" }).getByRole("button", { name: /^Run or cardio\b/ }).click();
+  await loggerReady(page);
   await page.getByLabel("Duration (minutes)", { exact: true }).fill("12");
   await page.getByRole("button", { name: "Save cardio", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Workout saved" })).toBeVisible();
@@ -166,6 +172,7 @@ test("a returning athlete can log a first set from the baseline checklist while 
   await checklist.getByRole("button", { name: "Log", exact: true }).click();
   const logger = page.getByRole("dialog", { name: "Log a workout" });
   await logger.getByRole("button", { name: /^Lift\b/ }).click();
+  await loggerReady(page);
   await page.getByLabel("Exercise", { exact: true }).fill("Back squat");
   await page.getByLabel("Reps", { exact: true }).fill("5");
   await page.getByLabel("Weight (lb)", { exact: true }).fill("95");
@@ -201,6 +208,7 @@ test("an athlete previews a real running target and completes it on a later visi
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(chooser(page)).toBeVisible();
   await page.getByRole("button", { name: /^Run or cardio\b/ }).click();
+  await loggerReady(page);
   await page.getByLabel("Duration (minutes)").fill("18");
   await page.getByRole("button", { name: "Save cardio" }).click();
   const receipt = page.getByRole("dialog", { name: "Log a workout" });
@@ -215,6 +223,7 @@ test("an athlete previews a real running target and completes it on a later visi
   await page.reload();
   await page.getByRole("button", { name: "Log a workout", exact: true }).click();
   await page.getByRole("dialog", { name: "Log a workout" }).getByRole("button", { name: /^Run or cardio\b/ }).click();
+  await loggerReady(page);
   await page.getByLabel("Duration (minutes)").fill("18");
   await page.getByRole("button", { name: "Save cardio" }).click();
   await expect.poll(() => Date.parse(origins()?.completed[0])).toBeGreaterThan(Date.parse(origins().opened[0]));
