@@ -52,6 +52,11 @@ struct WatchPlan: Codable, Equatable {
         return exercise(key)?.pairNext == true ? key : nil
     }
 
+    /// Whether two lifts share one rest: the same lift, or a superset's halves.
+    func restTogether(_ first: ExerciseKey, _ second: ExerciseKey) -> Bool {
+        first == second || (pairLeader(for: first) != nil && pairLeader(for: first) == pairLeader(for: second))
+    }
+
     var keys: [ExerciseKey] {
         sessions.flatMap { session in session.exercises.map { ExerciseKey(session: session.id, name: $0.name) } }
     }
@@ -284,24 +289,17 @@ extension PlanSet {
     }
 }
 
-/// Reps left on the set card: 0, 1, 2, 3 and 4+, the phone's five choices.
-/// `stored` is what the set already carries, from the phone's plan or an
-/// earlier log of this set here; `tapped` is what the athlete chose on this
-/// card. Only a tap is sent with the set, and when nothing is sent the phone
-/// keeps what it has. So the row lights what the set will hold once logged,
-/// and a stored value above 4 stays what it is until the athlete taps.
+/// Reps left, asked during the rest: 0, 1, 2, 3 and 4+, the phone's five
+/// choices. `stored` is what the logged set carries, from an answer here or
+/// from the phone.
 struct RepsLeft: Equatable {
     /// 4 is the "4+" choice and what it records.
     static let choices = [0, 1, 2, 3, 4]
 
     var stored: Int?
-    var tapped: Int?
 
-    init(stored: Double?, tapped: Double?) {
+    init(stored: Double?) {
         self.stored = RepsLeft.whole(stored)
-        // A tap is one of the five choices. Anything else isn't one the
-        // athlete could have made on this card, so it's dropped.
-        self.tapped = tapped.flatMap { number in RepsLeft.choices.first { Double($0) == number } }
     }
 
     private static func whole(_ number: Double?) -> Int? {
@@ -309,30 +307,15 @@ struct RepsLeft: Equatable {
         return Int(exactly: number.rounded(.down))
     }
 
-    /// What the set will hold once it's logged.
-    var value: Int? { tapped ?? stored }
-
     /// The lit choice. 4+ stands for 4 and everything above it.
-    var selected: Int? { value.map { min($0, 4) } }
+    var selected: Int? { stored.map { min($0, 4) } }
 
-    /// Another choice replaces the lit one. The lit one, tapped again, takes
-    /// the athlete's choice back, and so does the choice the stored value
-    /// lights: sending it would only rewrite, say, a stored 7 as 4. Taking a
-    /// choice back is all the Watch can do. It has no way to erase a value
-    /// the set already carries, so that one stays lit instead of showing a
-    /// blank the phone wouldn't have.
-    mutating func tap(_ choice: Int) {
-        guard RepsLeft.choices.contains(choice) else { return }
-        let kept = stored.map { min($0, 4) }
-        tapped = choice == selected || choice == kept ? nil : choice
-    }
-
-    /// Whether the card's edits change the set's own numbers. A choice here
-    /// is kept among those edits but isn't one of them: the numbers are still
-    /// from where the card says, so that line stays, and the row and Log set
-    /// below it don't move under the finger.
-    static func changesNumbers(_ edits: [String: Double]) -> Bool {
-        edits.keys.contains { $0 != "rir" }
+    /// What a tap gives the set, or nil when it changes nothing: the lit
+    /// choice is already the set's, and answering a stored 7 with 4+ would
+    /// only rewrite it as 4. There is no taking an answer back, only another
+    /// one: the Watch has no way to erase a value the phone holds.
+    func answer(_ choice: Int) -> Int? {
+        RepsLeft.choices.contains(choice) && choice != selected ? choice : nil
     }
 
     static func label(_ choice: Int) -> String {
@@ -347,24 +330,22 @@ struct RepsLeft: Equatable {
     /// VoiceOver's value for the row: the number, or that none is recorded
     /// and what to aim for.
     func spokenValue(target: String) -> String {
-        guard let value else { return "Unrecorded, target \(target)" }
-        return value == 4 ? "4 or more" : String(value)
+        guard let stored else { return "Unrecorded, target \(target)" }
+        return stored == 4 ? "4 or more" : String(stored)
     }
 }
 
 extension PlanExercise {
-    /// Reps left for the set at `index`, lit from that set's own value. The
-    /// numbers the card shows for an open set follow the set before it, and
-    /// that set's reps left must not come along with them.
-    func repsLeft(at index: Int, tapped: Double?) -> RepsLeft {
-        RepsLeft(stored: sets.indices.contains(index) ? sets[index].values["rir"] : nil, tapped: tapped)
+    /// Reps left for the set at `index`, lit from that set's own value.
+    func repsLeft(at index: Int) -> RepsLeft {
+        RepsLeft(stored: sets.indices.contains(index) ? sets[index].values["rir"] : nil)
     }
 
     /// A set's numbers for the lift's own fields, without what the set keeps
     /// beside them. The iPhone live view is sent these. Reps left isn't a
-    /// field: it leaves the Watch only with a set the athlete logged after
-    /// tapping a choice, and the numbers shown for an open set can be those
-    /// of the set before it, whose reps left isn't this set's.
+    /// field: it leaves the Watch only as an answer to the question asked
+    /// during the rest, and the numbers shown for an open set can be those of
+    /// the set before it, whose reps left isn't this set's.
     func fieldValues(_ values: [String: Double]) -> [String: Double] {
         values.filter { value in fields.contains { $0.prop == value.key } }
     }
@@ -420,6 +401,7 @@ struct GymEditEvent: Encodable {
     var performedName: String?
     var setIndex: Int?
     var targetID: String?
+    var repsLeft: Int?
     var partner: String?
     var enabled: Bool?
     var workingWeight: Double?

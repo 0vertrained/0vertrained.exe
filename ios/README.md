@@ -82,7 +82,9 @@ To use the public build on the same phone, select **App** and press **Run**. Its
 - On the watch, press Start workout, pick an exercise, and press Log set. Each
   set arrives filled the way the phone would fill it and says from what. The
   Digital Crown changes the outlined number; tap the other number to switch.
-- The rest starts when you log a set and taps your wrist when it's over.
+- The rest starts when you log a set and taps your wrist when it's over. If
+  your program has a target for reps left, the watch asks how many were left
+  while you rest, and the answer goes on the set you just logged.
 - On a supported curl or overhead press, choose **Track reps & tempo**.
   Review the estimated lifting and lowering times before logging the set.
   Clear, complete reps let the Watch compare the opening and closing reps.

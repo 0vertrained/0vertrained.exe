@@ -451,6 +451,61 @@ describe("Watch lifting guidance", () => {
     expect(first(kept.days).values).toEqual({ weight: 170, reps: 7, rir: 3 });
   });
 
+  describe("reps left answered during the rest", () => {
+    const reserve = (targetID, setIndex, repsLeft, extra = {}) => ({ id: `reserve-${targetID}-${repsLeft}`, type: "reserve", date: DAY,
+      at: "2026-11-26T15:01:00.000Z", session: "main", exercise: "Bench Press", setIndex, targetID, repsLeft, ...extra });
+    const set = (id, index, extra) => setEvent(id, index, { weight: 155, reps: 8, ...extra });
+    const run = (events, held = data, schedule = prescribed) => applyWatchEvents({ program: schedule, data: held, events });
+    const bench = result => result.days[DAY].workout.exercises["Bench Press"];
+
+    it("leaves the log as if the set had been logged with the answer on it", () => {
+      const at = { at: "2026-11-26T15:00:00.000Z" };
+      const sets = answers => [0, 1, 2].map(index => JSON.stringify({ ...JSON.parse(set(`s${index}`, index, answers && { rir: answers[index] })), ...at }));
+      const during = run([sets(null)[0], reserve("s0", 0, 3), sets(null)[1], reserve("s1", 1, 1), sets(null)[2], reserve("s2", 2, 0)]);
+      expect(during.applied).toBe(6);
+      const { nextPrescription, progressionDecision, sets: logged } = bench(during);
+      const together = bench(run(sets([3, 1, 0])));
+      expect(logged).toEqual(together.sets);
+      expect(logged.map(item => item.rir)).toEqual(["3", "1", "0"]);
+      expect(progressionDecision).toEqual(together.progressionDecision);
+      expect(nextPrescription).toEqual(together.nextPrescription);
+      expect(nextPrescription).toBeTruthy();
+    });
+
+    it("lands only on the set it was asked about", () => {
+      const once = run([set("first", 0)]).days;
+      const logged = { ...data, ...once };
+      expect(bench(run([reserve("first", 0, 2)], logged)).sets[0]).toMatchObject({ done: true, rir: "2", watchEventID: "first" });
+      // A copy of the event, a set undone or logged again since, and a set
+      // that never arrived.
+      const nothing = (events, held = logged, schedule = prescribed) => expect(run(events, held, schedule)).toMatchObject({ writes: [], applied: 0 });
+      nothing([reserve("other", 0, 2)]);
+      nothing([reserve("first", 1, 2)]);
+      nothing([reserve(undefined, 0, 2)]);
+      nothing([reserve("first", 0, 2)], data);
+      const answered = { ...data, ...run([reserve("first", 0, 2)], logged).days };
+      nothing([reserve("first", 0, 2)], answered);
+      expect(bench(run([reserve("first", 0, 1)], answered)).sets[0].rir).toBe("1");
+      // Something that isn't a choice, and a lift with no effort target.
+      for (const reps of [-1, 11, 2.5, "3", null]) nothing([reserve("first", 0, reps)]);
+      nothing([reserve("first", 0, 2)], logged, program);
+    });
+
+    it("leaves a larger number alone when 4+ is chosen for it", () => {
+      const held = { ...data, [DAY]: { workout: { exercises: { "Bench Press": { sets: [{ weight: "155", reps: "8", rir: "7", done: true, watchEventID: "seven" }] } } } } };
+      expect(run([reserve("seven", 0, 4)], held).applied).toBe(0);
+      expect(bench(run([reserve("seven", 0, 3)], held)).sets[0].rir).toBe("3");
+    });
+
+    it("takes an answer for a lift the phone's program has since dropped", () => {
+      const offlinePlan = { sessions: [{ id: "main", title: "Upper", exercises: [{ name: "Bench Press", display: "Bench Press", count: 3, reps: 8, fields: ["weight", "reps"], targetRir: "2" }] }] };
+      const rest = Object.fromEntries(DAYS.map(day => [day, { type: "Rest", lifting: [], cardio: null }]));
+      const pinned = { workoutID: "w1", offlinePlan };
+      const result = run([JSON.stringify({ ...JSON.parse(set("late", 0)), ...pinned }), reserve("late", 0, 1, pinned)], data, rest);
+      expect(bench(result).sets[0]).toMatchObject({ done: true, rir: "1" });
+    });
+  });
+
   it("can replay offline warm-ups and corrections without creating working sets or completing the session", () => {
     const tick = warmup("tick", true, "2026-11-26T07:00:01Z");
     const undo = warmup("untick", false, "2026-11-26T07:01:01Z");

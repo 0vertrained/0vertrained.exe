@@ -11,7 +11,7 @@ On the Watch, for each lifting workout, planned or Free lifting, from the moment
 - The taps you already make, each stamped on the samples' clock. There are no new buttons to press:
   - workout start and end, each exercise you open, and the moment a workout becomes Free lifting
   - rep counter: Start, the moment counting began, Finish with the detected count, the count you confirmed, and a counter that gave up with an error
-  - Log set with its values (reps, weight, RIR) and the set's identifier, rest start, undo, and any other change to a logged set
+  - Log set with its values (reps, weight) and the set's identifier, rest start, undo, and any other change to a logged set, such as the reps left you answer during the rest
   - Free lifting: each set the Watch offered with its detected reps, each set you confirmed with the movement and final values, and each offer you discarded
 - For each rep counter Start, that lift's saved calibration, so the bench can build the same detector.
 - The Watch's battery level at the start and the end, its model and watchOS version, and the workout's title and date.

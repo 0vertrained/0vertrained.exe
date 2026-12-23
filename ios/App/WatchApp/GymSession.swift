@@ -89,6 +89,36 @@ extension SessionStore {
         return latest.map { ($0.key, $0.slot, $0.id) }
     }
 
+    /// The set to ask reps left for: the one just logged here, or both halves
+    /// of a superset, since only the second is followed by a rest. The first
+    /// without an answer comes first, and the last one stays up once they all
+    /// have one, so a wrong tap can be put right.
+    var repsLeftQuestion: (key: ExerciseKey, slot: Int, id: String)? {
+        guard let plan = today, let last = lastWatchSet else { return nil }
+        var asked = [last]
+        if let leader = plan.pairLeader(for: last.key), leader != last.key, let sets = plan.exercise(leader)?.sets,
+           sets.indices.contains(last.slot), sets[last.slot].done, let id = sets[last.slot].watchEventID {
+            asked.insert((leader, last.slot, id), at: 0)
+        }
+        asked.removeAll { plan.exercise($0.key)?.targetRir == nil }
+        return asked.first { plan.exercise($0.key)?.repsLeft(at: $0.slot).stored == nil } ?? asked.last
+    }
+
+    /// Reps left for a set that is already logged. It names the exact write it
+    /// belongs to, as undo does, so it can't land on a set that was undone or
+    /// replaced in the meantime.
+    @discardableResult
+    func answerRepsLeft(_ choice: Int, for set: (key: ExerciseKey, slot: Int, id: String)) -> Bool {
+        guard let plan = today, let exercise = plan.exercise(set.key), exercise.sets.indices.contains(set.slot),
+              exercise.sets[set.slot].done, exercise.sets[set.slot].watchEventID == set.id,
+              let answer = exercise.repsLeft(at: set.slot).answer(choice) else { return false }
+        let event = GymEditEvent(type: "reserve", date: plan.date, session: set.key.session, exercise: set.key.name,
+                                 setIndex: set.slot, targetID: set.id, repsLeft: answer)
+        return commitGymEdit(event) { day in
+            day.mutateExercise(set.key) { $0.sets[set.slot].values["rir"] = Double(answer) }
+        }
+    }
+
     @discardableResult
     func undoLastWatchSet() -> ExerciseKey? {
         guard let date = today?.date, let last = lastWatchSet else { return nil }

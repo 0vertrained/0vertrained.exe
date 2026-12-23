@@ -21,7 +21,7 @@ import { lastSessionSets } from "../setGhosts";
 import { BARBELL_RULES, barbellRulesFor, buildWarmupRamp, suggestRestSeconds, updateWarmup, warmupEntry } from "../sessionIntelligence";
 import { toDisplayWeight, toStoredWeight } from "../weightUnits.js";
 import { proposeSet, setFields } from "../workout/setFill";
-import { completeSet } from "../workout/completeSet";
+import { answerReserve, completeSet } from "../workout/completeSet";
 import { defaultWeightIncrement, isSessionHandled, reconcileExerciseSets, resolveTrackingMode, TRACKING_MODES, validateSet } from "../workoutLogging";
 import { availableSwapNames, exercisePrescription, findLibraryExercise, usesStandardBarbell } from "../programExerciseLibrary";
 import { getRankedSubstitutions } from "../exerciseSubstitutions";
@@ -290,7 +290,7 @@ export function parseWatchEvent(raw) {
   }
   if (!event || typeof event !== "object") return null;
   if (typeof event.id !== "string" || !event.id) return null;
-  if (!["set", "finish", "swap", "undo", "pair", "warmup", "reorder", "rehearsal", "freeLift"].includes(event.type)) return null;
+  if (!["set", "reserve", "finish", "swap", "undo", "pair", "warmup", "reorder", "rehearsal", "freeLift"].includes(event.type)) return null;
   if (typeof event.date !== "string" || !DATE_KEY.test(event.date)) return null;
   if (["rehearsal", "freeLift", "reorder"].includes(event.type) && (!event.owner || !validCourseDate(event.date))) return null;
   return event;
@@ -459,6 +459,22 @@ export function applyWatchEvents({ owner = null, acceptLegacy = true, weightUnit
     if (!session || !Number.isFinite(Date.parse(event.at))) return false;
     const i = session.lifting.findIndex(ex => ex.name === event.exercise);
     const ex = session.lifting[i];
+    if (event.type === "reserve") {
+      // Reps left, asked on the Watch during the rest. It names the set it
+      // was asked about, so it can't land on one that was undone, or logged
+      // again since. A choice the set already holds changes nothing: 4+ is
+      // sent as 4, and must not rewrite a 7.
+      const reps = event.repsLeft;
+      const set = log.sets?.[event.setIndex];
+      const held = toNumber(set?.rir);
+      const asked = [ex, ...offline.flatMap(s => s.id === event.session ? s.lifting.filter(e => e.name === ex.name) : [])].some(e => e.rir != null);
+      if (!asked || !Number.isInteger(reps) || reps < 0 || reps > 10 || !set?.done || !event.targetID ||
+          set.watchEventID !== event.targetID || held === reps || (reps === 4 && held > 4)) return false;
+      const performedName = log.performedName || ex.name;
+      write(event.date, path, answerReserve({ exData: log, sets: log.sets, setIndex: event.setIndex, rir: String(reps), exercise: ex,
+        progressionExercise: { ...ex, name: performedName }, data: working, todayKey: event.date, performedName, unit }));
+      return true;
+    }
     if (event.type === "warmup") {
       if (event.performedName !== (log.performedName || ex.name) || !usesStandardBarbell(event.performedName) ||
           typeof event.enabled !== "boolean" || !Number.isFinite(event.workingWeight) ||

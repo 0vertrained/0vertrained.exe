@@ -67,8 +67,7 @@ describe("reps left on the Watch: what a set keeps and what leaves", () => {
     // function names it, so no other line puts the set's own numbers, with
     // its reps left, back in under any spelling.
     expect(count(snapshot, /\bvalues\b/)).toBe(8);
-    // The crown's edits are cut down to the fields too before they are
-    // kept, so a tapped choice doesn't ride along with them.
+    // The crown's edits are cut down to the fields too before they are kept.
     const draft = body(mirror, /func updateDraft\(for key: ExerciseKey, index: Int, edits: \[String: Double\]\)/);
     expect(draft).toContain("let visible = edits.filter { edit in state.fields.contains { $0.prop == edit.key } }");
     expect(draft).toContain("draft = WristDraft(cursor: state.cursor, revision: UUID().uuidString, values: visible)");
@@ -133,96 +132,72 @@ describe("reps left on the Watch: what a set keeps and what leaves", () => {
   });
 });
 
-describe("reps left on the Watch: the set card", () => {
+describe("reps left on the Watch: asked once the set is done", () => {
   const card = swift("SetLoggerView.swift");
   const logger = () => body(card, /private func logger\(_ exercise: PlanExercise, current: SetState\) -> some View/);
-  const row = () => body(card, /private func reserveRow\(_ reserve: RepsLeft, target: String, current: SetState\) -> some View/);
+  const log = () => body(card, /private func log\(_ exercise: PlanExercise, current: SetState\)/);
+  const row = () => body(card, /private struct RepsLeftRow: View/);
+  const rest = () => body(card, /struct RestView: View/);
   const shortcut = /doubleTapPresses|handGestureShortcut|wristWorkoutAction/;
 
-  it("shows the row only for a lift with an effort target, lit from the set's own reps left and this set's tap", () => {
-    // repsLeft(at:) reads the set's own value; the card's numbers for an
-    // open set follow the set before it and would bring that set's along.
-    // isEdited is what ties the card's edits to the set they were made for,
-    // so a choice left from another set doesn't light this one. It tells
-    // sets apart by setKey, which names the day, the session, the lift and
-    // the set's place in it.
-    expect(logger()).toContain("if let target = exercise.targetRir { " +
-      "reserveRow(exercise.repsLeft(at: current.index, tapped: isEdited(current) ? edits[\"rir\"] : nil), target: target, current: current) }");
-    expect(body(card, /private func isEdited\(_ current: SetState\) -> Bool/)).toBe("editsFor == setKey(current) && !edits.isEmpty");
-    expect(body(card, /private func setKey\(_ current: SetState\) -> String/)).toBe(
-      "\"\\(store.today?.date ?? \"\")/\\(key.session)/\\(key.name)#\\(current.index)\"");
-    // Declared once and shown once, so there is no second row without the condition.
-    expect(count(card, "reserveRow(")).toBe(2);
+  it("asks during the rest and on the screen a lift ends on, and never on the set card", () => {
+    expect(count(rest(), "RepsLeftRow()")).toBe(1);
+    // The screen a finished lift leaves you on can be another lift's, opened
+    // from the list, so there the question has to be about that lift.
+    expect(count(body(card, /private func finished\(_ exercise: PlanExercise\) -> some View/), "RepsLeftRow(lift: key)")).toBe(1);
+    expect(count(card, "RepsLeftRow(")).toBe(2);
+    // Before the set is done nobody knows the answer, so the card has no row,
+    // keeps no answer among its edits, and logs the set without one. The
+    // phone keeps what the set already holds when none arrives.
+    for (const part of [logger(), log()]) expect(part).not.toMatch(/RepsLeft|repsLeft|"rir"/);
+    expect(card).not.toContain("\"rir\"");
   });
 
-  it("lights the choice the set will hold, and a tap keeps the athlete's own choice for the set on the card", () => {
-    const choices = row();
-    // What is kept is the tap (nil when it is taken back), never the lit
-    // choice: storing that would rewrite a stored 7 as 4 when 4+ is tapped.
-    // A tap that changes nothing stores nothing.
-    expect(choices).toContain("var next = reserve next.tap(choice) guard next != reserve else { return } editReserve(next.tapped, current: current)");
-    expect(choices).toContain(".buttonStyle(ChoiceButtonStyle(selected: reserve.selected == choice))");
-    expect(choices).toContain(".accessibilityAddTraits(reserve.selected == choice ? .isSelected : [])");
-    // A tap on another set's card starts that set's edits afresh.
-    expect(body(card, /private func editReserve\(_ value: Int\?, current: SetState\)/)).toBe(
-      "if editsFor != setKey(current) { edits = [:] editsFor = setKey(current) } edits[\"rir\"] = value.map { Double($0) }");
+  it("asks about the set the store names, for a lift with an effort target, lit from the set's own value", () => {
+    // repsLeftQuestion picks the set and restTogether ties it to a finished
+    // lift's screen; the gym fixture runs both.
+    expect(row()).toContain("if let plan = store.today, let asked = store.repsLeftQuestion, " +
+      "lift.map({ plan.restTogether($0, asked.key) }) ?? true, " +
+      "let exercise = plan.exercise(asked.key), let target = exercise.targetRir { " +
+      "let reserve = exercise.repsLeft(at: asked.slot)");
+    expect(row()).toContain(".buttonStyle(ChoiceButtonStyle(selected: reserve.selected == choice))");
+    expect(row()).toContain(".accessibilityAddTraits(reserve.selected == choice ? .isSelected : [])");
+  });
+
+  it("gives a tap to the set the row is showing, and clicks only when it changed something", () => {
+    expect(row()).toContain("Button(RepsLeft.label(choice)) { " +
+      "if store.answerRepsLeft(choice, for: asked) { WKInterfaceDevice.current().play(.click) } }");
+    expect(count(card, "answerRepsLeft(")).toBe(1);
   });
 
   it("starts a set's edits afresh when a number is changed on another set's card", () => {
     // The Digital Crown changes a number through this binding's setter. The
-    // setter begins by dropping the edits made for any other set, a tapped
-    // choice among them. Left in, that choice would light this set's row
-    // and go with this set when logged. The set is told apart by setKey,
-    // taken when the binding is made.
+    // setter begins by dropping the edits made for any other set. The set is
+    // told apart by setKey, taken when the binding is made.
     const number = body(card, /private func binding\(_ field: PlanField, current: SetState\) -> Binding<Double>/);
     expect(number).toContain("let forSet = setKey(current) return Binding(");
     expect(number).toContain("set: { newValue in if editsFor != forSet { edits = [:] editsFor = forSet } ");
+    expect(body(card, /private func isEdited\(_ current: SetState\) -> Bool/)).toBe("editsFor == setKey(current) && !edits.isEmpty");
+    expect(body(card, /private func setKey\(_ current: SetState\) -> String/)).toBe(
+      "\"\\(store.today?.date ?? \"\")/\\(key.session)/\\(key.name)#\\(current.index)\"");
   });
 
-  it("keeps the line saying where the numbers came from when only a choice was tapped", () => {
-    // numbersEdited leaves a reps-left choice out (changesNumbers, in the
-    // fixture). A test of isEdited in the condition, or between it and the
-    // line it shows, would make the line vanish on a tap and move the row
-    // and Log set under the finger. So the whole condition is read, through
-    // to that line.
-    const view = logger();
-    const from = view.indexOf("if let label = current.sourceLabel, !numbersEdited(current), " +
+  it("says where the numbers came from until one of them is changed", () => {
+    expect(logger()).toContain("if let label = current.sourceLabel, !isEdited(current), " +
       "label != \"Target\" || exercise.sets[current.index].target == nil { Text(\"From \\(label.lowercased())\")");
-    expect(from).toBeGreaterThan(-1);
-    // isEdited is called once on the card, where the row reads this set's
-    // tap, so it is not tested in an `if` put around that one either.
-    expect(count(view, "isEdited(")).toBe(1);
-    // And the only braces still open where that `if` starts are the scroll
-    // view's and the stack's, so no outer `if` wraps it, however its test is
-    // spelled. A modifier that hid the line would still pass.
-    expect(withoutBrackets(view.slice(0, from))).toMatch(/^ScrollView \{ VStack \{ [^{}]*$/);
-    expect(body(card, /private func numbersEdited\(_ current: SetState\) -> Bool/)).toBe("editsFor == setKey(current) && RepsLeft.changesNumbers(edits)");
   });
 
-  it("sends reps left with a logged set only when a choice was tapped on this card for this set", () => {
-    const log = body(card, /private func log\(_ exercise: PlanExercise, current: SetState\)/);
-    // What is sent starts empty and takes the card's number for each of the
-    // lift's fields. Only the card's own reps-left edit is added, and only
-    // for the set it was made for. The value the set already carries is not
-    // sent: the phone keeps its own when none arrives, and sending the
-    // Watch's copy could overwrite a newer one. Then it is sent. These lines
-    // are read as one run, so no line between them puts anything else in,
-    // such as the numbers the card or the set carries with their reps left.
-    expect(log).toContain("var logged: [String: Double] = [:] " +
+  it("sends a logged set with the lift's own fields and nothing else", () => {
+    expect(log()).toContain("var logged: [String: Double] = [:] " +
       "for field in exercise.fields { let number = value(field, current: current) " +
       "if field.required || number > 0 || field.prop == \"assistance\" { logged[field.prop] = number } } " +
-      "if exercise.targetRir != nil, isEdited(current), let reserve = edits[\"rir\"] { logged[\"rir\"] = reserve } " +
       "guard let setID = store.logSet(key, setIndex: current.index, values: logged) else { return }");
-    // "rir" is written only in that one line of Log, to read the edit and to add it.
-    expect(count(log, "\"rir\"")).toBe(2);
   });
 
-  it("leaves Double Tap and the Action button with Log set, so a choice never logs the set", () => {
+  it("leaves Double Tap with Log set and Skip, and the Action button with Log set, so a choice never presses either", () => {
     const choices = row();
     expect(choices).not.toMatch(shortcut);
-    expect(choices).not.toMatch(/\blog\(|logSet/);
-    // Nor does it take the Digital Crown away from the number it is turning.
-    expect(choices).not.toMatch(/\bfocus\b/);
+    expect(choices).not.toMatch(/\blog\(|logSet|endRest/);
     // One of each on the card, and both on Log set.
     const view = logger();
     expect(count(view, ".doubleTapPresses()")).toBe(1);
@@ -233,6 +208,9 @@ describe("reps left on the Watch: the set card", () => {
     const logSet = view.slice(at, next < 0 ? view.length : next);
     expect(logSet).toContain(".doubleTapPresses()");
     expect(logSet).toContain(".wristWorkoutAction(");
+    // And one on the rest, on Skip.
+    expect(count(rest(), ".doubleTapPresses()")).toBe(1);
+    expect(rest()).toMatch(/Button\("Skip"\) \{ store\.endRest\(\) \}[^{}]*\.doubleTapPresses\(\)/);
     expect(body(swift("Ledger.swift"), /struct ChoiceButtonStyle: ButtonStyle/)).not.toMatch(shortcut);
   });
 
