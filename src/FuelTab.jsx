@@ -23,6 +23,7 @@ import { getSkeletonPlan } from "./uiStability";
 import { EnergyIntelligence } from "./EnergyIntelligence";
 import { confirmedCalories, loggedCalories } from "./adaptiveTDEE";
 import { getTodayKey } from "./constants";
+import { DAY_MODES, buildOperatingTargets } from "./physiqueOS";
 import { addFoodToDay, dayFoods, loggedPlanFood, makeFoodItem, recentFoods, removeFoodFromDay, savedFoods, setFoodServings, toggleSavedFood, unlogPlannedRecipe } from "./foodLog";
 import { FoodEditSheet, SaveMealSheet, ScannedFoodSheet, TodayFoods, YourFoods } from "./FoodLog.jsx";
 import { barcodeScanner, scanFood } from "./barcode";
@@ -33,6 +34,7 @@ const fmt = (value) => Math.round(num(value)).toLocaleString("en-US");
 const pct = (value, goal) => Math.min(100, goal > 0 ? Math.round((num(value) / goal) * 100) : 0);
 const MACROS = ["calories", "protein", "carbs", "fats", "water"];
 const SWAP_WINDOW = 6;
+const DEFAULT_GOALS = { calories: 3600, protein: 200, carbs: 400, fats: 100, water: 128 };
 
 // What an add is made of, in the order people read it.
 function addMeta(add) {
@@ -44,7 +46,7 @@ function addMeta(add) {
 }
 
 // One target as a line: the name, where it stands, a bar, and what is left.
-function Target({ label, now, goal, unit, compact = false }) {
+function Target({ label, now, goal, unit, note = "", compact = false }) {
   const left = Math.max(0, Math.round(goal - num(now)));
   const figure = <span><span className="n">{fmt(now)}/{fmt(goal)}</span> <span className="t-s c2">{unit}</span></span>;
   const bar = <span className="bar" role="img" aria-label={`${label}: ${fmt(now)} of ${fmt(goal)} ${unit}`}><i style={{ width: `${pct(now, goal)}%` }} /></span>;
@@ -53,7 +55,7 @@ function Target({ label, now, goal, unit, compact = false }) {
     <div className="kv" style={{ gap: 4 }}>
       <span style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}><span className="t-bs">{label}</span>{figure}</span>
       {bar}
-      <span className="t-s c2">{left > 0 ? `${fmt(left)}${NBSP}${unit} to go` : "Target met"}</span>
+      <span className="t-s c2">{left > 0 ? `${fmt(left)}${NBSP}${unit} to go` : "Target met"}{note && `. ${note}`}</span>
     </div>
   );
 }
@@ -86,12 +88,19 @@ function FoodLogConfirmation({ todayKey, nutrition, data, onConfirm, canSelectDa
   );
 }
 
-export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, showToast, todayKey, loaded, data, onPatchSettings = null }) {
+// dayMode is the mode Today reads for this day (full, minimum or rescue)
+// until one is chosen. It sets the protein target here as it does there, so
+// the two screens ask for the same.
+export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, showToast, todayKey, loaded, data, onPatchSettings = null, dayMode = null }) {
   // today: what is needed · log: search and add · plan: meals and recipes ·
   // targets: what you burn and the calorie target that follows from it.
   const [fuelView, setFuelView] = useState("today");
   const isBroadsheet = useMediaQuery(BROADSHEET_QUERY);
-  const goals        = settings?.goals || { calories: 3600, protein: 200, carbs: 400, fats: 100, water: 128 };
+  const usualGoals   = settings?.goals || DEFAULT_GOALS;
+  const day          = buildOperatingTargets({ mode: todayData?.intelligence?.physiqueOS?.mode || dayMode, goals: usualGoals, settings });
+  const eased        = num(usualGoals.protein) > day.protein;
+  const goals        = eased ? { ...usualGoals, protein: day.protein } : usualGoals;
+  const easedNote    = eased ? `${DAY_MODES[day.mode].label} day, down from ${fmt(usualGoals.protein)}${NBSP}g` : "";
   const restrictions = settings?.dietaryRestrictions || [];
   const nut = todayData?.nutrition || {};
   // The totals as they stand now, for actions that run later (Undo).
@@ -102,7 +111,8 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
   const stillNeeded = computeStillNeeded(nut, goals);
 
   const [seed, setSeed] = useState(0);
-  const { calories, protein, carbs, fats } = goals;
+  // The meal plan is built for the usual day and doesn't change with the mode.
+  const { calories, protein, carbs, fats } = usualGoals;
   const dietKey = JSON.stringify([...restrictions].sort());
   const generatedPlans = useMemo(() => generateMealPlans(
     { calories, protein, carbs, fats }, JSON.parse(dietKey), 3, seed
@@ -263,7 +273,7 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
     if (!current || !newRecipe || current.id === newRecipe.id) { setSwapSlot(null); return; }
     setSwapped({
       base: generatedPlans,
-      plans: plans.map((p, i) => i === planIdx ? replaceMealInPlan(p, slot, newRecipe, goals) : p),
+      plans: plans.map((p, i) => i === planIdx ? replaceMealInPlan(p, slot, newRecipe, usualGoals) : p),
     });
     setSwapSlot(null);
     if (expandedMeal === slot) setExpandedMeal(null);
@@ -363,7 +373,7 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
               <section aria-labelledby="plan-totals" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 <h3 id="plan-totals" className="t-ss">This plan against your targets</h3>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "12px 16px" }}>
-                  <Target compact label="Protein" now={dayMacros.protein} goal={goals.protein} unit="g" />
+                  <Target compact label="Protein" now={dayMacros.protein} goal={usualGoals.protein} unit="g" />
                   <Target compact label="Calories" now={dayMacros.calories} goal={goals.calories} unit="kcal" />
                   <Target compact label="Carbs" now={dayMacros.carbs} goal={goals.carbs} unit="g" />
                   <Target compact label="Fat" now={dayMacros.fats} goal={goals.fats} unit="g" />
@@ -378,7 +388,7 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
                   const isSwapping = swapSlot === slot;
                   // Ranked alternates for this slot, six at a time; "More
                   // options" pages through the rest and wraps.
-                  const swapAll  = isSwapping ? swapCandidates(goals, restrictions, slot, plan) : [];
+                  const swapAll  = isSwapping ? swapCandidates(usualGoals, restrictions, slot, plan) : [];
                   const swapShown = isSwapping
                     ? Array.from({ length: Math.min(SWAP_WINDOW, swapAll.length) }, (_, k) => swapAll[(swapOffset + k) % swapAll.length])
                     : [];
@@ -484,7 +494,7 @@ export function FuelTab({ settings, todayData, updateToday, updateEntryAtDate, s
               <h2 id="fuel-need" className="t-hl">{fuelHero.title}</h2>
               <p className="t-s c2">{fuelHero.subtext}</p>
             </div>
-            <Target label="Protein" now={nut.protein} goal={goals.protein} unit="g" />
+            <Target label="Protein" now={nut.protein} goal={goals.protein} unit="g" note={easedNote} />
             <Target label="Calories" now={nut.calories} goal={goals.calories} unit="kcal" />
             <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 16 }}>
               <Target compact label="Carbs" now={nut.carbs} goal={goals.carbs} unit="g" />

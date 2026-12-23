@@ -1554,6 +1554,8 @@ function AppInner({ onThemeChange }) {
     onProfile: openProfile,
     onLog: () => setSheetOpen(true),
   } : null;
+  // Today's read of the day, while it is still this account's and this day's.
+  const callToday = todayCall?.dateKey === currentDayKey && todayCall.owner === (user?.id ?? null) ? todayCall : null;
   // What the strip offers on a screen with no next step of its own: today's
   // session. Before anything is logged Today is a welcome, and the next step
   // is the first workout.
@@ -1657,7 +1659,7 @@ function AppInner({ onThemeChange }) {
             <div className={loaded && !dayZero.fuel.isZero ? "tab-screen" : "legacy-screen"}>
             {loaded && dayZero.fuel.isZero
               ? <DayZeroSpecimen tab="Fuel" onAction={() => setShowTutorial(true)} />
-              : <><BaselineBanner tab="Fuel" firstWeek={firstWeek} settings={settings} entries={data} program={liveProgram} ouraConnected={ouraConnected} /><FuelTab key={todayKey} settings={settings} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} todayKey={todayKey} loaded={loaded} data={data} onPatchSettings={handlePatchSettings} /></>}
+              : <><BaselineBanner tab="Fuel" firstWeek={firstWeek} settings={settings} entries={data} program={liveProgram} ouraConnected={ouraConnected} /><FuelTab key={todayKey} settings={settings} todayData={todayData} updateToday={updateToday} updateEntryAtDate={updateEntryAtDate} showToast={showToast} todayKey={todayKey} loaded={loaded} data={data} onPatchSettings={handlePatchSettings} dayMode={todayKey === currentDayKey ? callToday?.mode : null} /></>}
             </div>
           )}
           {tab === "Progress" && (

@@ -17,17 +17,17 @@ function setPath(object, keys, value) {
   return { ...(object || {}), [head]: setPath(object?.[head], rest, value) };
 }
 
-function mountFuel(nutrition = { calories: "1000", protein: "60", carbs: "100", fats: "30", water: "32" }) {
+function mountFuel(nutrition = { calories: "1000", protein: "60", carbs: "100", fats: "30", water: "32" }, { dayMode = null, chosen = null } = {}) {
   const showToast = vi.fn();
   let latest = null;
   function Harness({ settings }) {
-    const [day, setDay] = useState({ nutrition });
+    const [day, setDay] = useState({ nutrition, ...(chosen && { intelligence: { physiqueOS: { mode: chosen } } }) });
     latest = day;
     const updateToday = (path, value) => setDay((prev) => setPath(prev, path.split("."), value));
     return (
       <ThemeProvider>
         <ShellProvider>
-          <FuelTab settings={settings} todayData={day} updateToday={updateToday} showToast={showToast} todayKey="2026-11-27" loaded data={{}} />
+          <FuelTab settings={settings} todayData={day} updateToday={updateToday} showToast={showToast} todayKey="2026-11-27" loaded data={{}} dayMode={dayMode} />
         </ShellProvider>
       </ThemeProvider>
     );
@@ -47,6 +47,20 @@ describe("Fuel", () => {
     expect(ui.getByText(/^140\sg to go$/)).toBeTruthy();
     expect(ui.getByText(/^2,400\skcal to go$/)).toBeTruthy();
     expect(ui.getByRole("button", { name: "Log food" })).toBeTruthy();
+  });
+
+  it("asks for the protein Today asks for on a lighter day, and says why it is less", () => {
+    const { ui } = mountFuel(undefined, { dayMode: "minimum" });
+    expect(ui.getByRole("img", { name: "Protein: 60 of 180 g" })).toBeTruthy();
+    expect(ui.getByText(/^120\sg to go\. Minimum day, down from 200\sg$/)).toBeTruthy();
+    expect(ui.getByText(/^2,400\skcal to go$/)).toBeTruthy();
+    // The meal plan is still built for the usual day.
+    fireEvent.click(ui.getByRole("button", { name: /^Meal plan/ }));
+    expect(ui.getByRole("img", { name: /^Protein: \d+ of 200 g$/ })).toBeTruthy();
+  });
+
+  it("lets the mode chosen for the day outrank the one Today suggested", () => {
+    expect(mountFuel(undefined, { dayMode: "minimum", chosen: "full" }).ui.getByRole("img", { name: "Protein: 60 of 200 g" })).toBeTruthy();
   });
 
   it("logs the suggested add in one tap, confirms it, and Undo takes exactly that back", () => {

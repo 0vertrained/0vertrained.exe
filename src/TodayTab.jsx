@@ -51,6 +51,7 @@ import { buildWearableLoadRows } from "./wearableWorkoutLoad";
 import { TRACKING_MODES, completedSetCount, exerciseTargetSummary, isCompletedSet, isExerciseHandled, reconcileExerciseSets, resolveTrackingMode, validateSet } from "./workoutLogging";
 import { isFirstWeekUser, countLoggedDays, buildFirstWeekChecklist, summarizeChecklist, buildFirstWeekCoachCopy, buildBetaFeedbackText, resolveDataMode } from "./firstWeekJourney";
 import { useDayOps, CallCard, FuelSnapshot, DayProgress, CallSheets } from "./TodayCall";
+import { resolveDayMode } from "./physiqueOS";
 import { describeRoadTrailWeek } from "./plans/roadTrailHybrid";
 import { formatPlanDate, RaceWeekLine } from "./RaceWeekLine";
 import { SessionSchedule } from "./MoveSession";
@@ -421,9 +422,11 @@ export function TodayTab({ renderNextSession, owner, reminderOwner, onOpenClimb,
         score: recovery?.score,
       })
     : null;
-  // Today's own read goes to the app, so Recovery can show the same call.
+  // Today's own read goes to the app, so Recovery can show the same call and
+  // Fuel can ask for the same protein.
+  const dayMode = resolveDayMode({ storedMode: todayData.intelligence?.physiqueOS?.mode, decision: todayDecision, recommendation: dailyRecommendation, body: todayData.body });
   const callForApp = isRealToday
-    ? JSON.stringify({ dateKey: realToday, wearableScore: ouraRecovery ?? null, readiness: dailyRecommendation.readiness, manualScore: subjectiveRecovery?.score ?? null, call: todayDecision.engineCall || todayDecision.call, subtitle: todayDecision.engineNote || null, reasons: todayDecision.reasons || [] })
+    ? JSON.stringify({ dateKey: realToday, mode: dayMode, wearableScore: ouraRecovery ?? null, readiness: dailyRecommendation.readiness, manualScore: subjectiveRecovery?.score ?? null, call: todayDecision.engineCall || todayDecision.call, subtitle: todayDecision.engineNote || null, reasons: todayDecision.reasons || [] })
     : "";
   const onCallRef = useRef(onCall);
   useEffect(() => { onCallRef.current = onCall; });
