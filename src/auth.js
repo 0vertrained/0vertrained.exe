@@ -1,5 +1,5 @@
 import { appApiFetch } from "./appApi";
-import { supabase, usernameToInternalId } from "./supabaseClient";
+import { internalIdsFor, supabase, usernameToInternalId } from "./supabaseClient";
 import { deriveRecoveryHash } from "./recoveryKdf";
 
 // Client-side login rate limiter with exponential backoff.
@@ -173,16 +173,19 @@ export async function logIn({ username, password }) {
   if (rateLimitError) return { error: rateLimitError };
   const cleanUsername = sanitizeUsername(username);
   if (!cleanUsername) return { error: "Invalid username." };
-  const internalId = usernameToInternalId(cleanUsername);
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: internalId,
-    password,
-  });
-  if (error) return { error: "Invalid username or password." };
+  let user = null;
+  for (const email of internalIdsFor(cleanUsername)) {
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    user = error ? null : data?.user;
+    // Another address is worth asking only when this one said no such login or
+    // another password (400), not when it couldn't be reached or is rate-limited.
+    if (user || error?.status !== 400) break;
+  }
+  if (!user) return { error: "Invalid username or password." };
   // Clear the rate limit counter on success
   loginAttempts.count = 0;
   loginAttempts.lockUntil = 0;
-  return { user: data.user };
+  return { user };
 }
 
 export async function logOut() {
