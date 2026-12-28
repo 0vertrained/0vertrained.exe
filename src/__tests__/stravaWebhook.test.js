@@ -208,15 +208,15 @@ describe("Strava webhook input", () => {
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
-  it("stores only the event fields it uses", async () => {
+  it("keeps none of the event: only that one came, in the sync log", async () => {
     const handler = await handlerPromise;
     vi.stubGlobal("fetch", mockFetch([...knownAthlete, storedActivity([])]));
-    await handler(post({ ...deleteEvent, junk: "x".repeat(500), updates: { title: "Run", note: "y".repeat(500) } }));
-    const stored = calls.find((c) => c.method === "POST" && c.url.includes("/rest/v1/provider_webhook_events"));
-    const payload = JSON.parse(stored.body).payload;
-    expect(payload.junk).toBeUndefined();
-    expect(payload.updates).toEqual({ title: "Run" });
-    expect(payload.owner_id).toBe("777");
+    await handler(post({ ...deleteEvent, updates: { title: "Lunch run past the clinic" } }));
+    const written = calls.filter((c) => c.method === "POST" && c.url.includes("/rest/v1/"));
+    expect(written.map((c) => new URL(c.url).pathname)).toEqual(["/rest/v1/wearable_sync_events"]);
+    expect(JSON.parse(written[0].body)).toMatchObject({ source: "strava", event_type: "webhook_received", counts: {} });
+    // Not the athlete's number at Strava, the activity's, or its title.
+    expect(written[0].body).not.toMatch(/777|42|Lunch/);
   });
 
   it("refuses a body that isn't a Strava event, before any lookup", async () => {
