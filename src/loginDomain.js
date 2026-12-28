@@ -18,7 +18,7 @@
 export const FIRST_DOMAIN = "athlete.app";
 export const OUR_DOMAIN = "users.0vertrained.com";
 
-const DOMAIN = FIRST_DOMAIN;
+const DOMAIN = OUR_DOMAIN;
 
 /** The domain logins are made at, from the environment's setting if it has one. */
 export const loginDomain = (configured) => String(configured || "").trim().toLowerCase() || DOMAIN;

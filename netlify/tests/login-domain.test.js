@@ -47,6 +47,12 @@ describe("moving logins to another domain", () => {
     expect(await run()).toEqual({ moved: 0, left: 0 });
   });
 
+  it("moves them to our own domain when the environment names none", async () => {
+    vi.stubEnv("VITE_AUTH_EMAIL_DOMAIN", "");
+    expect(await run()).toEqual({ moved: 5, left: 0 });
+    expect(accounts[0].email).toBe("athlete0@users.0vertrained.com");
+  });
+
   it("leaves a login whose new address is taken, and moves the others", async () => {
     taken.add("athlete2@logins.example.test");
     expect(await run()).toEqual({ moved: 4, left: 1 });
