@@ -1,7 +1,7 @@
 // A login is username@<domain>. While logins move from the first domain to
 // another, signing in finds an account at either.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { FIRST_DOMAIN, loginAddress, loginAddresses } from "../loginDomain";
+import { FIRST_DOMAIN, OUR_DOMAIN, loginAddress, loginAddresses } from "../loginDomain";
 
 const db = vi.hoisted(() => ({ signIn: vi.fn(), addresses: [] }));
 vi.mock("../supabaseClient", () => ({
@@ -16,9 +16,15 @@ beforeEach(() => { db.signIn.mockReset(); db.addresses = ["new.test", FIRST_DOMA
 const asked = () => db.signIn.mock.calls.map(([{ email }]) => email);
 
 describe("login addresses", () => {
-  it("has one address until another domain is set, and then the new one first", () => {
-    expect(loginAddresses("Runner ")).toEqual([loginAddress("runner")]);
-    expect(loginAddresses("runner", " Logins.Example.test ")).toEqual(["runner@logins.example.test", "runner@" + FIRST_DOMAIN]);
+  it("looks at both domains, and first at the one new logins are made at", () => {
+    const [first, ...rest] = loginAddresses("Runner ");
+    expect(first).toBe(loginAddress("runner"));
+    expect([first, ...rest].sort()).toEqual([`runner@${FIRST_DOMAIN}`, `runner@${OUR_DOMAIN}`]);
+  });
+
+  it("puts a domain from the environment before both", () => {
+    expect(loginAddresses("runner", " Logins.Example.test "))
+      .toEqual(["runner@logins.example.test", `runner@${OUR_DOMAIN}`, `runner@${FIRST_DOMAIN}`]);
     expect(loginAddress("runner", "logins.example.test")).toBe("runner@logins.example.test");
   });
 });

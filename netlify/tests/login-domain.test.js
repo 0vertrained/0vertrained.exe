@@ -32,7 +32,7 @@ const run = async () => (await moveLogins()).json();
 
 describe("moving logins to another domain", () => {
   it("does nothing, and asks nothing, while the domain is the first one", async () => {
-    vi.stubEnv("VITE_AUTH_EMAIL_DOMAIN", "");
+    vi.stubEnv("VITE_AUTH_EMAIL_DOMAIN", "athlete.app");
     expect(await run()).toEqual({ moved: 0, left: 0 });
     expect(fetch).not.toHaveBeenCalled();
   });
