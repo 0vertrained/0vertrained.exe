@@ -4,7 +4,9 @@
 // response body to the user. Raw detail is kept in `console` for debugging only.
 
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { fetchUsda, USDA_RETRY_DELAYS_MS } from "../FoodSearch";
+import { fetchUsda as search, USDA_RETRY_DELAYS_MS } from "../FoodSearch";
+
+const fetchUsda = (query) => search(query, "session-a");
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -72,14 +74,27 @@ describe("fetchUsda transient-failure handling", () => {
     expect(logged).toMatch(/secret-stacktrace/);
   });
 
-  it("does not retry a 403 and does not leak the response body", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(mkRes(403, { text: "forbidden-internal-detail" }));
+  it("does not retry a server without a working key, and does not leak the response body", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(mkRes(501, { text: "forbidden-internal-detail" }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const err = await fetchUsda("bad-key-403").catch(e => e);
+    const err = await fetchUsda("bad-key-501").catch(e => e);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(err.message).toBe("USDA API key invalid or missing");
+    expect(err.message).toBe("USDA search is not set up");
     expect(err.message).not.toMatch(/forbidden-internal-detail/);
+  });
+
+  it("does not wait again after the server timed out, and gives up on its own when nothing answers", async () => {
+    vi.useFakeTimers();
+    const slow = vi.fn().mockResolvedValue(mkRes(504));
+    vi.stubGlobal("fetch", slow);
+    expect((await fetchUsda("server-timeout").catch(e => e)).message).toBe("USDA request timed out");
+    expect(slow).toHaveBeenCalledTimes(1);
+
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const p = fetchUsda("never-answers").catch(e => e);
+    await vi.runAllTimersAsync();
+    expect((await p).message).toBe("USDA request timed out");
   });
 
   it("maps an unexpected status to generic copy, keeping the raw status/body in console only", async () => {
@@ -102,6 +117,11 @@ describe("fetchUsda transient-failure handling", () => {
 
     const out = await fetchUsda("happy-path-apple");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    // The app's own server is asked, as the signed-in athlete. No key and no other host.
+    const [path, init] = fetchMock.mock.calls[0];
+    expect(path).toBe("/api/foods");
+    expect(init.headers.authorization).toBe("Bearer session-a");
+    expect(JSON.parse(init.body)).toEqual({ query: "happy-path-apple" });
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ calories: 52, source: "usda" });
   });

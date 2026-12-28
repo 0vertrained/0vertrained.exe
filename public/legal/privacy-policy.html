@@ -83,7 +83,7 @@
     <div class="hero">
       <div class="eyebrow">Legal · Privacy policy</div>
       <h1>Privacy Policy</h1>
-      <p class="updated">0VERTRAINED — Last updated: December 4, 2026</p>
+      <p class="updated">0VERTRAINED — Last updated: December 28, 2026</p>
       <p>This Privacy Policy explains how 0VERTRAINED ("0VERTRAINED," "we," "us," or "the App") collects, uses, discloses, stores, and protects information when you use the App, connect supported wearables, use AI coaching, or enable notifications.</p>
     </div>
 
@@ -128,10 +128,10 @@
       <p>During a workout the Watch also uses Apple Health: it reads measurements such as heart rate, active energy and distance, and saves the workout. Confirmed sets and workouts transfer to your iPhone. During a planned lift, your iPhone can also show the workout live, including the rep count as the Watch counts. The iPhone displays that count and does not save it. Progress photos you take or choose are kept in the iPhone’s protected album. If you export a backup, you control where to save it.</p>
       <p>A saved rehearsal course can contain exact coordinates. The map requests tiles for the area you view from <a href="https://osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>. Tapping Locate requests your permission to center the map on your position.</p>
       <h3>Food, barcode and terrain lookups</h3>
-      <p>These requests go from your device straight to public data services, which receive what you look up and your IP address.</p>
+      <p>Food searches go through the App’s server. Barcode and terrain lookups go from your device straight to public data services, which receive what you look up and your IP address.</p>
       <ul>
-        <li><strong>Food search:</strong> when you search for a food, your device sends the search terms to the USDA FoodData Central API.</li>
-        <li><strong>Barcode scans:</strong> on iPhone, your device sends the scanned barcode number to Open Food Facts. If Open Food Facts doesn’t know the product, the number goes to USDA FoodData Central.</li>
+        <li><strong>Food search:</strong> when you search for a food while signed in, the App’s server sends the search terms to the USDA FoodData Central API. It does not send your account, your device or your IP address.</li>
+        <li><strong>Barcode scans:</strong> on iPhone, your device sends the scanned barcode number to Open Food Facts. If Open Food Facts doesn’t know the product, the App’s server looks the number up in USDA FoodData Central the same way.</li>
         <li><strong>Terrain:</strong> when you download terrain for a course, your device sends the coordinates of a grid of points covering the course area to the USGS elevation service. Nothing is sent until you choose to download.</li>
       </ul>
       <h3>Connected wearable data</h3>
@@ -201,7 +201,8 @@
         <li><strong>Strava API data:</strong> Strava data is displayed back to the connected user and used for activity import/sync features. We do not disclose Strava-sourced activity data to other users, and the App excludes it from AI Coach attachments.</li>
         <li><strong>Ollama Cloud:</strong> server-side AI Coach processing when you use the coach feature. The App’s server sends the question and the optional attachments you select to models hosted by Ollama Cloud, which processes them under its own terms and privacy policy.</li>
         <li><strong>Apple:</strong> processes Pro purchases, renewals, cancellations and refunds. A purchase carries an identifier for your athlete account so it can be linked to that account, and our server sends Apple transaction identifiers to check the subscription’s status.</li>
-        <li><strong>USDA FoodData Central, Open Food Facts and USGS:</strong> receive food searches, barcode numbers and terrain coordinates directly from your device when you use those features, as described above.</li>
+        <li><strong>USDA FoodData Central:</strong> receives food searches and barcode numbers from the App’s server, without anything that says who asked, as described above.</li>
+        <li><strong>Open Food Facts and USGS:</strong> receive barcode numbers and terrain coordinates directly from your device when you use those features, as described above.</li>
         <li><strong>Browser push services:</strong> push notifications are routed through browser/platform notification infrastructure if you enable notifications.</li>
         <li><strong>Other users:</strong> none. The App does not show your data to other users.</li>
         <li><strong>Legal and safety:</strong> if necessary to comply with law, respond to lawful requests, protect rights and safety, investigate abuse, or enforce the Terms.</li>

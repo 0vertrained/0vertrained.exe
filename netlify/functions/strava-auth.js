@@ -32,7 +32,8 @@ const MAX_SYNC_DAYS = 90;
 const TOKEN_NEAR_EXPIRY_MS = 5 * 60 * 1000;
 // Strava's webhook events are a few hundred bytes.
 const WEBHOOK_MAX_BYTES = 4_096;
-const WEBHOOK_UPDATE_KEYS = ["title", "type", "private", "authorized"];
+// All an event says that is acted on: that the athlete withdrew access.
+const WEBHOOK_UPDATE_KEYS = ["authorized"];
 const STRAVA_ID = /^[1-9][0-9]{0,19}$/;
 
 function envReady() {
@@ -400,7 +401,6 @@ export function parseStravaEvent(body) {
     ownerId,
     objectId,
     subscriptionId: body.subscription_id == null ? null : String(body.subscription_id),
-    eventTime: Number.isFinite(Number(body.event_time)) ? Number(body.event_time) : null,
     updates,
   };
 }
@@ -494,20 +494,6 @@ async function handleWebhook(req, pathSecret = "") {
   // An athlete nobody here has connected: acknowledge it and keep nothing.
   if (!userId) return json({ ok: true });
 
-  await fetch(`${supabaseUrl}/rest/v1/provider_webhook_events`, {
-    method: "POST",
-    headers: serviceHeaders(serviceKey, { "content-type": "application/json", "Prefer": "return=minimal" }),
-    body: JSON.stringify({
-      provider: PROVIDERS.STRAVA,
-      provider_user_id: event.ownerId,
-      object_id: event.objectId,
-      event_type: event.objectType,
-      aspect_type: event.aspectType,
-      payload: { object_type: event.objectType, aspect_type: event.aspectType, object_id: event.objectId, owner_id: event.ownerId, subscription_id: event.subscriptionId, event_time: event.eventTime, updates: event.updates },
-      processed_at: new Date().toISOString(),
-    }),
-  }).catch(() => null);
-
   // Deauthorization purge — the API Agreement requires deleting an athlete's
   // data when they revoke access from Strava's side. Strava signals this as an
   // athlete-update event with authorized:"false". Anyone can send that event,
@@ -563,7 +549,7 @@ async function handleWebhook(req, pathSecret = "") {
       }
     } catch { /* best-effort: the next full sync reconciles */ }
   }
-  await logSyncEvent(supabaseUrl, serviceKey, { userId, source: PROVIDERS.STRAVA, eventType: "webhook_received", status: "success", counts: { object_id: event.objectId }, message: `Strava ${event.aspectType} webhook received.` });
+  await logSyncEvent(supabaseUrl, serviceKey, { userId, source: PROVIDERS.STRAVA, eventType: "webhook_received", status: "success", message: `Strava ${event.aspectType} webhook received.` });
   return json({ ok: true });
 }
 

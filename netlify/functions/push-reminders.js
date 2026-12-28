@@ -16,6 +16,7 @@
 //   VAPID_SUBJECT                        (mailto:you@example.com)
 
 import { trustedPushEndpoint } from "./_push-endpoint.js";
+import { listDevices } from "./_push-list.js";
 import webpush from "web-push";
 
 // Target local send time: 19:30.
@@ -63,12 +64,9 @@ export default async () => {
   // Select the pref columns too; if migration_v28 hasn't run yet PostgREST
   // 400s on the unknown columns, so fall back to the legacy select (which
   // behaves as "all enabled, Central time").
-  let listRes = await rest("push_subscriptions?select=endpoint,p256dh,auth,reminders_enabled,tz_offset_minutes");
-  if (!listRes.ok) {
-    listRes = await rest("push_subscriptions?select=endpoint,p256dh,auth");
-  }
-  if (!listRes.ok) return new Response(JSON.stringify({ error: "Failed to load subscriptions" }), { status: 502 });
-  const subs = await listRes.json();
+  const subs = await listDevices(rest, "endpoint,p256dh,auth,reminders_enabled,tz_offset_minutes")
+    || await listDevices(rest, "endpoint,p256dh,auth");
+  if (!subs) return new Response(JSON.stringify({ error: "Failed to load subscriptions" }), { status: 502 });
 
   const nowMs = Date.now();
   const due = subs.filter(s =>
