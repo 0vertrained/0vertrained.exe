@@ -1,10 +1,11 @@
 // An auth user created outside the app's signup (past the signup cap) has a
-// valid session but no profile row. It may not write telemetry or push
-// registrations.
+// valid session but no profile row. It may not write telemetry, push
+// registrations or wearable snapshots.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import logError from "../functions/log-error.js";
 import logEvent from "../functions/log-event.js";
 import pushSubscribe from "../functions/push-subscribe.js";
+import wearableSnapshot from "../functions/wearable-snapshot.js";
 
 let profile, writes;
 beforeEach(() => {
@@ -36,6 +37,7 @@ const requests = [
   ["log-event", logEvent, "/api/log-event", { name: "first_workout_choice_shown", at: "2026-11-29T21:19:40.000Z" }],
   ["push-subscribe", pushSubscribe, "/api/push-subscribe", { action: "subscribe", subscription }],
   ["push preferences", pushSubscribe, "/api/push-subscribe", { action: "prefs", subscription, reminders_enabled: false }],
+  ["wearable-snapshot", wearableSnapshot, "/api/wearable/snapshot", { source: "oura", snapshot: { readiness: 82 } }],
 ];
 
 describe.each(requests)("%s", (_name, handler, path, body) => {

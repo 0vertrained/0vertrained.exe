@@ -20,10 +20,12 @@
 // • Responses and stored rows are display-safe: token/secret-like fields are
 //   stripped recursively before storage and before the response is returned.
 //   No OAuth tokens, no raw auth responses, no raw biometric payloads.
+// • Only an admitted account (with a profile row) may store one. An auth user
+//   created outside the app's signup has a valid JWT but no profile.
 //
-// This function is intentionally self-contained (like the other netlify
-// functions); the pure sanitizer/status helpers are also exported for tests and
-// mirror src/wearables/snapshotSanitize.js so the two paths cannot drift.
+// The pure sanitizer/status helpers are also exported for tests and mirror
+// src/wearables/snapshotSanitize.js so the two paths cannot drift.
+import { hasProfile } from "./_profile.js";
 
 // A snapshot older than this is labelled "stale" (still returned, but flagged).
 const SNAPSHOT_STALE_MS = 6 * 60 * 60 * 1000;
@@ -201,6 +203,11 @@ async function handlePostSnapshot(req) {
   try { userId = await resolveUserIdFromBearer(req); }
   catch { userId = null; }
   if (!userId) return json({ error: "Not authenticated" }, 401);
+  try {
+    if (!await hasProfile(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, userId)) return json({ error: "Finish creating your account first." }, 403);
+  } catch {
+    return json({ error: "Account check failed" }, 502);
+  }
 
   let body;
   try { body = await req.json(); }
