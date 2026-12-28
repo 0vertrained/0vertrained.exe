@@ -11,7 +11,7 @@ const text = policy.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 describe("privacy policy", () => {
   it("carries the new revision date", () => {
-    expect(policy).toContain("Last updated: December 4, 2026");
+    expect(policy).toContain("Last updated: December 28, 2026");
   });
 
   it("says when the Watch reads wrist motion and what it keeps", () => {
@@ -50,8 +50,10 @@ describe("privacy policy", () => {
     expect(text).not.toMatch(/You check every count|optional rep counting|HealthKit|Deleting your account in the app erases/);
   });
 
-  it("names the services that receive lookups straight from the device", () => {
-    expect(text).toContain("sends the search terms to the USDA FoodData Central API");
+  it("names the services that receive lookups, and which come straight from the device", () => {
+    expect(text).toContain("the App’s server sends the search terms to the USDA FoodData Central API");
+    expect(text).toContain("It does not send your account, your device or your IP address.");
+    expect(text).not.toMatch(/your device sends the search terms/);
     expect(text).toContain("sends the scanned barcode number to Open Food Facts");
     expect(text).toContain("USGS elevation service");
     expect(text).toMatch(/receive what you look up and your IP address/);

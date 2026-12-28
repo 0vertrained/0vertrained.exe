@@ -69,11 +69,11 @@ npm run test:e2e       # starts a local demo server and runs the mobile WebKit s
 npm run quality:gate   # unit, native and browser tests, replay, lint, builds and secret scan
 ```
 
-The client reads `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_VAPID_PUBLIC_KEY` and
-`VITE_USDA_API_KEY` at build time; `VITE_DEMO_MODE=true` builds the seeded demo, which needs none of them.
+The client reads `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` and `VITE_VAPID_PUBLIC_KEY` at build time;
+`VITE_DEMO_MODE=true` builds the seeded demo, which needs none of them.
 The functions read their configuration from the Netlify environment (Supabase service role, provider client
-ids and secrets, VAPID keys, the token encryption key, the Ollama key, `OURA_SYNC_SECRET`); see the comment
-at the top of each function for what it needs. Apply `supabase/schema.sql`, then the migrations, in the
+ids and secrets, VAPID keys, the token encryption key, the Ollama key, `USDA_API_KEY`, `OURA_SYNC_SECRET`);
+see the comment at the top of each function for what it needs. Apply `supabase/schema.sql`, then the migrations, in the
 Supabase SQL editor.
 
 Apply the newest migrations in this order, after `migration_v39_store_subscriptions.sql` and before deploying

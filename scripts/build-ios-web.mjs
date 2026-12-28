@@ -18,7 +18,7 @@ const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const policy = [
   "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self'",
   "connect-src 'self' " + project.origin + " " + project.origin.replace("https:", "wss:") +
-    " https://elevation.nationalmap.gov https://api.nal.usda.gov",
+    " https://elevation.nationalmap.gov",
   "img-src 'self' data: blob: https://tile.openstreetmap.org", "media-src 'self' blob: data:",
   "object-src 'none'", "base-uri 'none'", "form-action 'none'",
 ].join("; ");

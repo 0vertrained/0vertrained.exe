@@ -8,14 +8,34 @@
 //   - In-memory session cache — repeated searches hit zero API calls
 //   - Local-first — common staples resolve instantly without an API call
 //   - Graceful degradation — API failure shows local results + subtle notice
-//   - Free API key from env — raises threshold, enables monitoring
+//   - The app's own server asks the USDA, for signed-in athletes only
+//     (netlify/functions/foods.js), so its key isn't in the browser's code
 
 import { scoreFoods } from "./constants";
 import { useState, useRef, useId } from "react";
 import { Icon } from "./ui/ledger";
+import { appApiFetch } from "./appApi";
+import { supabase } from "./supabaseClient";
 
-const USDA_KEY = import.meta.env.VITE_USDA_API_KEY;
-const USDA_BASE = "https://api.nal.usda.gov/fdc/v1";
+const REQUEST_TIMEOUT_MS = 8000;
+
+// Signed out, and in the demo, there is no session: built-in foods only.
+async function accessToken() {
+  try { return (await supabase.auth.getSession()).data?.session?.access_token || null; } catch { return null; }
+}
+
+// Bounded here rather than with a signal, which the iPhone's request bridge
+// doesn't take.
+function askServer(token, body) {
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("USDA request timed out")), REQUEST_TIMEOUT_MS); });
+  const request = appApiFetch("/api/foods", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  });
+  return Promise.race([request, timeout]).finally(() => clearTimeout(timer));
+}
 
 // In-memory cache: query string → results array (lives for the browser session)
 const searchCache = new Map();
@@ -63,49 +83,36 @@ export const USDA_RETRY_DELAYS_MS = [1000, 2000];
 // stay in `console` for debugging only.
 const USDA_UNAVAILABLE_MSG = "Couldn't reach the food database — showing local results";
 
-// Fetch from USDA FoodData Central search endpoint.
+// Search USDA FoodData Central through the app's server.
 // Retries once on network failure (transient errors are common on mobile) and
 // up to twice with backoff on a rate-limit (429) or upstream 5xx.
-export async function fetchUsda(query, attempt = 0) {
+export async function fetchUsda(query, token, attempt = 0) {
   const cacheKey = query.toLowerCase().trim();
   if (searchCache.has(cacheKey)) return searchCache.get(cacheKey);
 
-  const url = `${USDA_BASE}/foods/search?api_key=${USDA_KEY}`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 6000);
-
   let res;
   try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        query,
-        pageSize: 8,
-        dataType: ["Foundation", "SR Legacy", "Survey (FNDDS)", "Branded"],
-      }),
-    });
+    res = await askServer(token, { query });
   } catch (fetchErr) {
-    clearTimeout(timeout);
     const msg = fetchErr.message || "";
-    // Distinguish CSP block from genuine network failure
+    if (msg.includes("timed out")) throw fetchErr;
+    // Distinguish a blocked request from genuine network failure
     if (msg.toLowerCase().includes("load failed") || msg.toLowerCase().includes("failed to fetch")) {
       // Retry once on transient failure
       if (attempt === 0) {
         await new Promise(r => setTimeout(r, 800));
-        return fetchUsda(query, 1);
+        return fetchUsda(query, token, 1);
       }
       throw new Error("Network unavailable — USDA search offline", { cause: fetchErr });
     }
-    if (fetchErr.name === "AbortError") throw new Error("USDA request timed out", { cause: fetchErr });
     throw new Error(`Network error: ${msg}`, { cause: fetchErr });
   }
-  clearTimeout(timeout);
 
   if (!res.ok) {
-    // A bad/missing API key is a config problem, not transient — don't retry.
-    if (res.status === 403) throw new Error("USDA API key invalid or missing");
+    // The server has no working key: a config problem, not transient — don't retry.
+    if (res.status === 501) throw new Error("USDA search is not set up");
+    // The server already waited as long as a search is worth.
+    if (res.status === 504) throw new Error("USDA request timed out");
 
     // Read the body once for debugging, then decide. The raw status + body slice
     // are logged to the console only — they must never reach the user.
@@ -117,7 +124,7 @@ export async function fetchUsda(query, attempt = 0) {
       if (attempt < USDA_RETRY_DELAYS_MS.length) {
         console.warn(`USDA ${res.status} (retry ${attempt + 1}/${USDA_RETRY_DELAYS_MS.length}):`, body.slice(0, 200));
         await new Promise(r => setTimeout(r, USDA_RETRY_DELAYS_MS[attempt]));
-        return fetchUsda(query, attempt + 1);
+        return fetchUsda(query, token, attempt + 1);
       }
       console.warn(`USDA ${res.status} (retries exhausted):`, body.slice(0, 200));
       throw new Error(USDA_UNAVAILABLE_MSG);
@@ -142,12 +149,10 @@ export async function fetchUsda(query, attempt = 0) {
 // Open Food Facts doesn't know. Branded values there are per 100 g.
 export async function fetchUsdaBarcode(code) {
   const digits = String(code || "").replace(/\D/g, "");
-  if (!USDA_KEY || digits.length < 6) return null;
-  const res = await fetch(`${USDA_BASE}/foods/search?api_key=${USDA_KEY}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query: digits, dataType: ["Branded"], pageSize: 5 }),
-  });
+  if (digits.length < 6) return null;
+  const token = await accessToken();
+  if (!token) return null;
+  const res = await askServer(token, { barcode: digits });
   if (!res.ok) return null;
   const json = await res.json();
   const bare = (value) => String(value || "").replace(/\D/g, "").replace(/^0+/, "");
@@ -177,15 +182,16 @@ export function FoodSearch({ onAdd }) {
     // Clear existing debounce
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
-    if (q.length < 2) { setUsdaStatus("idle"); return; }
-
-    if (!USDA_KEY) { setUsdaStatus("unavailable"); return; }
+    setUsdaStatus("idle");
+    if (q.length < 2) return;
 
     // Debounced USDA call — 400ms after user stops typing
-    setUsdaStatus("loading");
     debounceRef.current = setTimeout(async () => {
+      const token = await accessToken();
+      if (!token) { setUsdaStatus("unavailable"); return; }
+      setUsdaStatus("loading");
       try {
-        const results = await fetchUsda(q);
+        const results = await fetchUsda(q, token);
         // Deduplicate against local results by name similarity
         const localNames = new Set(scoreFoods(q).map(f => f.name.toLowerCase().slice(0, 15)));
         const deduped = results.filter(r => !localNames.has(r.name.toLowerCase().slice(0, 15)));
@@ -211,7 +217,7 @@ export function FoodSearch({ onAdd }) {
     : usdaStatus === "loading" ? "Searching the USDA database…"
     : usdaStatus.startsWith("error") ? (
       usdaStatus.includes("timed out") ? "The USDA database timed out. Built-in foods are shown."
-      : usdaStatus.includes("API key") ? "The USDA database is not available. Built-in foods are shown."
+      : usdaStatus.includes("not set up") ? "The USDA database is not available. Built-in foods are shown."
       : "The USDA database can’t be reached. Built-in foods are shown."
     )
     : usdaStatus === "unavailable" ? "Showing built-in foods."
