@@ -73,8 +73,8 @@ The client reads `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` and `VITE_VAPID_P
 `VITE_DEMO_MODE=true` builds the seeded demo, which needs none of them.
 The functions read their configuration from the Netlify environment (Supabase service role, provider client
 ids and secrets, VAPID keys, the token encryption key, the Ollama key, `USDA_API_KEY`, `OURA_SYNC_SECRET`);
-see the comment at the top of each function for what it needs. Apply `supabase/schema.sql`, then the migrations, in the
-Supabase SQL editor.
+see the comment at the top of each function for what it needs. Apply `supabase/schema.sql`, then the
+migrations, in the Supabase SQL editor.
 
 Apply the newest migrations in this order, after `migration_v39_store_subscriptions.sql` and before deploying
 the functions that use them:
@@ -90,6 +90,9 @@ the functions that use them:
    the iPhone app, and `connected_accounts.refresh_started_at`, the lease that lets one Oura or WHOOP token
    refresh at a time spend a link's refresh token. Until it is installed, refreshes run without the lease and a
    connection never releases a link another account holds.
+5. `migration_v44_account_hardening.sql`, after deploying: programs and save receipts need the athlete's profile
+   and a program is at most 2 MB, the browser may change only a profile's settings (the server replaces the
+   recovery phrase), and the unused `provider_webhook_events` and `delete_my_account_data()` go.
 
 ### Beta workout activation report
 

@@ -56,10 +56,8 @@ drop policy if exists "entry_save_receipts_select_own" on public.entry_save_rece
 create policy "entry_save_receipts_select_own"
   on public.entry_save_receipts for select to authenticated
   using ((select auth.uid()) = user_id);
-drop policy if exists "entry_save_receipts_insert_own" on public.entry_save_receipts;
-create policy "entry_save_receipts_insert_own"
-  on public.entry_save_receipts for insert to authenticated
-  with check ((select auth.uid()) = user_id);
+-- Adding one also needs the athlete's profile, so that policy is defined after
+-- the profiles table below (migration_v44).
 
 
 -- 2. PROFILE / RECOVERY TABLE
@@ -110,6 +108,15 @@ create policy "entries_update_own"
   with check (
     auth.uid() = user_id
     and exists (select 1 from public.profiles p where p.id = auth.uid())
+  );
+
+-- V44 (migration_v44): so do the receipts of saves.
+drop policy if exists "entry_save_receipts_insert_own" on public.entry_save_receipts;
+create policy "entry_save_receipts_insert_own"
+  on public.entry_save_receipts for insert to authenticated
+  with check (
+    (select auth.uid()) = user_id
+    and exists (select 1 from public.profiles p where p.id = (select auth.uid()))
   );
 
 
@@ -188,7 +195,18 @@ grant all on public.entries   to authenticated;
 revoke all on public.entry_save_receipts from public, anon, authenticated;
 grant select on public.entry_save_receipts to authenticated;
 grant insert (user_id, entry_date, save_id) on public.entry_save_receipts to authenticated;
-grant all on public.profiles  to authenticated;
+-- Profiles: read, and add at sign-up. The browser changes only the settings
+-- (migration_v44): the recovery phrase resets the password, so the server
+-- replaces it. The settings column comes with migration_add_settings.sql.
+revoke all on public.profiles from anon, authenticated;
+grant select, insert on public.profiles to authenticated;
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'profiles' and column_name = 'settings') then
+    grant update (settings) on public.profiles to authenticated;
+  end if;
+end $$;
 -- V13.5 (migration_v29): select-only — see the app_state policy note above.
 grant select on public.app_state to authenticated;
 
