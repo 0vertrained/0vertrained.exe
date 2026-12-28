@@ -173,6 +173,7 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
   // set at signup could never be changed.
   const [recPhrase, setRecPhrase] = useState("");
   const [recConfirm, setRecConfirm] = useState("");
+  const [recPassword, setRecPassword] = useState("");
   const [recBusy, setRecBusy] = useState(false);
   const [recMsg, setRecMsg] = useState("");
   const [recErr, setRecErr] = useState("");
@@ -490,9 +491,11 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
     const phrase = recPhrase.trim();
     if (phrase.length < 8) { setRecErr("Recovery phrase must be at least 8 characters."); return; }
     if (phrase !== recConfirm.trim()) { setRecErr("Recovery phrases do not match."); return; }
+    if (!recPassword) { setRecErr("Enter your current password."); return; }
     setRecBusy(true);
-    const res = await changeRecoveryPhrase({ newPhrase: phrase });
+    const res = await changeRecoveryPhrase({ newPhrase: phrase, password: recPassword });
     setRecBusy(false);
+    setRecPassword("");
     if (res.error) { setRecErr(res.error); return; }
     setRecPhrase(""); setRecConfirm("");
     setRecMsg("Recovery phrase updated. Store it somewhere safe.");
@@ -724,6 +727,11 @@ export function SettingsScreen({ owner, integrationRevision = 0, settings, onSav
         </div>
       ))}
       <button type="button" className="btn btn-s" onClick={fillSuggestedPhrase} style={{ alignSelf: "flex-start" }}>Suggest a strong phrase</button>
+      <div className="field">
+        <label className="lbl" htmlFor="phrase-password">Current password</label>
+        <input id="phrase-password" className="input" type="password" maxLength={72} autoComplete="current-password" value={recPassword} onChange={(event) => setRecPassword(event.target.value)} aria-describedby="phrase-password-hint" />
+        <span id="phrase-password-hint" className="hint">The phrase can reset your password, so the password is asked for first.</span>
+      </div>
       {recErr && <p className="t-s err" role="alert">{recErr}</p>}
       {recMsg && <p className="t-s good" role="status">{recMsg}</p>}
       <button type="button" className="btn btn-p btn-b" aria-disabled={recBusy || undefined} onClick={() => !recBusy && submitRecoveryPhrase()}>{recBusy ? "Updating…" : "Update recovery phrase"}</button>

@@ -201,28 +201,33 @@ export async function getCurrentUser() {
   return data.user ?? null;
 }
 
-// Change the recovery phrase for the currently signed-in user. Writes
-// a fresh PBKDF2 hash+salt to the caller's own profiles row via RLS
-// (profiles_update_own: auth.uid() = id), so no service role or server
-// function is needed — the user is already authenticated. This closes the
-// permanent-lockout gap: before, a phrase set at signup could never be
-// changed, so forgetting both password and phrase meant an unrecoverable
-// account with no email fallback.
-export async function changeRecoveryPhrase({ newPhrase }) {
+// Change the recovery phrase for the currently signed-in user. The phrase
+// resets the password, so the server asks for the current password before it
+// stores the new one (netlify/functions/recovery-phrase.js). Only the hash
+// derived here is sent, never the phrase.
+export async function changeRecoveryPhrase({ newPhrase, password }) {
   const phrase = String(newPhrase ?? "").trim();
   if (phrase.length < 8) return { error: "Recovery phrase must be at least 8 characters." };
+  if (!password) return { error: "Enter your current password." };
 
-  const { data: userData } = await supabase.auth.getUser();
-  const userId = userData?.user?.id;
-  if (!userId) return { error: "You must be signed in to change your recovery phrase." };
+  const { data } = await supabase.auth.getSession();
+  const session = data?.session;
+  if (!session?.access_token || !session.user?.id) return { error: "You must be signed in to change your recovery phrase." };
 
-  const { hash, salt, kdf } = await deriveRecoveryHash(phrase);
-  const { error } = await supabase
-    .from("profiles")
-    .update({ recovery_hash: hash, recovery_salt: salt, recovery_kdf: kdf })
-    .eq("id", userId);
-  if (error) return { error: "Couldn't update your recovery phrase. Try again." };
-  return { ok: true };
+  const recovery = await deriveRecoveryHash(phrase);
+  try {
+    const response = await appApiFetch("/api/recovery-phrase", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${session.access_token}` },
+      cache: "no-store",
+      body: JSON.stringify({ expectedOwner: session.user.id, password, recovery }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (response.ok && result.updated === true) return { ok: true };
+    return { error: result.error || "Couldn't update your recovery phrase. Try again." };
+  } catch {
+    return { error: "Couldn't update your recovery phrase. Check your connection and try again." };
+  }
 }
 
 // Self-heal the signup orphan path. If auth.signUp succeeded but the
