@@ -9,6 +9,7 @@
 // Required env: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
 
 import { trustedPushEndpoint } from "./_push-endpoint.js";
+import { dropOldDevices } from "./_push-list.js";
 import { hasProfile } from "./_profile.js";
 
 const json = (body, status = 200) =>
@@ -140,6 +141,7 @@ export default async (req) => {
     console.error(`push-subscribe store failed ${r.status}`);
     return json({ error: "Failed to store subscription" }, 502);
   }
+  await dropOldDevices(rest, userId);
   return json({ ok: true });
 };
 
