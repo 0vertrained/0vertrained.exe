@@ -137,4 +137,4 @@ Apply these migrations in order:
 3. `supabase/migration_v36_oura_oauth_state.sql` for existing installations. This allows Oura to create callback state rows alongside Strava.
 4. `supabase/migration_v43_native_oauth_confirm.sql`, before deploying the functions that confirm iPhone connections. It adds `client`, `code_ciphertext`, `granted_scope` and `confirm_hash` to `provider_oauth_state` and `whoop_oauth_state`, which stay service-role only. Until it's applied, web connections work as before and the iPhone app can't start one.
 
-The second migration adds `provider_oauth_state` and `provider_webhook_events`, then defensively widens provider constraints if needed. `supabase/migration_v35_drop_google_health.sql` deletes any rows the retired Google Health integration left behind.
+The second migration adds `provider_oauth_state`, then defensively widens provider constraints if needed. It also adds `provider_webhook_events`, which nothing uses any more and `supabase/migration_v44_account_hardening.sql` drops. `supabase/migration_v35_drop_google_health.sql` deletes any rows the retired Google Health integration left behind.

@@ -6,8 +6,11 @@ import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { ThemeProvider } from "../theme";
 import { SettingsScreen } from "../SettingsScreen";
 import { DEFAULT_SETTINGS } from "../constants";
+import { changeRecoveryPhrase } from "../auth";
 
-afterEach(cleanup);
+vi.mock("../auth", async (original) => ({ ...await original(), changeRecoveryPhrase: vi.fn() }));
+
+afterEach(() => { cleanup(); changeRecoveryPhrase.mockReset(); });
 
 function mount(props = {}) {
   const calls = { onSave: vi.fn(), onClose: vi.fn(), onThemeChange: vi.fn() };
@@ -92,6 +95,29 @@ describe("Settings", () => {
     fireEvent.click(ui.getByRole("button", { name: "Suggest a strong phrase" }));
     expect(ui.getByLabelText("New recovery phrase").value.length).toBeGreaterThanOrEqual(8);
     expect(ui.getByLabelText("Confirm the new phrase").value).toBe(ui.getByLabelText("New recovery phrase").value);
+    fireEvent.click(ui.getByRole("button", { name: "Update recovery phrase" }));
+    expect(ui.getByRole("alert").textContent).toBe("Enter your current password.");
+    expect(changeRecoveryPhrase).not.toHaveBeenCalled();
+  });
+
+  it("sends a new recovery phrase with the current password, and clears both", async () => {
+    changeRecoveryPhrase.mockResolvedValueOnce({ error: "The current password did not match." }).mockResolvedValueOnce({ ok: true });
+    const { ui } = mount({ initialSection: "account" });
+    fireEvent.click(ui.getByRole("button", { name: "Suggest a strong phrase" }));
+    const phrase = ui.getByLabelText("New recovery phrase").value;
+    const password = ui.getByLabelText("Current password");
+    expect(password.type).toBe("password");
+    fireEvent.change(password, { target: { value: "not it" } });
+    fireEvent.click(ui.getByRole("button", { name: "Update recovery phrase" }));
+    expect((await ui.findByRole("alert")).textContent).toBe("The current password did not match.");
+    expect(password.value).toBe("");
+    expect(ui.getByLabelText("New recovery phrase").value).toBe(phrase);
+    fireEvent.change(password, { target: { value: "password1" } });
+    fireEvent.click(ui.getByRole("button", { name: "Update recovery phrase" }));
+    expect((await ui.findByRole("status")).textContent).toBe("Recovery phrase updated. Store it somewhere safe.");
+    expect(changeRecoveryPhrase).toHaveBeenLastCalledWith({ newPhrase: phrase, password: "password1" });
+    expect(ui.getByLabelText("New recovery phrase").value).toBe("");
+    expect(password.value).toBe("");
   });
 
   it("lists the three wearables, each not connected until it says so", async () => {

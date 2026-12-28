@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { loginAddress, loginAddresses } from "./loginDomain";
 
 // These come from environment variables — never hardcode keys in source.
 // In Vite, client-exposed vars must be prefixed with VITE_.
@@ -47,23 +48,13 @@ export const supabase = missingConfig ? createMockSupabase() : createClient(supa
   },
 });
 
-// Usernames are mapped to a synthetic, non-routable internal address.
-// This is NOT a real email and is never used to contact anyone — it only
-// satisfies the auth system's internal identifier format. No PII stored.
-//
-// The domain is env-configurable. `athlete.app` is a REGISTRABLE domain
-// this project does not control: if Supabase email features (confirmations,
-// magic links, email reset) were ever enabled, whoever owns that domain's MX
-// would receive credential mail for every account, and GoTrue's public
-// recover endpoint can be invoked with just the anon key. The safe end state
-// is a domain you control. Flipping VITE_AUTH_EMAIL_DOMAIN must happen in the
-// SAME deploy as running scripts/migrate-auth-domain.mjs against auth.users —
-// login derives this exact string, so the client constant and the stored
-// emails have to move together. Until the flip, behavior is unchanged.
-const AUTH_EMAIL_DOMAIN =
-  (import.meta.env?.VITE_AUTH_EMAIL_DOMAIN || "").trim().toLowerCase() || "athlete.app";
-
+// Usernames are mapped to an internal address, never one to write to. Which
+// domain it has, and how logins move to another, is in src/loginDomain.js.
 export function usernameToInternalId(username) {
-  const clean = String(username).trim().toLowerCase();
-  return `${clean}@${AUTH_EMAIL_DOMAIN}`;
+  return loginAddress(username, import.meta.env?.VITE_AUTH_EMAIL_DOMAIN);
+}
+
+// Where an existing login may be found while logins move between domains.
+export function internalIdsFor(username) {
+  return loginAddresses(username, import.meta.env?.VITE_AUTH_EMAIL_DOMAIN);
 }

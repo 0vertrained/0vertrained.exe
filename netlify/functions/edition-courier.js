@@ -32,6 +32,7 @@
 //                  (supabase/migration_add_courier.sql).
 
 import { trustedPushEndpoint } from "./_push-endpoint.js";
+import { listDevices } from "./_push-list.js";
 import webpush from "web-push";
 import { mirrorClassify } from "./_recovery-mirror.js";
 
@@ -135,12 +136,9 @@ export default async () => {
 
   // Subscriptions with courier prefs; fall back if the migration hasn't run
   // (then both push types default to enabled, the push-reminders pattern).
-  let listRes = await rest("push_subscriptions?select=user_id,endpoint,p256dh,auth,tz_offset_minutes,edition_enabled,transitions_enabled");
-  if (!listRes.ok) {
-    listRes = await rest("push_subscriptions?select=user_id,endpoint,p256dh,auth,tz_offset_minutes");
-  }
-  if (!listRes.ok) return new Response(JSON.stringify({ error: "Failed to load subscriptions" }), { status: 502 });
-  const subs = await listRes.json();
+  const subs = await listDevices(rest, "user_id,endpoint,p256dh,auth,tz_offset_minutes,edition_enabled,transitions_enabled")
+    || await listDevices(rest, "user_id,endpoint,p256dh,auth,tz_offset_minutes");
+  if (!subs) return new Response(JSON.stringify({ error: "Failed to load subscriptions" }), { status: 502 });
 
   const nowMs = Date.now();
   // Group devices per user; a user is due when ANY of their devices is due
